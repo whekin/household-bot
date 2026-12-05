@@ -262,20 +262,40 @@ function createHouseholdRepository(
   }
 }
 
+const RECEIPT_SENDER_ID = '6a318dd6-c150-4c33-b9b4-ca94635c019c'
+
 function createFinanceService(): FinanceCommandService & {
   closeInputs: Parameters<FinanceCommandService['closePaymentPeriod']>[0][]
   duplicateMode: boolean
+  actorIsAdmin: boolean
 } {
   const service = {
     closeInputs: [] as Parameters<FinanceCommandService['closePaymentPeriod']>[0][],
     duplicateMode: false,
+    actorIsAdmin: false,
     getMemberByTelegramUserId: async () => ({
       id: 'member-1',
       telegramUserId: '10002',
       displayName: 'Mia',
       rentShareWeight: 1,
-      isAdmin: false
+      isAdmin: service.actorIsAdmin
     }),
+    listMembers: async () => [
+      {
+        id: 'member-1',
+        telegramUserId: '10002',
+        displayName: 'Mia',
+        rentShareWeight: 1,
+        isAdmin: service.actorIsAdmin
+      },
+      {
+        id: RECEIPT_SENDER_ID,
+        telegramUserId: '10001',
+        displayName: 'Alisa',
+        rentShareWeight: 1,
+        isAdmin: false
+      }
+    ],
     generateDashboard: async () => paymentDashboard(),
     closePaymentPeriod: async (
       input: Parameters<FinanceCommandService['closePaymentPeriod']>[0]
@@ -311,6 +331,7 @@ function createFinanceService(): FinanceCommandService & {
   return service as unknown as FinanceCommandService & {
     closeInputs: Parameters<FinanceCommandService['closePaymentPeriod']>[0][]
     duplicateMode: boolean
+    actorIsAdmin: boolean
   }
 }
 
@@ -523,5 +544,50 @@ describe('registerPaymentReminderActions', () => {
       payload: { text: 'Payment marked' }
     })
     expect(loggedErrors).toMatchObject([{ event: 'payment_reminder.after_payment_failed' }])
+  })
+
+  describe('receipt buttons, which name the sender', () => {
+    const receiptButton = `pr:p:rent:2026-05:${RECEIPT_SENDER_ID}`
+
+    test('another member cannot mark the sender as paid', async () => {
+      const { bot, calls, financeService, auditEvents } = setupBot()
+
+      await bot.handleUpdate(rentReminderCallbackUpdate(receiptButton) as never)
+
+      expect(financeService.closeInputs).toEqual([])
+      expect(auditEvents).toEqual([])
+      expect(calls).toMatchObject([
+        {
+          method: 'answerCallbackQuery',
+          payload: { text: 'Only Alisa or an admin can mark this', show_alert: true }
+        }
+      ])
+    })
+
+    test('an admin records the sender, not themselves, and the reply only loses its button', async () => {
+      const { bot, calls, financeService, auditEvents } = setupBot()
+      financeService.actorIsAdmin = true
+
+      await bot.handleUpdate(rentReminderCallbackUpdate(receiptButton) as never)
+
+      expect(financeService.closeInputs).toEqual([
+        {
+          kind: 'rent',
+          memberIds: [RECEIPT_SENDER_ID],
+          actorMemberId: 'member-1',
+          periodArg: '2026-05'
+        }
+      ])
+      expect(auditEvents).toMatchObject([
+        {
+          actorMemberId: 'member-1',
+          summaryText: "Mia marked Alisa's rent paid for May",
+          metadata: { memberId: RECEIPT_SENDER_ID }
+        }
+      ])
+      // The receipt reply is not redrawn as a payment card.
+      const edit = calls.find((call) => call.method === 'editMessageText')
+      expect(edit?.payload).toMatchObject({ text: 'Rent reminder\n✅ Recorded.' })
+    })
   })
 })

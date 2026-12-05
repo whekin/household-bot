@@ -19,10 +19,13 @@ import {
   type PaymentReminderViewMode
 } from './payment-reminder-content'
 import { buildPaymentInstructionContent } from './payment-instruction-content'
+import { paymentCardCopy } from './i18n/payment-cards'
+import type { BotLocale } from './i18n'
 import type { LivePaymentCardService } from './live-payment-cards'
 
+// An optional member id names the payer: receipt replies record the sender's payment.
 const PAYMENT_REMINDER_PAID_PATTERN = new RegExp(
-  `^${PAYMENT_REMINDER_PAID_CALLBACK_PREFIX}(rent|utilities):(\\d{4}-\\d{2})$`
+  `^${PAYMENT_REMINDER_PAID_CALLBACK_PREFIX}(rent|utilities):(\\d{4}-\\d{2})(?::([0-9a-f-]{36}))?$`
 )
 const PAYMENT_REMINDER_DETAILS_PATTERN = new RegExp(
   `^${PAYMENT_REMINDER_DETAILS_CALLBACK_PREFIX}(rent|utilities):(\\d{4}-\\d{2}):(compact|details)$`
@@ -66,6 +69,36 @@ async function safeEditCallbackMessage(
     logger?.warn(
       { event: 'payment_reminder.callback_edit_failed', error },
       'Failed to edit reminder message'
+    )
+  }
+}
+
+/**
+ * A receipt reply is not a card: it is not redrawn, it just loses the button that
+ * was settled, and says so once nothing is left to press.
+ */
+async function settleReceiptButton(ctx: Context, locale: BotLocale, logger?: Logger) {
+  const message = ctx.callbackQuery?.message
+  const pressed = ctx.callbackQuery?.data
+  if (!message || !pressed) return
+  const rows = (message.reply_markup?.inline_keyboard ?? [])
+    .map((row) =>
+      row.filter((button) => !('callback_data' in button) || button.callback_data !== pressed)
+    )
+    .filter((row) => row.length > 0)
+  try {
+    if (rows.length > 0) {
+      await ctx.editMessageReplyMarkup({ reply_markup: { inline_keyboard: rows } })
+    } else {
+      const text = 'text' in message && message.text ? message.text : ''
+      await ctx.editMessageText(`${text}\n${paymentCardCopy[locale].receiptAllRecorded}`.trim(), {
+        reply_markup: { inline_keyboard: [] }
+      })
+    }
+  } catch (error) {
+    logger?.warn(
+      { event: 'payment_reminder.receipt_edit_failed', error },
+      'Failed to update a receipt reply'
     )
   }
 }
@@ -194,9 +227,42 @@ export function registerPaymentReminderActions(options: {
       return
     }
 
+    const actor = action.actorContext.member
+    const payerMemberId = (ctx.match as RegExpMatchArray)[3] ?? null
+    let payer: Pick<typeof actor, 'id' | 'displayName'> = actor
+    if (payerMemberId && payerMemberId !== actor.id) {
+      const named = (await action.service.listMembers()).find(
+        (member) => member.id === payerMemberId
+      )
+      if (!named) {
+        await safeAnswerCallback(
+          ctx,
+          { text: action.t.reminderUnavailable, show_alert: true },
+          options.logger
+        )
+        return
+      }
+      // An admin records the sender's receipt for them; nobody else can.
+      if (!actor.isAdmin) {
+        await safeAnswerCallback(
+          ctx,
+          {
+            text: paymentCardCopy[action.actorContext.locale].receiptOnlySenderOrAdmin(
+              named.displayName
+            ),
+            show_alert: true
+          },
+          options.logger
+        )
+        return
+      }
+      payer = named
+    }
+
     const context = {
       householdId: action.actorContext.householdId,
-      memberId: action.actorContext.member.id,
+      memberId: payer.id,
+      actorMemberId: actor.id,
       kind: action.kind,
       period: action.period
     }
@@ -204,8 +270,8 @@ export function registerPaymentReminderActions(options: {
     try {
       result = await action.service.closePaymentPeriod({
         kind: action.kind,
-        memberIds: [action.actorContext.member.id],
-        actorMemberId: action.actorContext.member.id,
+        memberIds: [payer.id],
+        actorMemberId: actor.id,
         periodArg: action.period
       })
     } catch (error) {
@@ -239,12 +305,15 @@ export function registerPaymentReminderActions(options: {
         await options.auditNotificationService.recordEvent({
           householdId: action.actorContext.householdId,
           actorMemberId: action.actorContext.member.id,
-          actorDisplayName: action.actorContext.member.displayName,
+          actorDisplayName: actor.displayName,
           eventType: 'payment.recorded',
           category: 'payment_events',
-          summaryText: `${action.actorContext.member.displayName} marked ${action.kind} paid for ${formatBillingMonth(action.actorContext.locale, action.period)}`,
+          summaryText:
+            payer.id === actor.id
+              ? `${actor.displayName} marked ${action.kind} paid for ${formatBillingMonth(action.actorContext.locale, action.period)}`
+              : `${actor.displayName} marked ${payer.displayName}'s ${action.kind} paid for ${formatBillingMonth(action.actorContext.locale, action.period)}`,
           metadata: {
-            memberId: action.actorContext.member.id,
+            memberId: payer.id,
             kind: action.kind,
             period: action.period,
             closedMembers: (result?.closedMembers ?? []).map((member) => ({
@@ -273,7 +342,11 @@ export function registerPaymentReminderActions(options: {
         }
       }
 
-      await refresh(ctx, action, 'compact')
+      if (payerMemberId) {
+        await settleReceiptButton(ctx, action.actorContext.locale, options.logger)
+      } else {
+        await refresh(ctx, action, 'compact')
+      }
     } catch (error) {
       options.logger?.error(
         { event: 'payment_reminder.after_payment_failed', ...context, error },

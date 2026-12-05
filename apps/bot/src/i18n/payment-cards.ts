@@ -43,6 +43,8 @@ const ru = {
   copyAccount: (bank: string) => `📋 ${bank}`,
   screenshotHint: 'Счета можно внести ответом на это сообщение — скриншотом из Credo или TBC.',
   receiptPrompt: (name: string) => `${name}, похоже на чек. Если это оплата, отметьте её:`,
+  receiptOnlySenderOrAdmin: (name: string) => `Отметить может ${name} или админ`,
+  receiptAllRecorded: '✅ Записано.',
   receiptPartButton: (kind: 'rent' | 'utilities', period: string, amount: string) =>
     `✅ ${kind === 'rent' ? 'Аренда' : 'Коммуналка'} за ${formatMonthDisplay(period, 'ru')} · ${amount}`
 }
@@ -79,6 +81,8 @@ const en: typeof ru = {
   copyAccount: (bank) => `📋 ${bank}`,
   screenshotHint: 'Reply to this message with a Credo or TBC screenshot to enter bills.',
   receiptPrompt: (name) => `${name}, this looks like a receipt. If it's a payment, mark it:`,
+  receiptOnlySenderOrAdmin: (name) => `Only ${name} or an admin can mark this`,
+  receiptAllRecorded: '✅ Recorded.',
   receiptPartButton: (kind, period, amount) =>
     `✅ ${kind === 'rent' ? 'Rent' : 'Utilities'} for ${formatMonthDisplay(period, 'en')} · ${amount}`
 }

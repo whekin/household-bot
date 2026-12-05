@@ -50,6 +50,7 @@ export function openPaymentParts(dashboard: FinanceDashboard, memberId: string):
 
 export function buildPaymentReceiptPrompt(input: {
   locale: BotLocale
+  memberId: string
   displayName: string
   currency: FinanceDashboard['currency']
   parts: readonly OpenPaymentPart[]
@@ -65,7 +66,9 @@ export function buildPaymentReceiptPrompt(input: {
             part.period,
             formatMoneyDisplay(part.remainingMinor, input.currency, input.locale)
           ),
-          callback_data: `${PAYMENT_REMINDER_PAID_CALLBACK_PREFIX}${part.kind}:${part.period}`
+          // The sender is in the button: a receipt is paid by whoever sent it, so
+          // pressing records it for them, never for the person who pressed.
+          callback_data: `${PAYMENT_REMINDER_PAID_CALLBACK_PREFIX}${part.kind}:${part.period}:${input.memberId}`
         }
       ])
     }
@@ -171,6 +174,7 @@ export function registerPaymentReceiptPrompts(options: {
       })
       const prompt = buildPaymentReceiptPrompt({
         locale,
+        memberId: member.id,
         displayName: member.displayName,
         currency: dashboard.currency,
         parts
