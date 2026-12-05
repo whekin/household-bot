@@ -217,6 +217,7 @@ export const ruBotTranslations: BotTranslationCatalog = {
     notMember: 'Не получилось найти вас среди участников дома',
     paymentRecordedToast: 'Оплата отмечена',
     paymentNotRecorded: 'Оплата не отметилась. Попробуйте ещё раз через минуту.',
+    paymentNotMarkable: 'Эту оплату кнопкой не отметить. Попросите администратора записать её.',
     reminderUnavailable: 'Это напоминание уже неактуально',
     noRentDestinations: 'Реквизиты для аренды пока не добавлены.',
     everyonePaid: 'Все оплатили',

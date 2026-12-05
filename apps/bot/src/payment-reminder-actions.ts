@@ -80,18 +80,34 @@ async function safeEditCallbackMessage(
 async function settleReceiptButton(ctx: Context, locale: BotLocale, logger?: Logger) {
   const message = ctx.callbackQuery?.message
   const pressed = ctx.callbackQuery?.data
-  if (!message || !pressed) return
-  const rows = (message.reply_markup?.inline_keyboard ?? [])
+  // An inaccessible (too old) message has no keyboard to settle.
+  if (!message || !pressed || !('reply_markup' in message) || !message.reply_markup) return
+  const rows = message.reply_markup.inline_keyboard
     .map((row) =>
       row.filter((button) => !('callback_data' in button) || button.callback_data !== pressed)
     )
     .filter((row) => row.length > 0)
+  const recorded = paymentCardCopy[locale].receiptAllRecorded
   try {
     if (rows.length > 0) {
       await ctx.editMessageReplyMarkup({ reply_markup: { inline_keyboard: rows } })
+    } else if ('photo' in message && message.photo) {
+      // The daily digest is a photo: its words are a caption, not text. Appending at the
+      // end keeps every earlier entity offset valid, so the formatting survives.
+      const caption = `${message.caption ?? ''}\n${recorded}`.trim()
+      if (caption.length <= 1024) {
+        await ctx.editMessageCaption({
+          caption,
+          ...(message.caption_entities ? { caption_entities: message.caption_entities } : {}),
+          reply_markup: { inline_keyboard: [] }
+        })
+      } else {
+        await ctx.editMessageReplyMarkup({ reply_markup: { inline_keyboard: [] } })
+      }
     } else {
       const text = 'text' in message && message.text ? message.text : ''
-      await ctx.editMessageText(`${text}\n${paymentCardCopy[locale].receiptAllRecorded}`.trim(), {
+      await ctx.editMessageText(`${text}\n${recorded}`.trim(), {
+        ...('entities' in message && message.entities ? { entities: message.entities } : {}),
         reply_markup: { inline_keyboard: [] }
       })
     }
@@ -288,7 +304,22 @@ export function registerPaymentReminderActions(options: {
       return
     }
 
-    const closed = result?.closedMembers.length ?? 0
+    if (!result) {
+      // Nothing was recorded (e.g. a month with no utilities plan to settle against);
+      // saying "already paid" and dropping the button would hide the debt.
+      options.logger?.warn(
+        { event: 'payment_reminder.mark_paid_unsupported', ...context },
+        'This month cannot be marked paid from a button'
+      )
+      await safeAnswerCallback(
+        ctx,
+        { text: action.t.paymentNotMarkable, show_alert: true },
+        options.logger
+      )
+      return
+    }
+
+    const closed = result.closedMembers.length
     await safeAnswerCallback(
       ctx,
       { text: closed > 0 ? action.t.paymentRecordedToast : action.t.alreadyPaid },

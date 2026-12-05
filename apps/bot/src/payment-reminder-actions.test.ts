@@ -440,6 +440,23 @@ describe('registerPaymentReminderActions', () => {
     })
   })
 
+  test('a month that cannot be closed from a button says so and keeps the button', async () => {
+    const { bot, calls, financeService } = setupBot()
+    financeService.closePaymentPeriod = async () => null
+
+    await bot.handleUpdate(rentReminderCallbackUpdate('pr:p:utilities:2026-05') as never)
+
+    expect(calls).toEqual([
+      {
+        method: 'answerCallbackQuery',
+        payload: expect.objectContaining({
+          text: 'This payment can’t be marked with a button. Ask an admin to record it.',
+          show_alert: true
+        })
+      }
+    ])
+  })
+
   test('accepts payment buttons from the payments topic', async () => {
     const { bot, calls, financeService } = setupBot()
 
@@ -548,6 +565,20 @@ describe('registerPaymentReminderActions', () => {
 
   describe('receipt buttons, which name the sender', () => {
     const receiptButton = `pr:p:rent:2026-05:${RECEIPT_SENDER_ID}`
+    // A pressed message carries its keyboard; settling strips the pressed button.
+    const withButtons = (update: ReturnType<typeof rentReminderCallbackUpdate>, extra = {}) => ({
+      ...update,
+      callback_query: {
+        ...update.callback_query,
+        message: {
+          ...update.callback_query.message,
+          ...extra,
+          reply_markup: {
+            inline_keyboard: [[{ text: 'Alisa: rent', callback_data: receiptButton }]]
+          }
+        }
+      }
+    })
 
     test('another member cannot mark the sender as paid', async () => {
       const { bot, calls, financeService, auditEvents } = setupBot()
@@ -568,7 +599,7 @@ describe('registerPaymentReminderActions', () => {
       const { bot, calls, financeService, auditEvents } = setupBot()
       financeService.actorIsAdmin = true
 
-      await bot.handleUpdate(rentReminderCallbackUpdate(receiptButton) as never)
+      await bot.handleUpdate(withButtons(rentReminderCallbackUpdate(receiptButton)) as never)
 
       expect(financeService.closeInputs).toEqual([
         {
@@ -588,6 +619,33 @@ describe('registerPaymentReminderActions', () => {
       // The receipt reply is not redrawn as a payment card.
       const edit = calls.find((call) => call.method === 'editMessageText')
       expect(edit?.payload).toMatchObject({ text: 'Rent reminder\n✅ Recorded.' })
+    })
+
+    test('on the daily photo message, the last button turns into a "Recorded" caption line', async () => {
+      const { bot, calls, financeService } = setupBot()
+      financeService.actorIsAdmin = true
+      const update = rentReminderCallbackUpdate(receiptButton)
+      const { text: _text, ...messageWithoutText } = update.callback_query.message
+      const photoUpdate = withButtons(
+        {
+          ...update,
+          callback_query: { ...update.callback_query, message: messageWithoutText as never }
+        },
+        {
+          photo: [{ file_id: 'p', file_unique_id: 'u', width: 10, height: 10 }],
+          caption: 'Unpaid as of May 20',
+          caption_entities: [{ type: 'bold', offset: 0, length: 19 }]
+        }
+      )
+
+      await bot.handleUpdate(photoUpdate as never)
+
+      expect(calls.some((call) => call.method === 'editMessageText')).toBe(false)
+      expect(calls.find((call) => call.method === 'editMessageCaption')?.payload).toMatchObject({
+        caption: 'Unpaid as of May 20\n✅ Recorded.',
+        caption_entities: [{ type: 'bold', offset: 0, length: 19 }],
+        reply_markup: { inline_keyboard: [] }
+      })
     })
   })
 })

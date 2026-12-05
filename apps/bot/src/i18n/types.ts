@@ -167,6 +167,7 @@ export interface BotTranslationCatalog {
     notMember: string
     paymentRecordedToast: string
     paymentNotRecorded: string
+    paymentNotMarkable: string
     reminderUnavailable: string
     noRentDestinations: string
     everyonePaid: string
