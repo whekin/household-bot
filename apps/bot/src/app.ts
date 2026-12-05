@@ -350,9 +350,40 @@ export async function createBotRuntimeApp(): Promise<BotRuntimeApp> {
         logger: getLogger('purchase-auto-confirm')
       })
     : null
+  // Each job runs on its own: the reminders scanned after these must go out even
+  // when a routine or the purchase sweep throws.
+  const backgroundLogger = getLogger('scheduler')
+  const runIsolatedJob = async (job: string, run: (() => Promise<unknown>) | undefined) => {
+    if (!run) return
+    try {
+      await run()
+    } catch (error) {
+      backgroundLogger.error(
+        {
+          event: 'scheduler.background_job_failed',
+          job,
+          error: error instanceof Error ? error.message : String(error)
+        },
+        'Background job failed; continuing with the rest of the tick'
+      )
+    }
+  }
+  let builtInRemindersReconciled = false
   const runBackgroundTick = async () => {
-    await routineRuntime?.delivery.tick()
-    await purchaseAutoConfirmSweeper?.sweep()
+    if (!builtInRemindersReconciled && scheduledDispatchService) {
+      await runIsolatedJob('reconcile_reminders', async () => {
+        await scheduledDispatchService.reconcileAllBuiltInDispatches()
+        builtInRemindersReconciled = true
+      })
+    }
+    await runIsolatedJob(
+      'routines',
+      routineRuntime ? () => routineRuntime.delivery.tick() : undefined
+    )
+    await runIsolatedJob(
+      'purchase_auto_confirm',
+      purchaseAutoConfirmSweeper ? () => purchaseAutoConfirmSweeper.sweep() : undefined
+    )
   }
 
   if (purchaseRepositoryClient && householdConfigurationRepositoryClient) {
@@ -1158,7 +1189,12 @@ export async function createBotRuntimeApp(): Promise<BotRuntimeApp> {
   })
 
   if (scheduledDispatchService) {
-    await scheduledDispatchService.reconcileAllBuiltInDispatches()
+    // A database hiccup here must not crash-loop the bot. Without this reconcile
+    // there may be no reminder left to send, so the tick retries it until it works.
+    await runIsolatedJob('reconcile_reminders', async () => {
+      await scheduledDispatchService.reconcileAllBuiltInDispatches()
+      builtInRemindersReconciled = true
+    })
   }
 
   // The self-hosted provider has no external scheduler, so poll for due

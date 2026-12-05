@@ -249,8 +249,26 @@ export function createScheduledDispatchHandler(options: {
         BillingPeriod.fromInstant(
           dispatch.dueAt.toZonedDateTimeISO(dispatch.timezone).toInstant()
         ).toString()
+      // A reminder must go out even when the dashboard is broken (an FX outage once
+      // made every rent dashboard throw); it then falls back to minimal content.
       const dashboard = options.financeServiceForHousehold
-        ? await options.financeServiceForHousehold(dispatch.householdId).generateDashboard(period)
+        ? await options
+            .financeServiceForHousehold(dispatch.householdId)
+            .generateDashboard(period)
+            .catch((error: unknown) => {
+              options.logger?.error(
+                {
+                  event: 'scheduled_dispatch.dashboard_failed',
+                  householdId: dispatch.householdId,
+                  dispatchId: dispatch.id,
+                  kind: dispatch.kind,
+                  period,
+                  error
+                },
+                'Dashboard failed while building a scheduled reminder'
+              )
+              return null
+            })
         : null
 
       if (options.paymentInstructionPublisher) {
@@ -352,7 +370,22 @@ export function createScheduledDispatchHandler(options: {
             messageId: event.deliveredTelegramMessageId
           }
         }
-      } else {
+      }
+      // The audit feed swallows send errors and skips disabled categories, and a
+      // reminder it did not deliver must not be marked sent. Sending directly
+      // throws on failure, which releases the dispatch for the next tick.
+      if (!deliveredMessage) {
+        if (options.auditNotificationService) {
+          options.logger?.warn(
+            {
+              event: 'scheduled_dispatch.audit_delivery_missing',
+              householdId: dispatch.householdId,
+              dispatchId: dispatch.id,
+              kind: dispatch.kind
+            },
+            'Audit feed did not deliver the reminder; sending it directly'
+          )
+        }
         const sent = await options.sendTopicMessage({
           householdId: dispatch.householdId,
           chatId: chat.telegramChatId,

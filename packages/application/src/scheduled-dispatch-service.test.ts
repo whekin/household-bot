@@ -351,3 +351,71 @@ describe('createScheduledDispatchService', () => {
     expect(scheduler.scheduled).toHaveLength(4)
   })
 })
+
+describe('built-in reminders across restarts', () => {
+  function setup() {
+    const repository = new ScheduledDispatchRepositoryStub()
+    const scheduler = createSchedulerStub()
+    const service = createScheduledDispatchService({
+      repository,
+      scheduler,
+      householdConfigurationRepository: {
+        async getHouseholdBillingSettings() {
+          return billingSettings()
+        },
+        async getHouseholdChatByHouseholdId() {
+          return householdChat()
+        },
+        async listReminderTargets(): Promise<readonly ReminderTarget[]> {
+          return []
+        }
+      }
+    })
+    const warning = () =>
+      [...repository.dispatches.values()].filter(
+        (dispatch) => dispatch.kind === 'rent_warning' && dispatch.status === 'scheduled'
+      )
+    return { repository, service, warning }
+  }
+
+  // Rent warning: day 3 at 09:00 Tbilisi, i.e. 05:00Z.
+  test('an overdue unsent reminder stays due instead of moving to next month', async () => {
+    const { service, warning } = setup()
+    await service.reconcileHouseholdBuiltInDispatches(
+      'household-1',
+      Temporal.Instant.from('2026-03-01T00:00:00Z')
+    )
+    const march = warning()[0]!
+
+    // The bot restarts half a day after the reminder was due and was never sent.
+    await service.reconcileHouseholdBuiltInDispatches(
+      'household-1',
+      Temporal.Instant.from('2026-03-03T17:00:00Z')
+    )
+
+    expect(warning()).toEqual([march])
+    expect(march.period).toBe('2026-03')
+  })
+
+  test('a stale reminder moves to next month as a new dispatch without the old claim', async () => {
+    const { repository, service, warning } = setup()
+    await service.reconcileHouseholdBuiltInDispatches(
+      'household-1',
+      Temporal.Instant.from('2026-03-01T00:00:00Z')
+    )
+    const march = warning()[0]!
+    // A crash mid-send left the delivery claim behind.
+    await repository.claimScheduledDispatchDelivery(march.id)
+
+    await service.reconcileHouseholdBuiltInDispatches(
+      'household-1',
+      Temporal.Instant.from('2026-03-10T00:00:00Z')
+    )
+
+    const [april] = warning()
+    expect(april?.period).toBe('2026-04')
+    expect(april?.id).not.toBe(march.id)
+    expect((await repository.getScheduledDispatchById(march.id))?.status).toBe('cancelled')
+    expect((await repository.claimScheduledDispatchDelivery(april!.id)).claimed).toBe(true)
+  })
+})

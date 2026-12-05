@@ -61,7 +61,8 @@ function notification(input: Partial<AdHocNotificationRecord> = {}): AdHocNotifi
   }
 }
 
-function createAuditNotificationServiceStub() {
+function createAuditNotificationServiceStub(options: { delivered?: boolean } = {}) {
+  const delivered = options.delivered ?? true
   const events: Parameters<HouseholdAuditNotificationService['recordEvent']>[0][] = []
   const service: HouseholdAuditNotificationService = {
     recordEvent: async (input) => {
@@ -75,10 +76,12 @@ function createAuditNotificationServiceStub() {
         category: input.category,
         summaryText: input.summaryText,
         metadata: input.metadata ?? {},
-        deliveryStatus: 'pending',
-        deliveredTelegramChatId: null,
-        deliveredTelegramThreadId: null,
-        deliveredTelegramMessageId: null,
+        // Delivered like the real feed; undelivered models a disabled category or
+        // a swallowed Telegram error.
+        deliveryStatus: delivered ? 'sent' : 'failed',
+        deliveredTelegramChatId: delivered ? 'chat-1' : null,
+        deliveredTelegramThreadId: delivered ? '501' : null,
+        deliveredTelegramMessageId: delivered ? `audit-message-${events.length}` : null,
         deliveryError: null,
         createdAt: Temporal.Instant.from('2026-03-24T00:00:00Z')
       }
@@ -756,5 +759,132 @@ describe('createScheduledDispatchHandler', () => {
     expect(payload).toEqual({ ok: true, dispatchId: 'dispatch-rent', outcome: 'sent' })
     expect(sentTopicMessages).toHaveLength(1)
     expect(markedDispatches).toEqual(['dispatch-rent'])
+  })
+
+  describe('built-in reminders that must not be lost', () => {
+    function harness(input: {
+      auditDelivered: boolean
+      generateDashboard?: () => Promise<never>
+      sendTopicMessage?: () => Promise<{ telegramMessageId: string }>
+    }) {
+      const dispatch = scheduledDispatch({
+        id: 'dispatch-rent',
+        householdId: 'household-1',
+        kind: 'rent_warning',
+        period: '2026-03'
+      })
+      const audit = createAuditNotificationServiceStub({ delivered: input.auditDelivered })
+      const directTexts: string[] = []
+      const markedDispatches: string[] = []
+      const releasedDispatches: string[] = []
+      const service: ScheduledDispatchService = {
+        scheduleAdHocNotification: async () => dispatch,
+        cancelAdHocNotification: async () => {},
+        reconcileHouseholdBuiltInDispatches: async () => {},
+        reconcileAllBuiltInDispatches: async () => {},
+        listDueDispatches: async () => [dispatch],
+        getDispatchById: async () => dispatch,
+        claimDispatch: async () => true,
+        releaseDispatch: async (dispatchId) => {
+          releasedDispatches.push(dispatchId)
+        },
+        markDispatchSent: async (dispatchId) => {
+          markedDispatches.push(dispatchId)
+          return dispatch
+        }
+      }
+      const handler = createScheduledDispatchHandler({
+        scheduledDispatchService: service,
+        adHocNotificationRepository: {
+          async getNotificationById() {
+            throw new Error('not used')
+          },
+          async markNotificationSent() {
+            throw new Error('not used')
+          }
+        },
+        householdConfigurationRepository: {
+          async getHouseholdChatByHouseholdId(): Promise<HouseholdTelegramChatRecord | null> {
+            return {
+              householdId: 'household-1',
+              householdName: 'Kojori',
+              telegramChatId: 'chat-1',
+              telegramChatType: 'supergroup',
+              title: 'Kojori',
+              defaultLocale: 'en'
+            }
+          },
+          async getHouseholdTopicBinding(): Promise<HouseholdTopicBindingRecord | null> {
+            return null
+          },
+          async getHouseholdBillingSettings() {
+            throw new Error('not used')
+          },
+          async listHouseholdMembers(): Promise<readonly HouseholdMemberRecord[]> {
+            return []
+          }
+        },
+        auditNotificationService: audit.service,
+        ...(input.generateDashboard
+          ? {
+              financeServiceForHousehold: () =>
+                ({ generateDashboard: input.generateDashboard }) as never
+            }
+          : {}),
+        sendTopicMessage: async (message) => {
+          directTexts.push(message.text)
+          return input.sendTopicMessage
+            ? await input.sendTopicMessage()
+            : { telegramMessageId: 'direct-1' }
+        },
+        sendDirectMessage: async () => {
+          throw new Error('not used')
+        }
+      })
+      async function run() {
+        const response = await handler.handleDueDispatches(
+          new Request('http://localhost/jobs/dispatch-due?limit=10', { method: 'POST' })
+        )
+        const payload = (await response.json()) as { results: Array<{ outcome: string }> }
+        return payload.results.map((result) => result.outcome)
+      }
+      return { run, audit, directTexts, markedDispatches, releasedDispatches }
+    }
+
+    test('a reminder the audit feed did not deliver is sent directly', async () => {
+      const h = harness({ auditDelivered: false })
+
+      expect(await h.run()).toEqual(['sent'])
+      expect(h.audit.events).toHaveLength(1)
+      expect(h.directTexts).toHaveLength(1)
+      expect(h.markedDispatches).toEqual(['dispatch-rent'])
+    })
+
+    test('a reminder nobody could deliver stays due for the next tick', async () => {
+      const h = harness({
+        auditDelivered: false,
+        sendTopicMessage: async () => {
+          throw new Error('Telegram is down')
+        }
+      })
+
+      expect(await h.run()).toEqual(['error'])
+      expect(h.markedDispatches).toEqual([])
+      expect(h.releasedDispatches).toEqual(['dispatch-rent'])
+    })
+
+    test('a failing dashboard still sends the reminder with minimal content', async () => {
+      const h = harness({
+        auditDelivered: true,
+        generateDashboard: async () => {
+          throw new Error('exchange rate unavailable')
+        }
+      })
+
+      expect(await h.run()).toEqual(['sent'])
+      expect(h.audit.events).toHaveLength(1)
+      expect(h.directTexts).toEqual([])
+      expect(h.markedDispatches).toEqual(['dispatch-rent'])
+    })
   })
 })

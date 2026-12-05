@@ -1,4 +1,4 @@
-import { and, asc, eq, lte } from 'drizzle-orm'
+import { and, asc, eq, lt, lte } from 'drizzle-orm'
 
 import { createDbClient, schema } from '@household/db'
 import { instantFromDatabaseValue, instantToDate, nowInstant } from '@household/domain'
@@ -9,6 +9,8 @@ import type {
 } from '@household/ports'
 
 const DELIVERY_CLAIM_SOURCE = 'scheduled-dispatch'
+// Far longer than one reminder send, including a slow dashboard and Telegram retries.
+const ABANDONED_CLAIM_MINUTES = 10
 
 function scheduledDispatchSelect() {
   return {
@@ -218,6 +220,25 @@ export function createDbScheduledDispatchRepository(databaseUrl: string): {
           dispatchId,
           claimed: false
         } satisfies ClaimScheduledDispatchDeliveryResult
+      }
+
+      // A claim is held only while one worker sends. A crash between claiming and
+      // marking the dispatch sent leaves the claim behind; once it is older than
+      // any send can take, it is abandoned and must not silence the reminder.
+      if (dispatch.status === 'scheduled') {
+        await db
+          .delete(schema.processedBotMessages)
+          .where(
+            and(
+              eq(schema.processedBotMessages.householdId, dispatch.householdId),
+              eq(schema.processedBotMessages.source, DELIVERY_CLAIM_SOURCE),
+              eq(schema.processedBotMessages.sourceMessageKey, dispatchId),
+              lt(
+                schema.processedBotMessages.processedAt,
+                instantToDate(nowInstant().subtract({ minutes: ABANDONED_CLAIM_MINUTES }))
+              )
+            )
+          )
       }
 
       const rows = await db

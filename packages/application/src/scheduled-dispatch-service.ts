@@ -8,6 +8,12 @@ import type {
 } from '@household/ports'
 
 const BUILT_IN_DISPATCH_KINDS = ['utilities', 'rent_warning', 'rent_due'] as const
+/**
+ * How late an unsent built-in reminder may still go out. A restart, a deploy or a
+ * failing send can leave the reminder overdue; reconciling must not push it to next
+ * month, or that month's reminder is silently lost. Older than this it is stale.
+ */
+const OVERDUE_BUILT_IN_DISPATCH_GRACE_HOURS = 72
 const DEFAULT_DUE_DISPATCH_SCAN_LIMIT = 25
 const MAX_DUE_DISPATCH_SCAN_LIMIT = 100
 
@@ -180,7 +186,19 @@ export function createScheduledDispatchService(input: {
       return
     }
 
-    if (!inputValue.existing || inputValue.existing.status !== 'scheduled') {
+    // Another period gets its own dispatch: a reused id would inherit the old
+    // period's delivery claim, and a claim left by a crash would then block it too.
+    const replacesOtherPeriod =
+      inputValue.existing?.status === 'scheduled' &&
+      inputValue.existing.period !== inputValue.period
+    if (replacesOtherPeriod && inputValue.existing) {
+      if (inputValue.existing.providerDispatchId) {
+        await input.scheduler.cancelDispatch(inputValue.existing.providerDispatchId)
+      }
+      await input.repository.cancelScheduledDispatch(inputValue.existing.id, nowInstant())
+    }
+
+    if (!inputValue.existing || inputValue.existing.status !== 'scheduled' || replacesOtherPeriod) {
       const created = await createDispatchRecord({
         householdId: inputValue.householdId,
         kind: inputValue.kind,
@@ -218,15 +236,18 @@ export function createScheduledDispatchService(input: {
       input.repository.listScheduledDispatchesForHousehold(householdId)
     ])
 
-    const existingByKind = new Map(
-      existingDispatches
-        .filter((dispatch) =>
-          BUILT_IN_DISPATCH_KINDS.includes(
-            dispatch.kind as (typeof BUILT_IN_DISPATCH_KINDS)[number]
-          )
-        )
-        .map((dispatch) => [dispatch.kind, dispatch])
-    )
+    // The live dispatch of each kind: the scheduled one if any, else the latest.
+    const existingByKind = new Map<ScheduledDispatchKind, ScheduledDispatchRecord>()
+    for (const dispatch of existingDispatches) {
+      if (
+        !BUILT_IN_DISPATCH_KINDS.includes(dispatch.kind as (typeof BUILT_IN_DISPATCH_KINDS)[number])
+      ) {
+        continue
+      }
+      const current = existingByKind.get(dispatch.kind)
+      if (current?.status === 'scheduled' && dispatch.status !== 'scheduled') continue
+      existingByKind.set(dispatch.kind, dispatch)
+    }
 
     if (!chat) {
       for (const dispatch of existingByKind.values()) {
@@ -243,6 +264,17 @@ export function createScheduledDispatchService(input: {
     }
 
     for (const kind of BUILT_IN_DISPATCH_KINDS) {
+      const existing = existingByKind.get(kind) ?? null
+      if (
+        existing?.status === 'scheduled' &&
+        existing.dueAt.epochMilliseconds <= asOf.epochMilliseconds &&
+        existing.dueAt.add({ hours: OVERDUE_BUILT_IN_DISPATCH_GRACE_HOURS }).epochMilliseconds >
+          asOf.epochMilliseconds
+      ) {
+        // Still owed: leave it due so the next tick sends it.
+        continue
+      }
+
       const next = nextBuiltInDispatch({
         kind,
         timezone: settings.timezone,
@@ -256,7 +288,7 @@ export function createScheduledDispatchService(input: {
         dueAt: next.dueAt,
         timezone: settings.timezone,
         period: next.period,
-        existing: existingByKind.get(kind) ?? null
+        existing
       })
     }
   }
