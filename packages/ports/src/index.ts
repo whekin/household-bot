@@ -137,3 +137,7 @@ export type {
   RoutineDocument,
   RoutineRepository
 } from './routines'
+export type {
+  OverduePaymentDigestRecord,
+  OverduePaymentDigestRepository
+} from './overdue-payment-digests'

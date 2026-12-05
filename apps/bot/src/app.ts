@@ -1,5 +1,5 @@
 import { createRoutineRuntime } from './routine-runtime'
-import { webhookCallback } from 'grammy'
+import { InputFile, webhookCallback } from 'grammy'
 
 import {
   createAdHocNotificationService,
@@ -97,6 +97,8 @@ import { createScheduledDispatchHandler } from './scheduled-dispatch-handler'
 import { createLivePaymentCardService } from './live-payment-cards'
 import { createBotWebhookServer } from './server'
 import { createOpsAlerter } from './ops-alerts'
+import { createOverdueDigestService } from './overdue-digest'
+import { renderOverdueDigestImage } from './overdue-digest-image'
 import { createTelegramTransport } from './runtime/telegram-transport'
 import { createFinanceServiceRegistry } from './runtime/finance-service-registry'
 import { createBotRepositoryClients } from './runtime/repositories'
@@ -131,7 +133,8 @@ export async function createBotRuntimeApp(): Promise<BotRuntimeApp> {
     topicMessageHistory: topicMessageHistoryRepositoryClient,
     adHocNotification: adHocNotificationRepositoryClient,
     auditNotification: auditNotificationRepositoryClient,
-    paymentCards: paymentCardRepositoryClient
+    paymentCards: paymentCardRepositoryClient,
+    overduePaymentDigests: overduePaymentDigestRepositoryClient
   } = repositoryClients
   const bot = createTelegramBot(
     runtime.telegramBotToken,
@@ -388,6 +391,44 @@ export async function createBotRuntimeApp(): Promise<BotRuntimeApp> {
       )
     }
   }
+  const overdueDigestService =
+    householdConfigurationRepositoryClient &&
+    financeServiceRegistry &&
+    overduePaymentDigestRepositoryClient
+      ? createOverdueDigestService({
+          householdConfigurationRepository: householdConfigurationRepositoryClient.repository,
+          financeServiceForHousehold,
+          repository: overduePaymentDigestRepositoryClient.repository,
+          renderImage: (view) => renderOverdueDigestImage(view),
+          transport: {
+            async sendPhoto(input) {
+              const message = await bot.api.sendPhoto(
+                input.chatId,
+                new InputFile(input.photo, 'unpaid.png'),
+                {
+                  caption: input.caption,
+                  parse_mode: 'HTML',
+                  message_thread_id: Number(input.threadId),
+                  reply_markup: input.replyMarkup
+                }
+              )
+              return { telegramMessageId: message.message_id.toString() }
+            },
+            async sendMessage(input) {
+              const message = await bot.api.sendMessage(input.chatId, input.text, {
+                parse_mode: 'HTML',
+                message_thread_id: Number(input.threadId),
+                reply_markup: input.replyMarkup
+              })
+              return { telegramMessageId: message.message_id.toString() }
+            },
+            async deleteMessage(input) {
+              await bot.api.deleteMessage(input.chatId, Number(input.messageId))
+            }
+          },
+          logger: getLogger('overdue-digest')
+        })
+      : null
   let builtInRemindersReconciled = false
   const runBackgroundTick = async () => {
     if (!builtInRemindersReconciled && scheduledDispatchService) {
@@ -403,6 +444,10 @@ export async function createBotRuntimeApp(): Promise<BotRuntimeApp> {
     await runIsolatedJob(
       'purchase_auto_confirm',
       purchaseAutoConfirmSweeper ? () => purchaseAutoConfirmSweeper.sweep() : undefined
+    )
+    await runIsolatedJob(
+      'overdue_digest',
+      overdueDigestService ? () => overdueDigestService.tick() : undefined
     )
   }
 

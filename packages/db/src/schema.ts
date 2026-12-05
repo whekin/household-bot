@@ -526,6 +526,32 @@ export const processedBotMessages = pgTable(
   })
 )
 
+// One row per household per local day: the daily "still unpaid" message. 'sending'
+// rows older than a few minutes are abandoned claims; 'sent' rows are never reclaimed,
+// and keep the message id so the next day's digest can delete this one.
+export const overduePaymentDigests = pgTable(
+  'overdue_payment_digests',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    householdId: uuid('household_id')
+      .notNull()
+      .references(() => households.id, { onDelete: 'cascade' }),
+    localDate: text('local_date').notNull(),
+    status: text('status').notNull().default('sending'),
+    telegramChatId: text('telegram_chat_id'),
+    telegramMessageId: text('telegram_message_id'),
+    claimedAt: timestamp('claimed_at', { withTimezone: true }).defaultNow().notNull(),
+    sentAt: timestamp('sent_at', { withTimezone: true }),
+    clearedAt: timestamp('cleared_at', { withTimezone: true })
+  },
+  (table) => ({
+    householdDateUnique: uniqueIndex('overdue_payment_digests_household_date_unique').on(
+      table.householdId,
+      table.localDate
+    )
+  })
+)
+
 export const adHocNotifications = pgTable(
   'ad_hoc_notifications',
   {

@@ -108,3 +108,4 @@ export {
   hasExplicitMoneyUnit,
   hasInvalidMoneyAmount
 } from './payment-amounts'
+export { billingPeriodLockDate } from './cycle-exchange-rate'

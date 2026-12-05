@@ -4,6 +4,7 @@ export { createDbAnonymousFeedbackRepository } from './anonymous-feedback-reposi
 export { createDbFinanceRepository } from './finance-repository'
 export { createDbHouseholdConfigurationRepository } from './household-config-repository'
 export { createDbTelegramPaymentCardRepository } from './payment-card-repository'
+export { createDbOverduePaymentDigestRepository } from './overdue-payment-digest-repository'
 export { createDbProcessedBotMessageRepository } from './processed-bot-message-repository'
 export { createDbScheduledDispatchRepository } from './scheduled-dispatch-repository'
 export { createDbTelegramPendingActionRepository } from './telegram-pending-action-repository'

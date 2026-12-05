@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "bun run src/index.ts",
-    "build": "bun build src/index.ts src/lambda.ts src/scheduler-runner.ts --outdir dist --target bun",
+    "build": "bun build src/index.ts src/lambda.ts src/scheduler-runner.ts src/overdue-digest-preview.ts --outdir dist --target bun",
     "typecheck": "tsgo --project tsconfig.json --noEmit",
     "test": "bun test --pass-with-no-tests",
     "test:integration": "OPENAI_API_KEY=$(grep OPENAI_API_KEY ../../.env | cut -d= -f2-) RUN_INTEGRATION_TESTS=1 bun test --testPathPattern integration",
@@ -18,8 +18,10 @@
     "@household/domain": "workspace:*",
     "@household/observability": "workspace:*",
     "@household/ports": "workspace:*",
+    "@resvg/resvg-wasm": "2.6.2",
     "drizzle-orm": "^0.45.1",
     "google-auth-library": "^10.6.2",
-    "grammy": "1.41.1"
+    "grammy": "1.41.1",
+    "satori": "0.64.3"
   }
 }

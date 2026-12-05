@@ -1,0 +1,256 @@
+import { billingPeriodLockDate, type FinanceDashboard } from '@household/application'
+import {
+  BillingPeriod,
+  formatDayDisplay,
+  formatMoneyDisplay,
+  formatMonthDisplay,
+  Money,
+  Temporal
+} from '@household/domain'
+import type { FinancePaymentKind } from '@household/ports'
+import type { InlineKeyboardMarkup } from 'grammy/types'
+
+import { escapeHtml } from './html'
+import type { BotLocale } from './i18n'
+import { overdueDigestCopy } from './i18n/overdue-digest'
+import { PAYMENT_REMINDER_PAID_CALLBACK_PREFIX } from './payment-reminder-content'
+
+// Telegram's caption limit is 1024; the rest is room for the "✅ Recorded." line the
+// paid button appends once every part is settled.
+export const CAPTION_BUDGET = 1000
+export const MAX_BUTTONS = 8
+const MAX_IMAGE_MEMBERS = 8
+const MAX_IMAGE_CHIPS = 6
+const BUTTON_NAME_MAX = 14
+
+export interface OverduePart {
+  memberId: string
+  displayName: string
+  kind: FinancePaymentKind
+  period: string
+  /** What the paid button records: `suggestedAmount`, net of partial payments. */
+  amount: Money
+}
+
+export interface OverdueDigestMember {
+  memberId: string
+  displayName: string
+  parts: readonly OverduePart[]
+  /** One per currency: past months keep the currency they were billed in. */
+  totals: readonly Money[]
+}
+
+export interface OverdueDigest {
+  localDate: string
+  parts: readonly OverduePart[]
+  members: readonly OverdueDigestMember[]
+  totals: readonly Money[]
+}
+
+export interface OverdueDigestImageView {
+  title: string
+  dateLabel: string
+  totalLabel: string
+  total: string
+  members: readonly {
+    name: string
+    total: string
+    chips: readonly { kind: FinancePaymentKind; label: string; amount: string }[]
+    moreChips: number
+  }[]
+  moreMembers: number
+}
+
+export interface OverdueDigestMessage {
+  caption: string
+  replyMarkup: InlineKeyboardMarkup
+  imageView: OverdueDigestImageView
+}
+
+const KIND_ORDER: Record<FinancePaymentKind, number> = { rent: 0, utilities: 1 }
+
+/**
+ * Every part some member still owes after its due date has passed, oldest first.
+ * The due day itself is not overdue, matching how the dashboard flags months.
+ */
+export function selectOverdueParts(
+  dashboard: FinanceDashboard,
+  today: Temporal.PlainDate
+): OverduePart[] {
+  const parts: OverduePart[] = []
+  for (const summary of dashboard.paymentPeriods ?? []) {
+    for (const kindSummary of summary.kinds) {
+      if (
+        summary.isCurrentPeriod &&
+        kindSummary.kind === 'utilities' &&
+        !dashboard.utilityBillingPlan
+      ) {
+        continue
+      }
+      const dueDate = billingPeriodLockDate(
+        BillingPeriod.fromString(summary.period),
+        kindSummary.kind === 'rent' ? dashboard.rentDueDay : dashboard.utilitiesDueDay
+      )
+      if (Temporal.PlainDate.compare(today, dueDate) <= 0) {
+        continue
+      }
+      for (const member of kindSummary.unresolvedMembers) {
+        if (member.effectivelySettled || member.suggestedAmount.amountMinor <= 0n) {
+          continue
+        }
+        parts.push({
+          memberId: member.memberId,
+          displayName: member.displayName,
+          kind: kindSummary.kind,
+          period: summary.period,
+          amount: member.suggestedAmount
+        })
+      }
+    }
+  }
+  return parts.sort(
+    (left, right) =>
+      left.period.localeCompare(right.period) ||
+      KIND_ORDER[left.kind] - KIND_ORDER[right.kind] ||
+      left.displayName.localeCompare(right.displayName) ||
+      left.memberId.localeCompare(right.memberId)
+  )
+}
+
+function sumByCurrency(amounts: readonly Money[]): Money[] {
+  const totals = new Map<string, Money>()
+  for (const amount of amounts) {
+    const current = totals.get(amount.currency)
+    totals.set(amount.currency, current ? current.add(amount) : amount)
+  }
+  return [...totals.values()]
+}
+
+export function buildOverdueDigest(
+  dashboard: FinanceDashboard,
+  today: Temporal.PlainDate
+): OverdueDigest {
+  const parts = selectOverdueParts(dashboard, today)
+  // Parts are sorted oldest first, so first appearance orders members by their oldest debt.
+  const byMember = new Map<string, OverduePart[]>()
+  for (const part of parts) {
+    byMember.set(part.memberId, [...(byMember.get(part.memberId) ?? []), part])
+  }
+  return {
+    localDate: today.toString(),
+    parts,
+    members: [...byMember.values()].map((memberParts) => ({
+      memberId: memberParts[0]!.memberId,
+      displayName: memberParts[0]!.displayName,
+      parts: memberParts,
+      totals: sumByCurrency(memberParts.map((part) => part.amount))
+    })),
+    totals: sumByCurrency(parts.map((part) => part.amount))
+  }
+}
+
+function money(amount: Money, locale: BotLocale): string {
+  return formatMoneyDisplay(amount.amountMinor, amount.currency, locale)
+}
+
+function totalsText(totals: readonly Money[], locale: BotLocale): string {
+  return totals.map((total) => money(total, locale)).join(' + ')
+}
+
+/** "ноябрь", or "ноябрь 2025" when the month is not in this year. */
+function monthLabel(period: string, localDate: string, locale: BotLocale): string {
+  const month = formatMonthDisplay(period, locale)
+  return period.slice(0, 4) === localDate.slice(0, 4) ? month : `${month} ${period.slice(0, 4)}`
+}
+
+function shortName(name: string): string {
+  return name.length > BUTTON_NAME_MAX ? `${name.slice(0, BUTTON_NAME_MAX - 1)}…` : name
+}
+
+// No emoji font ships with the image, so pictographs would render as boxes there.
+function imageSafeName(name: string): string {
+  const cleaned = name.replace(/[\p{Extended_Pictographic}\u{FE0F}\u{200D}]/gu, '').trim()
+  return cleaned || name
+}
+
+export function buildOverdueDigestMessage(
+  digest: OverdueDigest,
+  locale: BotLocale
+): OverdueDigestMessage {
+  const t = overdueDigestCopy[locale]
+  const label = (part: OverduePart) =>
+    t.partLabel(part.kind, monthLabel(part.period, digest.localDate, locale))
+  const date = formatDayDisplay(digest.localDate, locale)
+
+  const fullBlock = (member: OverdueDigestMember): string => {
+    if (member.parts.length === 1) {
+      const part = member.parts[0]!
+      return escapeHtml(
+        t.memberSinglePart(member.displayName, label(part), money(part.amount, locale))
+      )
+    }
+    return [
+      escapeHtml(t.memberWithParts(member.displayName, totalsText(member.totals, locale))),
+      ...member.parts.map((part) => escapeHtml(t.partLine(label(part), money(part.amount, locale))))
+    ].join('\n')
+  }
+  const collapsedLine = (member: OverdueDigestMember): string =>
+    escapeHtml(
+      t.memberCollapsed(member.displayName, totalsText(member.totals, locale), member.parts.length)
+    )
+
+  const omittedButtons = Math.max(0, digest.parts.length - MAX_BUTTONS)
+  const head = `<b>${escapeHtml(t.captionTitle(date))}</b>`
+  const tail = [
+    escapeHtml(t.total(totalsText(digest.totals, locale))),
+    escapeHtml(t.hint),
+    ...(omittedButtons > 0 ? [escapeHtml(t.moreButtons(omittedButtons))] : [])
+  ].join('\n')
+  const compose = (body: string) => `${head}\n\n${body}\n\n${tail}`
+
+  // Full blocks, then one line per member, then as many members as still fit.
+  let caption = compose(digest.members.map(fullBlock).join('\n\n'))
+  if (caption.length > CAPTION_BUDGET) {
+    caption = compose(digest.members.map(collapsedLine).join('\n'))
+  }
+  if (caption.length > CAPTION_BUDGET) {
+    const lines = digest.members.map(collapsedLine)
+    let kept = lines.length
+    while (kept > 0) {
+      const rest = digest.members.length - kept
+      const body = [...lines.slice(0, kept), ...(rest > 0 ? [escapeHtml(t.moreMembers(rest))] : [])]
+      caption = compose(body.join('\n'))
+      if (caption.length <= CAPTION_BUDGET) break
+      kept -= 1
+    }
+  }
+
+  const replyMarkup: InlineKeyboardMarkup = {
+    inline_keyboard: digest.parts.slice(0, MAX_BUTTONS).map((part) => [
+      {
+        text: t.button(shortName(part.displayName), label(part), money(part.amount, locale)),
+        callback_data: `${PAYMENT_REMINDER_PAID_CALLBACK_PREFIX}${part.kind}:${part.period}:${part.memberId}`
+      }
+    ])
+  }
+
+  const imageView: OverdueDigestImageView = {
+    title: t.imageTitle,
+    dateLabel: t.imageDate(date),
+    totalLabel: t.imageTotal,
+    total: totalsText(digest.totals, locale),
+    members: digest.members.slice(0, MAX_IMAGE_MEMBERS).map((member) => ({
+      name: imageSafeName(member.displayName),
+      total: totalsText(member.totals, locale),
+      chips: member.parts.slice(0, MAX_IMAGE_CHIPS).map((part) => ({
+        kind: part.kind,
+        label: `${t.imageKind(part.kind)} · ${monthLabel(part.period, digest.localDate, locale)}`,
+        amount: money(part.amount, locale)
+      })),
+      moreChips: Math.max(0, member.parts.length - MAX_IMAGE_CHIPS)
+    })),
+    moreMembers: Math.max(0, digest.members.length - MAX_IMAGE_MEMBERS)
+  }
+
+  return { caption, replyMarkup, imageView }
+}
