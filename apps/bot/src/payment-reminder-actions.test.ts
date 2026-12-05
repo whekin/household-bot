@@ -7,6 +7,7 @@ import type {
   HouseholdAuditNotificationService
 } from '@household/application'
 import { Money } from '@household/domain'
+import type { Logger } from '@household/observability'
 
 import { createTelegramBot } from './bot'
 import { registerPaymentReminderActions } from './payment-reminder-actions'
@@ -318,6 +319,7 @@ function setupBot(
     reminderThreadId?: string
     paymentsThreadId?: string
     dashboard?: FinanceDashboard
+    failAudit?: boolean
   } = {}
 ) {
   const bot = createTelegramBot('000000:test-token')
@@ -329,6 +331,7 @@ function setupBot(
   const auditEvents: unknown[] = []
   const auditNotificationService = {
     recordEvent: async (input: Parameters<HouseholdAuditNotificationService['recordEvent']>[0]) => {
+      if (options.failAudit) throw new Error('audit topic is gone')
       auditEvents.push(input)
       return {} as never
     }
@@ -357,18 +360,28 @@ function setupBot(
     } as never
   })
 
+  const loggedErrors: Array<{ event: unknown }> = []
+  const logger = {
+    error: (fields: { event: unknown }) => loggedErrors.push(fields),
+    warn: () => {},
+    info: () => {},
+    debug: () => {}
+  } as unknown as Logger
+
   registerPaymentReminderActions({
     bot,
     householdConfigurationRepository: createHouseholdRepository(options),
     financeServiceForHousehold: () => financeService,
-    auditNotificationService
+    auditNotificationService,
+    logger
   })
 
   return {
     bot,
     calls,
     financeService,
-    auditEvents
+    auditEvents,
+    loggedErrors
   }
 }
 
@@ -475,5 +488,40 @@ describe('registerPaymentReminderActions', () => {
         }
       }
     ])
+  })
+
+  test('tells the member when marking the payment fails instead of leaving the button spinning', async () => {
+    const { bot, calls, financeService, auditEvents, loggedErrors } = setupBot()
+    financeService.closePaymentPeriod = async () => {
+      throw new Error('Payment funding changed; retry reconciliation')
+    }
+
+    await bot.handleUpdate(rentReminderCallbackUpdate('pr:p:rent:2026-05') as never)
+
+    expect(calls).toEqual([
+      {
+        method: 'answerCallbackQuery',
+        payload: {
+          callback_query_id: 'callback-pr:p:rent:2026-05-555',
+          text: 'The payment was not marked. Try again in a minute.',
+          show_alert: true
+        }
+      }
+    ])
+    expect(auditEvents).toEqual([])
+    expect(loggedErrors).toMatchObject([{ event: 'payment_reminder.mark_paid_failed' }])
+  })
+
+  test('a recorded payment is confirmed even when reporting it fails', async () => {
+    const { bot, calls, financeService, loggedErrors } = setupBot({ failAudit: true })
+
+    await bot.handleUpdate(rentReminderCallbackUpdate('pr:p:rent:2026-05') as never)
+
+    expect(financeService.closeInputs).toHaveLength(1)
+    expect(calls[0]).toMatchObject({
+      method: 'answerCallbackQuery',
+      payload: { text: 'Payment marked' }
+    })
+    expect(loggedErrors).toMatchObject([{ event: 'payment_reminder.after_payment_failed' }])
   })
 })

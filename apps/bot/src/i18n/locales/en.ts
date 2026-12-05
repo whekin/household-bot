@@ -219,6 +219,7 @@ export const enBotTranslations: BotTranslationCatalog = {
     alreadyPaid: 'Already paid',
     notMember: 'Could not find you among the household members',
     paymentRecordedToast: 'Payment marked',
+    paymentNotRecorded: 'The payment was not marked. Try again in a minute.',
     reminderUnavailable: 'This reminder is no longer available',
     noRentDestinations: 'No rent payment details yet.',
     everyonePaid: 'Everyone paid',

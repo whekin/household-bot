@@ -194,15 +194,34 @@ export function registerPaymentReminderActions(options: {
       return
     }
 
-    const result = await action.service.closePaymentPeriod({
+    const context = {
+      householdId: action.actorContext.householdId,
+      memberId: action.actorContext.member.id,
       kind: action.kind,
-      memberIds: [action.actorContext.member.id],
-      actorMemberId: action.actorContext.member.id,
-      periodArg: action.period
-    })
-    // closePaymentPeriod already computed a post-mutation dashboard; only fall back to
-    // building one when it bailed out without producing anything.
-    action.dashboard = result?.dashboard ?? (await action.loadDashboard())
+      period: action.period
+    }
+    let result: Awaited<ReturnType<FinanceCommandService['closePaymentPeriod']>>
+    try {
+      result = await action.service.closePaymentPeriod({
+        kind: action.kind,
+        memberIds: [action.actorContext.member.id],
+        actorMemberId: action.actorContext.member.id,
+        periodArg: action.period
+      })
+    } catch (error) {
+      // Without an answer the button just spins and the member assumes it worked.
+      options.logger?.error(
+        { event: 'payment_reminder.mark_paid_failed', ...context, error },
+        'Marking a payment from a reminder failed'
+      )
+      await safeAnswerCallback(
+        ctx,
+        { text: action.t.paymentNotRecorded, show_alert: true },
+        options.logger
+      )
+      return
+    }
+
     const closed = result?.closedMembers.length ?? 0
     await safeAnswerCallback(
       ctx,
@@ -210,44 +229,56 @@ export function registerPaymentReminderActions(options: {
       options.logger
     )
 
-    if (closed > 0 && options.auditNotificationService) {
-      await options.auditNotificationService.recordEvent({
-        householdId: action.actorContext.householdId,
-        actorMemberId: action.actorContext.member.id,
-        actorDisplayName: action.actorContext.member.displayName,
-        eventType: 'payment.recorded',
-        category: 'payment_events',
-        summaryText: `${action.actorContext.member.displayName} marked ${action.kind} paid for ${formatBillingMonth(action.actorContext.locale, action.period)}`,
-        metadata: {
-          memberId: action.actorContext.member.id,
-          kind: action.kind,
-          period: action.period,
-          closedMembers: (result?.closedMembers ?? []).map((member) => ({
-            memberId: member.memberId,
-            displayName: member.displayName,
-            amountMinor: member.amount.amountMinor.toString(),
-            currency: member.amount.currency
-          }))
-        }
-      })
-    }
+    // The payment is recorded and the member told so; what follows only reports it.
+    try {
+      // closePaymentPeriod already computed a post-mutation dashboard; only fall back to
+      // building one when it bailed out without producing anything.
+      action.dashboard = result?.dashboard ?? (await action.loadDashboard())
 
-    if (closed > 0 && options.livePaymentCardService) {
-      await options.livePaymentCardService.refresh({
-        householdId: action.actorContext.householdId,
-        kind: action.kind,
-        period: action.period,
-        ...(action.dashboard ? { dashboard: action.dashboard } : {})
-      })
-      if (result?.redrawnOpenPeriod) {
-        await options.livePaymentCardService.refresh({
+      if (closed > 0 && options.auditNotificationService) {
+        await options.auditNotificationService.recordEvent({
           householdId: action.actorContext.householdId,
-          kind: 'utilities',
-          period: result.redrawnOpenPeriod
+          actorMemberId: action.actorContext.member.id,
+          actorDisplayName: action.actorContext.member.displayName,
+          eventType: 'payment.recorded',
+          category: 'payment_events',
+          summaryText: `${action.actorContext.member.displayName} marked ${action.kind} paid for ${formatBillingMonth(action.actorContext.locale, action.period)}`,
+          metadata: {
+            memberId: action.actorContext.member.id,
+            kind: action.kind,
+            period: action.period,
+            closedMembers: (result?.closedMembers ?? []).map((member) => ({
+              memberId: member.memberId,
+              displayName: member.displayName,
+              amountMinor: member.amount.amountMinor.toString(),
+              currency: member.amount.currency
+            }))
+          }
         })
       }
-    }
 
-    await refresh(ctx, action, 'compact')
+      if (closed > 0 && options.livePaymentCardService) {
+        await options.livePaymentCardService.refresh({
+          householdId: action.actorContext.householdId,
+          kind: action.kind,
+          period: action.period,
+          ...(action.dashboard ? { dashboard: action.dashboard } : {})
+        })
+        if (result?.redrawnOpenPeriod) {
+          await options.livePaymentCardService.refresh({
+            householdId: action.actorContext.householdId,
+            kind: 'utilities',
+            period: result.redrawnOpenPeriod
+          })
+        }
+      }
+
+      await refresh(ctx, action, 'compact')
+    } catch (error) {
+      options.logger?.error(
+        { event: 'payment_reminder.after_payment_failed', ...context, error },
+        'A payment was recorded from a reminder, but reporting it failed'
+      )
+    }
   })
 }
