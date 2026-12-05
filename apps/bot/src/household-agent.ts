@@ -461,7 +461,8 @@ export function registerHouseholdAgent(bot: Bot, options: HouseholdAgentOptions)
           reason: wake.reason,
           topicRole: target.topicRole,
           chatId: record.chatId,
-          threadId: record.threadId
+          threadId: record.threadId,
+          messageId: record.messageId
         },
         'Agent wake decision'
       )

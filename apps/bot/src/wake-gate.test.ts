@@ -297,6 +297,19 @@ describe('assessWake', () => {
     expect(decision.wake).toBe(false)
   })
 
+  test('a payment reported under the reminder card wakes', async () => {
+    const { classifier } = classifierStub({ completedPaymentFact: true })
+
+    const decision = await assessWake({
+      ...baseInput,
+      topicRole: 'reminders',
+      messageText: 'Оплатила коммуналку',
+      classifier
+    })
+
+    expect(decision).toEqual({ wake: true, reason: 'payment_fact' })
+  })
+
   test('a notification request in the reminders topic wakes', async () => {
     const { classifier } = classifierStub({ notificationRequest: true })
 
@@ -323,7 +336,7 @@ describe('assessWake', () => {
     expect(decision).toEqual({ wake: true, reason: 'notification_request' })
   })
 
-  test('classifier failure means silence', async () => {
+  test('classifier failure means silence, reported as its own reason', async () => {
     const { classifier } = classifierStub(null)
 
     const decision = await assessWake({
@@ -333,7 +346,7 @@ describe('assessWake', () => {
       classifier
     })
 
-    expect(decision.wake).toBe(false)
+    expect(decision).toEqual({ wake: false, reason: 'classifier_unavailable' })
   })
 
   test('missing classifier means silence for non-deterministic triggers', async () => {

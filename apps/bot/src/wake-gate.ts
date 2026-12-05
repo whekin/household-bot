@@ -14,6 +14,7 @@ export interface WakeGateDecision {
     | 'purchase_fact'
     | 'notification_request'
     | 'silent'
+    | 'classifier_unavailable'
 }
 
 export interface WakeClassifierVerdict {
@@ -223,6 +224,10 @@ export function createOpenAiWakeClassifier(
       const text = extractOpenAiResponseText(payload)
       const parsed = parseJsonFromResponseText<WakeClassifierVerdict>(text ?? '')
       if (!parsed || typeof parsed !== 'object') {
+        logger?.error(
+          { event: 'wake_classifier.unparseable', model },
+          'Wake classifier returned no verdict'
+        )
         return null
       }
 
@@ -296,7 +301,8 @@ export async function assessWake(input: {
   })
 
   if (!verdict) {
-    return { wake: false, reason: 'silent' }
+    // Logged apart from 'silent', so a payment dropped by a classifier outage is traceable.
+    return { wake: false, reason: 'classifier_unavailable' }
   }
 
   if (input.hasRecentBotConversation && verdict.addressedToBot) {
@@ -307,7 +313,11 @@ export async function assessWake(input: {
     return { wake: true, reason: 'addressed' }
   }
 
-  if (input.topicRole === 'payments' && verdict.completedPaymentFact) {
+  // The reminders topic is where the payment card lives, so members report payments there too.
+  if (
+    (input.topicRole === 'payments' || input.topicRole === 'reminders') &&
+    verdict.completedPaymentFact
+  ) {
     return { wake: true, reason: 'payment_fact' }
   }
 
