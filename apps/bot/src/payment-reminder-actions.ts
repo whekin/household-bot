@@ -239,6 +239,13 @@ export function registerPaymentReminderActions(options: {
         period: action.period,
         ...(action.dashboard ? { dashboard: action.dashboard } : {})
       })
+      if (result?.redrawnOpenPeriod) {
+        await options.livePaymentCardService.refresh({
+          householdId: action.actorContext.householdId,
+          kind: 'utilities',
+          period: result.redrawnOpenPeriod
+        })
+      }
     }
 
     await refresh(ctx, action, 'compact')

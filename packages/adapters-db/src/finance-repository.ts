@@ -1688,7 +1688,9 @@ export function createDbFinanceRepository(
             )
           )
           .for('update')
-        if (!locked || locked.closedAt) throw new Error('Closed payment period is read-only')
+        // Allocations follow a payment; a payment recorded late into a closed cycle
+        // has to resolve the purchase debt it paid for like any other.
+        if (!locked) throw new Error('Payment period is missing')
         if (
           input.expectedPricingRevision &&
           input.expectedPricingRevision !==
@@ -1706,8 +1708,7 @@ export function createDbFinanceRepository(
               )
             )
             .for('update')
-          if (!cycle || cycle.closedAt)
-            throw new Error('Payment funding changed; retry reconciliation')
+          if (!cycle) throw new Error('Payment funding changed; retry reconciliation')
           const [target] = await tx
             .select()
             .from(schema.paymentRecords)
@@ -2626,7 +2627,7 @@ export function createDbFinanceRepository(
             )
           )
           .for('update')
-        if (!cycle || cycle.closedAt) throw new Error('Closed payment period is read-only')
+        if (!cycle) throw new Error('Payment period is missing')
         const [receipt] = await tx
           .select()
           .from(schema.paymentRecords)
@@ -2751,7 +2752,10 @@ export function createDbFinanceRepository(
             )
           )
         if (duplicate) return null
-        if (cycle.closedAt) throw new Error('Utility payment cycle is closed')
+        // A closed cycle freezes what was charged, not what was paid: a bill paid
+        // on time but recorded after the month closed must still be recordable, or
+        // its payer stays in debt forever. The remaining-amount checks below keep a
+        // late fact from paying more than the bill.
         if (input.utilityBillId) {
           const [bill] = await tx
             .select()

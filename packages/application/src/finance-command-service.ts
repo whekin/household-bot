@@ -354,6 +354,11 @@ export interface FinanceClosePaymentPeriodResult {
     reason: 'already_settled' | 'not_found'
   }[]
   dashboard: FinanceDashboard
+  /**
+   * Set when a payment recorded late, for an already closed month, made the open
+   * month redraw its utilities plan; its payment card is stale and needs a refresh.
+   */
+  redrawnOpenPeriod?: string
 }
 
 export interface FinanceDashboardLedgerEntry {
@@ -4885,6 +4890,24 @@ export function createFinanceCommandService(
     }
   }
 
+  /**
+   * A closed month's plan already charged its payer for purchase debt, and while
+   * that payment was unrecorded the debt stayed outstanding — so the open month's
+   * plan charges it a second time. Recording the payment late clears the debt;
+   * redraw the open plan so the second charge goes away. Payments already made
+   * against it count as coverage, the same as any redraw after publication.
+   */
+  async function redrawOpenPlanAfterLatePayment(
+    cycle: FinanceCycleRecord,
+    recordedCount: number
+  ): Promise<string | null> {
+    if (!cycle.closedAt || recordedCount === 0) return null
+    const openCycle = await getDefaultOpenCycle(dependencies)
+    if (!openCycle || openCycle.id === cycle.id) return null
+    await buildFinanceDashboard(dependencies, openCycle.period, { forcePlanRefresh: true })
+    return openCycle.period
+  }
+
   const service: FinanceCommandService = {
     capturePaymentFundingContext,
     reconcilePaymentPurchaseAllocations,
@@ -5616,6 +5639,7 @@ export function createFinanceCommandService(
           await repository.updateUtilityBillingPlanStatus(utilityPlan.id, 'settled')
         }
 
+        const redrawnOpenPeriod = await redrawOpenPlanAfterLatePayment(cycle, closedMembers.length)
         const nextDashboard =
           (await buildFinanceDashboard(dependencies, dashboard.period, {
             skipPlanRebalance: true
@@ -5626,7 +5650,8 @@ export function createFinanceCommandService(
           kind: input.kind,
           closedMembers,
           skippedMembers,
-          dashboard: nextDashboard
+          dashboard: nextDashboard,
+          ...(redrawnOpenPeriod ? { redrawnOpenPeriod } : {})
         }
       }
 
@@ -5688,12 +5713,14 @@ export function createFinanceCommandService(
         })
       }
 
+      const redrawnOpenPeriod = await redrawOpenPlanAfterLatePayment(cycle, closedMembers.length)
       return {
         period: dashboard.period,
         kind: input.kind,
         closedMembers,
         skippedMembers,
-        dashboard: (await buildFinanceDashboard(dependencies, dashboard.period)) ?? dashboard
+        dashboard: (await buildFinanceDashboard(dependencies, dashboard.period)) ?? dashboard,
+        ...(redrawnOpenPeriod ? { redrawnOpenPeriod } : {})
       }
     },
 

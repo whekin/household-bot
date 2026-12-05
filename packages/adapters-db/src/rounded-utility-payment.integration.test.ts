@@ -358,13 +358,22 @@ integration(
         idempotencyKey: `${waterFacts[0]!.payerMemberId === ionId ? 'race-ion' : 'race-stas'}:${householdId}`
       }
       expect(await finance.repository.addUtilityVendorPaymentFactIfNew(replay)).toBeNull()
+      // A closed month still takes a payment recorded late, but only up to what the
+      // bill has left; it never reopens the amount charged.
       await expect(
         finance.repository.addUtilityVendorPaymentFactIfNew({
           ...replay,
-          amountMinor: 1n,
-          idempotencyKey: `new-closed:${householdId}`
+          amountMinor: 31n,
+          idempotencyKey: `over-closed:${householdId}`
         })
-      ).rejects.toThrow('closed')
+      ).rejects.toThrow('remaining bill amount')
+      expect(
+        await finance.repository.addUtilityVendorPaymentFactIfNew({
+          ...replay,
+          amountMinor: 30n,
+          idempotencyKey: `late-closed:${householdId}`
+        })
+      ).toMatchObject({ amountMinor: 30n })
     } finally {
       await client.db
         .delete(schema.billingCycles)

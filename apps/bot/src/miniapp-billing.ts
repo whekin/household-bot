@@ -2148,7 +2148,14 @@ export function createMiniAppClosePaymentPeriodHandler(options: {
               kind: result.kind,
               period: result.period,
               dashboard: result.dashboard
-            }) ?? Promise.resolve()
+            }) ?? Promise.resolve(),
+            result.redrawnOpenPeriod
+              ? (options.livePaymentCardService?.refresh({
+                  householdId: auth.member.householdId,
+                  kind: 'utilities',
+                  period: result.redrawnOpenPeriod
+                }) ?? Promise.resolve())
+              : Promise.resolve()
           ])
         }
 

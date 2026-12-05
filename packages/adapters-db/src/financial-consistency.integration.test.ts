@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test'
+import { expect, setSystemTime, test } from 'bun:test'
 import { eq } from 'drizzle-orm'
 import {
   createFinanceCommandService,
@@ -1350,6 +1350,75 @@ integration(
         after.categories.find((c) => c.assignedMemberId === f.ids.ion)!.remainingAmount.amountMinor
       ).toBe(0n)
     } finally {
+      await f.cleanup()
+    }
+  }
+)
+
+integration(
+  'a utilities payment recorded after its month closed clears the purchase debt the next plan charged again',
+  async () => {
+    setSystemTime(new Date('2026-11-02T09:00:00Z'))
+    const f = await fixture()
+    const suggested = (
+      dashboard: Awaited<ReturnType<typeof f.service.generateDashboard>>,
+      period: string,
+      memberId: string
+    ) =>
+      dashboard!.paymentPeriods
+        ?.find((summary) => summary.period === period)
+        ?.kinds.find((summary) => summary.kind === 'utilities')
+        ?.unresolvedMembers.find((member) => member.memberId === memberId)
+        ?.suggestedAmount.toMajorString() ?? null
+    try {
+      // Stas buys for everyone, so alisa owes him 10 until a utilities payment settles it.
+      await f.service.addPurchase('Groceries', '40.00', f.ids.stas, 'GEL')
+      await f.service.addUtilityBills(
+        [{ billName: 'Gas', amountMajor: '200.00' }],
+        f.ids.stas,
+        'GEL',
+        '2026-11'
+      )
+      expect(suggested(await f.service.generateDashboard('2026-11'), '2026-11', f.ids.alisa)).toBe(
+        '60.00'
+      )
+
+      // She pays November's gas on time, but nobody records it before December starts.
+      setSystemTime(new Date('2026-12-06T09:00:00Z'))
+      await f.service.ensureExpectedCycle()
+      await f.service.addUtilityBills(
+        [{ billName: 'Gas', amountMajor: '200.00' }],
+        f.ids.stas,
+        'GEL',
+        '2026-12'
+      )
+      const before = await f.service.generateDashboard('2026-12')
+      expect((await f.finance.repository.getCycleByPeriod('2026-11'))!.closedAt).not.toBeNull()
+      expect(suggested(before, '2026-11', f.ids.alisa)).toBe('60.00')
+      // The unpaid November plan and the December plan both charge her the same 10.
+      expect(suggested(before, '2026-12', f.ids.alisa)).toBe('60.00')
+
+      const result = await f.service.closePaymentPeriod({
+        periodArg: '2026-11',
+        kind: 'utilities',
+        memberIds: [f.ids.alisa],
+        actorMemberId: f.ids.stas
+      })
+      expect(result?.closedMembers.map((member) => member.memberId)).toEqual([f.ids.alisa])
+      expect(result?.redrawnOpenPeriod).toBe('2026-12')
+
+      const after = await f.service.generateDashboard('2026-12')
+      expect(suggested(after, '2026-11', f.ids.alisa)).toBeNull()
+      expect(suggested(after, '2026-12', f.ids.alisa)).toBe('50.00')
+      // Her late payment used up 10 of the credit Stas spent on November's plan.
+      expect(suggested(after, '2026-12', f.ids.stas)).toBe('30.00')
+      expect(
+        after!.members
+          .find((m) => m.memberId === f.ids.alisa)!
+          .overduePayments.flatMap((overdue) => overdue.periods)
+      ).not.toContain('2026-11')
+    } finally {
+      setSystemTime()
       await f.cleanup()
     }
   }
