@@ -37,6 +37,8 @@ const ru = {
     `🛒 ${amount} за покупки вернётся в следующем месяце`,
   purchasesDueViaRent: (amount: string) => `🛒 ${amount} за покупки — добавится к аренде`,
   purchasesCreditViaRent: (amount: string) => `🛒 ${amount} за покупки — вычтется из аренды`,
+  purchasesDueSeparately: (amount: string) => `🛒 ${amount} за покупки — переводом, отдельно`,
+  purchasesCreditSeparately: (amount: string) => `🛒 ${amount} за покупки вернут переводом`,
   recipient: (name: string) => `Получатель: ${name}`,
   copyAccount: (bank: string) => `📋 ${bank}`,
   screenshotHint: 'Счета можно внести ответом на это сообщение — скриншотом из Credo или TBC.'
@@ -68,6 +70,8 @@ const en: typeof ru = {
   purchasesCreditNextMonth: (amount) => `🛒 ${amount} for purchases comes back next month`,
   purchasesDueViaRent: (amount) => `🛒 ${amount} for purchases — added to rent`,
   purchasesCreditViaRent: (amount) => `🛒 ${amount} for purchases — taken off rent`,
+  purchasesDueSeparately: (amount) => `🛒 ${amount} for purchases — by transfer, separately`,
+  purchasesCreditSeparately: (amount) => `🛒 ${amount} for purchases comes back by transfer`,
   recipient: (name) => `Recipient: ${name}`,
   copyAccount: (bank) => `📋 ${bank}`,
   screenshotHint: 'Reply to this message with a Credo or TBC screenshot to enter bills.'

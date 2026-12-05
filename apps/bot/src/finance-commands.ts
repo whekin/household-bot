@@ -18,6 +18,12 @@ import type { Bot, Context } from 'grammy'
 import { ackCallbackQuery } from './telegram-callback-guards'
 import { getBotTranslations, type BotLocale } from './i18n'
 import { financeViewCopy } from './i18n/finance-views'
+import { paymentCardCopy } from './i18n/payment-cards'
+import {
+  planIncludesPurchases,
+  purchaseBalanceLine,
+  type PurchaseBalancePolicy
+} from './purchase-balance-line'
 import { serializeUtilityResolutionAssignments } from './audit-metadata'
 import { escapeHtml } from './html'
 import { resolveReplyLocale } from './bot-locale'
@@ -247,29 +253,8 @@ function formatPurchaseBalancePhrase(input: {
   return input.amount.amountMinor < 0n ? t.purchaseCredit(amountText) : t.purchaseDue(amountText)
 }
 
-function formatPurchaseBalanceLine(input: {
-  locale: BotLocale
-  amount: Money
-  currency: 'USD' | 'GEL'
-  /** Appends how the balance is settled. Off for inline lists that have no room. */
-  explainSettlement?: boolean
-}): string | null {
-  const phrase = formatPurchaseBalancePhrase(input)
-  if (!phrase) {
-    return null
-  }
-
-  const t = financeViewCopy[input.locale]
-  // Nobody transfers this to anybody: it lands in the next cycle's utility share.
-  // Left unsaid, the figure reads as a debt to a housemate to go and settle now.
-  const settlesVia = input.explainSettlement
-    ? `, ${input.amount.amountMinor < 0n ? t.creditComesBack : t.dueGoesIn}`
-    : ''
-
-  return `${t.purchases}: ${phrase}${settlesVia}`
-}
-
-function formatRemainingCreditPhrase(input: {
+/** "Покупки: +15 ₾" / "Покупки: −10 ₾": one term of the month total above it. */
+function formatSignedPurchaseLine(input: {
   locale: BotLocale
   amount: Money
   currency: 'USD' | 'GEL'
@@ -279,10 +264,8 @@ function formatRemainingCreditPhrase(input: {
   }
 
   const t = financeViewCopy[input.locale]
-  const amountText = absoluteMoney(input.amount, input.locale, input.currency)
-  return input.amount.amountMinor < 0n
-    ? t.afterUtilitiesCredit(amountText)
-    : t.afterUtilitiesDue(amountText)
+  const sign = input.amount.amountMinor < 0n ? '−' : '+'
+  return `${t.purchases}: ${sign}${absoluteMoney(input.amount, input.locale, input.currency)}`
 }
 
 function formatDashboardUtilityTotal(dashboard: FinanceDashboardForBot): Money {
@@ -583,6 +566,8 @@ function formatUtilityMemberBlock(input: {
     }[]
   } | null
   categories: readonly string[]
+  /** The shared `🛒` line: how purchases shaped this member's amount. */
+  purchaseLine: string | null
   viewerOnly: boolean
 }): string {
   const t = financeViewCopy[input.locale]
@@ -595,32 +580,10 @@ function formatUtilityMemberBlock(input: {
     input.balance.utilityShare.amountMinor > 0n &&
     input.balance.purchaseOffset.amountMinor < 0n
 
-  // What is left of the purchase balance once this cycle's utility share is taken out.
-  const remainingBalance =
-    input.balance && input.summary
-      ? input.balance.purchaseOffset.add(input.balance.utilityShare)
-      : null
-  const purchaseBalanceLine =
-    input.balance && input.summary
-      ? formatPurchaseBalanceLine({
-          locale: input.locale,
-          amount: input.balance.purchaseOffset,
-          currency: input.currency,
-          explainSettlement: true
-        })
-      : null
-
-  // No total here: it is the sum of the two figures beside it, and for a member the
-  // plan assigns nothing it contradicts the line underneath — a target of 29.82 sitting
-  // above "nothing to pay" is what sends people asking who they owe it to.
   const balanceLine =
     input.balance && input.summary
-      ? [
-          t.share(money(input.balance.utilityShare, input.locale, input.currency)),
-          purchaseBalanceLine
-        ]
-          .filter(Boolean)
-          .join(' · ')
+      ? (input.purchaseLine ??
+        t.share(money(input.balance.utilityShare, input.locale, input.currency)))
       : null
 
   const payNowText = money(input.payNow, input.locale, input.currency)
@@ -650,17 +613,6 @@ function formatUtilityMemberBlock(input: {
     lines.push(`${input.displayName} — ${status}`)
     if (balanceLine) {
       lines.push(balanceLine)
-    }
-  }
-
-  if (isCoveredByBalance && remainingBalance) {
-    const remainingCredit = formatRemainingCreditPhrase({
-      locale: input.locale,
-      amount: remainingBalance,
-      currency: input.currency
-    })
-    if (remainingCredit) {
-      lines.push(capitalize(remainingCredit))
     }
   }
 
@@ -1202,6 +1154,7 @@ export function createFinanceCommandsService(options: {
     }[]
     viewerMemberId?: string | null
     orderMemberId?: string | null
+    balancePolicy: PurchaseBalancePolicy
     memberBalances?: readonly {
       memberId: string
       utilityShare: Money
@@ -1289,6 +1242,19 @@ export function createFinanceCommandsService(options: {
       })
     }
 
+    const purchaseLineFor = (entry: (typeof memberEntries)[number]) =>
+      entry.balance
+        ? purchaseBalanceLine({
+            locale: input.locale,
+            currency: input.currency,
+            policy: input.balancePolicy,
+            memberSummaries: input.plan.memberSummaries,
+            memberId: entry.memberId,
+            utilityShare: entry.balance.utilityShare,
+            liveOffset: entry.balance.purchaseOffset
+          })
+        : null
+
     const memberBlocks =
       memberEntries.length > 0
         ? memberEntries.map((entry) => {
@@ -1314,18 +1280,12 @@ export function createFinanceCommandsService(options: {
                           ...(details ? { details } : {})
                         })
                       }),
+                purchaseLine: purchaseLineFor(entry),
                 viewerOnly: Boolean(input.viewerMemberId)
               })
             }
 
-            const purchaseBalanceLine = entry.balance
-              ? formatPurchaseBalanceLine({
-                  locale: input.locale,
-                  amount: entry.balance.purchaseOffset,
-                  currency: input.currency,
-                  explainSettlement: true
-                })
-              : null
+            const purchaseLine = purchaseLineFor(entry)
 
             if (entry.payNow.amountMinor === 0n) {
               const isFullyPaid = Boolean(
@@ -1344,18 +1304,9 @@ export function createFinanceCommandsService(options: {
                 : isCoveredByBalance
                   ? t.memberCovered
                   : t.memberNothingToPay
-              const remainingCredit =
-                isCoveredByBalance && entry.balance && entry.summary
-                  ? formatRemainingCreditPhrase({
-                      locale: input.locale,
-                      amount: entry.balance.purchaseOffset.add(entry.balance.utilityShare),
-                      currency: input.currency
-                    })
-                  : null
-
               return [
-                `• ${entry.displayName} — ${status}${remainingCredit ? `, ${remainingCredit}` : ''}`,
-                ...(!isCoveredByBalance && purchaseBalanceLine ? [`  ${purchaseBalanceLine}`] : [])
+                `• ${entry.displayName} — ${status}`,
+                ...(purchaseLine ? [`  ${purchaseLine}`] : [])
               ].join('\n')
             }
 
@@ -1369,7 +1320,7 @@ export function createFinanceCommandsService(options: {
               `• ${entry.displayName} — ${money(entry.payNow, input.locale, input.currency)}${
                 bills ? `: ${bills}` : ''
               }`,
-              ...(purchaseBalanceLine ? [`  ${purchaseBalanceLine}`] : [])
+              ...(purchaseLine ? [`  ${purchaseLine}`] : [])
             ].join('\n')
           })
         : [t.utilitiesUnassigned]
@@ -1406,6 +1357,13 @@ export function createFinanceCommandsService(options: {
               money(baseShare, input.locale, input.currency)
             )
           ]
+        : []),
+      ...(planIncludesPurchases({
+        policy: input.balancePolicy,
+        memberSummaries: input.plan.memberSummaries,
+        members: input.memberBalances ?? []
+      })
+        ? [paymentCardCopy[input.locale].purchasesExplained]
         : []),
       '',
       memberBlocks.join(input.detailMode === 'compact' ? '\n' : '\n\n')
@@ -1530,6 +1488,7 @@ export function createFinanceCommandsService(options: {
           plan: input.plan.utilityBillingPlan,
           currency: input.plan.currency,
           utilityCategories: input.utilityCategories,
+          balancePolicy: input.plan.paymentBalanceAdjustmentPolicy,
           memberBalances: input.plan.members ?? [],
           detailMode: input.detailMode,
           ...(input.orderMemberId === undefined ? {} : { orderMemberId: input.orderMemberId }),
@@ -1603,11 +1562,10 @@ export function createFinanceCommandsService(options: {
     const owes = member.remaining.amountMinor > 0n
     const stage = owes ? formatStagePhrase(input.locale, input.dashboard) : null
     const leadLine = owes ? t.myBillLeft(money(member.remaining, input.locale, currency)) : null
-    const purchaseLine = formatPurchaseBalanceLine({
+    const purchaseLine = formatSignedPurchaseLine({
       locale: input.locale,
       amount: member.purchaseOffset,
-      currency,
-      explainSettlement: true
+      currency
     })
 
     return [

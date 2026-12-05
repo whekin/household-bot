@@ -443,11 +443,17 @@ describe('payment reminder content', () => {
   }) {
     const gel = (major: string) => Money.fromMajor(major, 'GEL')
     const base = dashboard()
-    const summary = (memberId: string, displayName: string, target: string, assigned: string) => ({
+    const summary = (
+      memberId: string,
+      displayName: string,
+      target: string,
+      assigned: string,
+      vendorPaid = '0'
+    ) => ({
       memberId,
       displayName,
       fairShare: gel(target),
-      vendorPaid: gel('0'),
+      vendorPaid: gel(vendorPaid),
       assignedThisCycle: gel(assigned),
       projectedDeltaAfterPlan: Money.fromMinor(
         gel(assigned).amountMinor - gel(target).amountMinor,
@@ -479,7 +485,13 @@ describe('payment reminder content', () => {
         utilityBillingPlan: {
           ...base.utilityBillingPlan!,
           memberSummaries: [
-            summary('alice', 'Alice <A>', input.alice.target, input.alice.assigned ?? '120'),
+            summary(
+              'alice',
+              'Alice <A>',
+              input.alice.target,
+              input.alice.assigned ?? '120',
+              input.totalPaid
+            ),
             ...(bob?.target !== undefined ? [summary('bob', 'Bob', bob.target, '0')] : [])
           ]
         },

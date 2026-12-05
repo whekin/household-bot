@@ -1134,6 +1134,7 @@ describe('createFinanceCommandsService', () => {
           currency: 'GEL',
           timezone: 'Asia/Tbilisi',
           billingStage: 'rent',
+          paymentBalanceAdjustmentPolicy: 'utilities',
           rentConversion: sameCurrencyRentConversion(),
           utilityBillingPlan: null,
           rentBillingState: {
@@ -1305,8 +1306,8 @@ describe('createFinanceCommandsService', () => {
     const payload = firstMessagePayload(calls)
     const text = payload?.text ?? ''
     const lines = text.split('\n')
-    const stasIndex = lines.indexOf('<b>Стас</b> · долг 15 ₾')
-    const dimaIndex = lines.indexOf('<b>Дима</b> · в плюсе 15 ₾')
+    const stasIndex = lines.indexOf('<b>Стас</b> · к доплате 15 ₾')
+    const dimaIndex = lines.indexOf('<b>Дима</b> · вернут 15 ₾')
     expect(payload?.parse_mode).toBe('HTML')
     expect(lines[0]).toBe('🛒 <b>Покупки за май</b>')
     expect(stasIndex).toBeGreaterThanOrEqual(0)
@@ -1365,8 +1366,8 @@ describe('createFinanceCommandsService', () => {
 
     const text = firstMessagePayload(calls)?.text ?? ''
     expect(text).toContain('🛒 <b>Purchases for March</b>')
-    expect(text).toContain('\n<b>Стас</b> · 10 ₾ in credit\n')
-    expect(text).toContain('\n<b>Ион</b> · 10 ₾ owed')
+    expect(text).toContain('\n<b>Стас</b> · 10 ₾ to get back\n')
+    expect(text).toContain('\n<b>Ион</b> · 10 ₾ to pay')
     expect(text).not.toContain('Purchase credit:')
     expect(text).not.toContain('Purchase due:')
     expect(text).not.toMatch(/Покупки|в плюсе|долг/)
@@ -1382,6 +1383,7 @@ describe('createFinanceCommandsService', () => {
         currency: 'GEL',
         timezone: 'Asia/Tbilisi',
         billingStage: 'utilities',
+        paymentBalanceAdjustmentPolicy: 'utilities',
         rentConversion: sameCurrencyRentConversion(),
         utilityBillingPlan: {
           id: 'utility-plan-1',
@@ -1530,7 +1532,7 @@ describe('createFinanceCommandsService', () => {
     expect(leadLine).toBe('Осталось оплатить: 110 ₾')
     expect(text).toContain('\nЗа месяц: 210 ₾ · оплачено 100 ₾\n')
     expect(text).toContain('\nАренда: 200 ₾\nКоммуналка: 20 ₾\n')
-    expect(text).toContain('Покупки: в плюсе 10 ₾, вернётся следующими коммуналками')
+    expect(text).toContain('\nПокупки: −10 ₾')
     expect(text).not.toContain('.00 ₾')
     expect(payload?.reply_markup?.inline_keyboard).toEqual([
       [
@@ -1602,7 +1604,7 @@ describe('createFinanceCommandsService', () => {
     expect(leadLine).toBe('Left to pay: 110 ₾')
     expect(text).toContain('\nThis month: 210 ₾ · paid 100 ₾\n')
     expect(text).toContain('\nRent: 200 ₾\nUtilities: 20 ₾\n')
-    expect(text).toContain('Purchases: 10 ₾ in credit, comes back through the next utilities bills')
+    expect(text).toContain('\nPurchases: −10 ₾')
     expect(text).not.toMatch(/[А-Яа-яЁё]/)
     expect(payload?.reply_markup?.inline_keyboard?.flat().map((button) => button.text)).toEqual([
       'Household bill',
@@ -1738,6 +1740,7 @@ describe('createFinanceCommandsService', () => {
         currency: 'GEL',
         timezone: 'Asia/Tbilisi',
         billingStage: 'utilities',
+        paymentBalanceAdjustmentPolicy: 'utilities',
         rentConversion: sameCurrencyRentConversion(),
         utilityBillingPlan: utilityPlan,
         rentBillingState: {
@@ -1885,6 +1888,7 @@ describe('createFinanceCommandsService', () => {
         currency: 'GEL',
         timezone: 'Asia/Tbilisi',
         billingStage: 'utilities',
+        paymentBalanceAdjustmentPolicy: 'utilities',
         rentConversion: sameCurrencyRentConversion(),
         members: [
           {
@@ -1960,7 +1964,7 @@ describe('createFinanceCommandsService', () => {
 
     const householdText = firstMessagePayload(calls)?.text ?? ''
     expect(householdText).toContain(
-      '\n• Ион — платить не нужно\n  Покупки: долг 11.25 ₾, войдёт в следующую коммуналку'
+      '\n• Ион — платить не нужно\n  🛒 Доля 18.57 ₾ + 11.25 ₾ за покупки = 29.82 ₾. Сейчас 0 ₾, остальное — в следующем месяце'
     )
     expect(householdText).not.toContain('оплачено')
     // No bills entered yet, so there is no zero total above the members.
@@ -1984,6 +1988,7 @@ describe('createFinanceCommandsService', () => {
         currency: 'GEL',
         timezone: 'Asia/Tbilisi',
         billingStage: 'utilities',
+        paymentBalanceAdjustmentPolicy: 'utilities',
         rentConversion: sameCurrencyRentConversion(),
         members: [
           {
@@ -2192,13 +2197,13 @@ describe('createFinanceCommandsService', () => {
     const text = firstMessagePayload(calls)?.text ?? ''
     const blocks = text.split('\n\n')
     expect(blocks[0]).toBe(
-      '💡 Коммуналка за май, подробно · до 6 мая\nСчета: 310.19 ₾ · по 103.40 ₾ на человека'
+      '💡 Коммуналка за май, подробно · до 6 мая\nСчета: 310.19 ₾ · по 103.40 ₾ на человека\nСуммы уже учитывают общие покупки: кто покупал больше, тот платит меньше.'
     )
     // Members who still owe come first.
     expect(blocks[1]).toBe(
       [
         'Дима — осталось 77.17 ₾',
-        'Доля: 78.17 ₾ · Покупки: в плюсе 1 ₾, вернётся следующими коммуналками',
+        '🛒 Доля 78.17 ₾ − 1 ₾ за покупки',
         'По покупкам: Tea −73 ₾; Groceries +72 ₾',
         '• Electricity — 56.86 ₾',
         '• Gas (Water) — 20.31 ₾ из 253.33 ₾'
@@ -2207,8 +2212,7 @@ describe('createFinanceCommandsService', () => {
     expect(blocks[2]).toBe(
       [
         'Стас — закрыто покупками',
-        'Доля: 78.17 ₾ · Покупки: в плюсе 101.10 ₾, вернётся следующими коммуналками',
-        'После коммуналки в плюсе 22.93 ₾',
+        '🛒 Долю 78.17 ₾ покрыли покупки, остальные 22.93 ₾ вернутся в следующем месяце',
         'По покупкам: Groceries −72 ₾; Soap −29.10 ₾'
       ].join('\n')
     )
@@ -2234,6 +2238,7 @@ describe('createFinanceCommandsService', () => {
         currency: 'GEL',
         timezone: 'Asia/Tbilisi',
         billingStage: 'utilities',
+        paymentBalanceAdjustmentPolicy: 'utilities',
         rentConversion: sameCurrencyRentConversion(),
         members: [
           {
@@ -2326,7 +2331,7 @@ describe('createFinanceCommandsService', () => {
     expect(fullText).toContain(
       [
         'Стас — осталось 28.12 ₾',
-        'Доля: 63.05 ₾ · Покупки: в плюсе 12 ₾, вернётся следующими коммуналками',
+        '🛒 Доля 63.05 ₾ − 34.93 ₾ за покупки',
         '• Internet — 28.12 ₾ из 35 ₾'
       ].join('\n')
     )
@@ -2341,6 +2346,7 @@ describe('createFinanceCommandsService', () => {
         currency: 'GEL',
         timezone: 'Asia/Tbilisi',
         billingStage: 'utilities',
+        paymentBalanceAdjustmentPolicy: 'utilities',
         rentConversion: sameCurrencyRentConversion(),
         members: [
           {
@@ -2430,9 +2436,7 @@ describe('createFinanceCommandsService', () => {
     await bot.handleUpdate(billUpdate('/bill full utilities', 'ru') as never)
 
     const text = firstMessagePayload(calls)?.text ?? ''
-    expect(text).toContain(
-      '\nДима — оплачено\nДоля: 63.06 ₾ · Покупки: в плюсе 18 ₾, вернётся следующими коммуналками'
-    )
+    expect(text).toContain('\nДима — оплачено\n🛒 18 ₾ за покупки вернётся в следующем месяце')
     expect(text).not.toContain('закрыто покупками')
     expect(text).not.toMatch(/после коммуналки/i)
   })
@@ -2471,6 +2475,7 @@ describe('createFinanceCommandsService', () => {
         currency: 'GEL',
         timezone: 'Asia/Tbilisi',
         billingStage: 'rent',
+        paymentBalanceAdjustmentPolicy: 'utilities',
         rentConversion: {
           sourceAmount: Money.fromMajor('700', 'USD'),
           settlementAmount: Money.fromMajor('1890', 'GEL'),
@@ -2620,6 +2625,7 @@ describe('createFinanceCommandsService', () => {
         currency: 'GEL',
         timezone: 'Asia/Tbilisi',
         billingStage: 'rent',
+        paymentBalanceAdjustmentPolicy: 'utilities',
         rentConversion: sameCurrencyRentConversion(),
         utilityBillingPlan: null,
         rentBillingState: {
@@ -2808,6 +2814,7 @@ describe('createFinanceCommandsService', () => {
         currency: 'GEL',
         timezone: 'Asia/Tbilisi',
         billingStage: 'utilities',
+        paymentBalanceAdjustmentPolicy: 'utilities',
         rentConversion: sameCurrencyRentConversion(),
         utilityBillingPlan: {
           id: 'utility-plan-1',
@@ -2898,6 +2905,7 @@ describe('createFinanceCommandsService', () => {
         currency: 'GEL',
         timezone: 'Asia/Tbilisi',
         billingStage: 'utilities',
+        paymentBalanceAdjustmentPolicy: 'utilities',
         rentConversion: sameCurrencyRentConversion(),
         utilityBillingPlan: {
           id: 'utility-plan-1',

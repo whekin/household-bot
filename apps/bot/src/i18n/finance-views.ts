@@ -40,12 +40,8 @@ const ru = {
   utilitiesDue: (day: string) => `коммуналка до ${day}`,
 
   // Purchase balance
-  purchaseCredit: (amount: string) => `в плюсе ${amount}`,
-  purchaseDue: (amount: string) => `долг ${amount}`,
-  creditComesBack: 'вернётся следующими коммуналками',
-  dueGoesIn: 'войдёт в следующую коммуналку',
-  afterUtilitiesCredit: (amount: string) => `после коммуналки в плюсе ${amount}`,
-  afterUtilitiesDue: (amount: string) => `после коммуналки к доплате ${amount}`,
+  purchaseCredit: (amount: string) => `вернут ${amount}`,
+  purchaseDue: (amount: string) => `к доплате ${amount}`,
   purchaseBreakdown: 'По покупкам',
 
   // Household overview
@@ -151,12 +147,8 @@ const en: typeof ru = {
   rentDue: (day: string) => `rent due ${day}`,
   utilitiesDue: (day: string) => `utilities due ${day}`,
 
-  purchaseCredit: (amount: string) => `${amount} in credit`,
-  purchaseDue: (amount: string) => `${amount} owed`,
-  creditComesBack: 'comes back through the next utilities bills',
-  dueGoesIn: 'goes into the next utilities bill',
-  afterUtilitiesCredit: (amount: string) => `${amount} in credit after utilities`,
-  afterUtilitiesDue: (amount: string) => `${amount} due after utilities`,
+  purchaseCredit: (amount: string) => `${amount} to get back`,
+  purchaseDue: (amount: string) => `${amount} to pay`,
   purchaseBreakdown: 'By purchase',
 
   overviewTitle: (household: string, month: string) => `🏠 ${household} · ${month}`,

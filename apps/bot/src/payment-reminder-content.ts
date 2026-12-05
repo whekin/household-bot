@@ -6,6 +6,7 @@ import type { InlineKeyboardMarkup } from 'grammy/types'
 import { escapeHtml } from './html'
 import { getBotTranslations, type BotLocale } from './i18n'
 import { paymentCardCopy } from './i18n/payment-cards'
+import { planIncludesPurchases, purchaseBalanceLine } from './purchase-balance-line'
 import { buildUtilitiesReminderReplyMarkup } from './reminder-topic-utilities'
 import { buildBotStartDeepLink } from './telegram-deep-links'
 
@@ -223,12 +224,13 @@ function utilitiesByMemberLines(input: {
       )
     }
     const purchaseLine = purchaseBalanceLine({
-      dashboard: input.dashboard,
       locale: input.locale,
-      planSummary: planSummaryById.get(memberId) ?? null,
+      currency: input.dashboard.currency,
+      policy: input.dashboard.paymentBalanceAdjustmentPolicy,
+      memberSummaries: plan?.memberSummaries ?? null,
+      memberId,
       utilityShare: utilityShareById.get(memberId) ?? null,
-      liveOffset: purchaseBalanceById.get(memberId) ?? null,
-      nothingPaidYet: (summary?.totalPaid.amountMinor ?? 0n) === 0n
+      liveOffset: purchaseBalanceById.get(memberId) ?? null
     })
     if (purchaseLine) {
       lines.push(`   ${escapeHtml(purchaseLine)}`)
@@ -236,109 +238,6 @@ function utilitiesByMemberLines(input: {
   }
 
   return lines
-}
-
-// Below a whole lari a carry is rounding between shares, not something to tell people about.
-const PURCHASE_TAIL_MIN_MINOR = 100n
-
-/**
- * How shared purchases shaped this member's utilities amount.
- *
- * In utilities mode the plan already folds purchases in: a member's target is
- * their utility share plus what they owe on purchases (or minus what they are
- * owed). The line spells that sum out, so the amount beside the name reads as
- * arithmetic instead of a separate debt. It is read from the plan, not the live
- * balance, because the live balance moves every time someone else pays.
- *
- * Wording stays in the third person: the card is read by the whole household.
- */
-function purchaseBalanceLine(input: {
-  dashboard: FinanceDashboard
-  locale: BotLocale
-  planSummary: NonNullable<FinanceDashboard['utilityBillingPlan']>['memberSummaries'][number] | null
-  utilityShare: Money | null
-  liveOffset: Money | null
-  nothingPaidYet: boolean
-}): string | null {
-  const copy = paymentCardCopy[input.locale]
-  const currency = input.dashboard.currency
-  const money = (minor: bigint) =>
-    moneyText(Money.fromMinor(minor < 0n ? -minor : minor, currency), input.locale)
-  const liveMinor = input.liveOffset?.amountMinor ?? 0n
-
-  if (input.dashboard.paymentBalanceAdjustmentPolicy !== 'utilities') {
-    if (liveMinor === 0n) {
-      return null
-    }
-    return liveMinor > 0n
-      ? copy.purchasesDueViaRent(money(liveMinor))
-      : copy.purchasesCreditViaRent(money(liveMinor))
-  }
-
-  if (!input.planSummary || !input.utilityShare) {
-    if (liveMinor === 0n) {
-      return null
-    }
-    return liveMinor > 0n
-      ? copy.purchasesDueNextMonth(money(liveMinor))
-      : copy.purchasesCreditNextMonth(money(liveMinor))
-  }
-
-  const shareMinor = input.utilityShare.amountMinor
-  const targetMinor = input.planSummary.fairShare.amountMinor
-
-  // The target clamps at zero: purchases covered the whole share and the
-  // household still owes this member the rest, which only a later cycle can repay.
-  if (targetMinor === 0n && shareMinor > 0n) {
-    const covered = copy.shareCoveredByPurchases(money(shareMinor))
-    // Before anyone pays, the live balance is still the plan's input, so the
-    // remainder is exact. Afterwards payments are clearing it piece by piece.
-    const restMinor = input.nothingPaidYet ? -liveMinor - shareMinor : null
-    if (restMinor === null) {
-      return `${covered}, ${copy.restReturnsUnknown}`
-    }
-    return restMinor >= PURCHASE_TAIL_MIN_MINOR
-      ? `${covered}, ${copy.restReturns(money(restMinor))}`
-      : covered
-  }
-
-  const purchasesMinor = targetMinor - shareMinor
-  if (purchasesMinor === 0n) {
-    return null
-  }
-
-  const base = copy.shareWithPurchases(
-    money(shareMinor),
-    purchasesMinor > 0n ? '+' : '−',
-    money(purchasesMinor)
-  )
-  // The plan routes whole bills, so a member can be handed less or more than
-  // their target. The gap carries into the next cycle.
-  const deltaMinor = input.planSummary.projectedDeltaAfterPlan.amountMinor
-  if (deltaMinor > -PURCHASE_TAIL_MIN_MINOR && deltaMinor < PURCHASE_TAIL_MIN_MINOR) {
-    return base
-  }
-  const nowMinor =
-    input.planSummary.vendorPaid.amountMinor + input.planSummary.assignedThisCycle.amountMinor
-  return `${base} ${
-    deltaMinor < 0n
-      ? copy.restNextMonth(money(targetMinor), money(nowMinor))
-      : copy.extraReturnsNextMonth(money(targetMinor), money(nowMinor))
-  }`
-}
-
-/** Whether any member's utilities amount this cycle was moved by shared purchases. */
-function planIncludesPurchases(dashboard: FinanceDashboard): boolean {
-  if (dashboard.paymentBalanceAdjustmentPolicy !== 'utilities' || !dashboard.utilityBillingPlan) {
-    return false
-  }
-  const shareById = new Map(
-    dashboard.members.map((member) => [member.memberId, member.utilityShare.amountMinor])
-  )
-  return dashboard.utilityBillingPlan.memberSummaries.some((summary) => {
-    const shareMinor = shareById.get(summary.memberId)
-    return shareMinor !== undefined && summary.fairShare.amountMinor !== shareMinor
-  })
 }
 
 function isKindFullyPaid(summary: FinanceDashboardPaymentKindSummary | null): boolean {
@@ -452,7 +351,13 @@ export function buildPaymentReminderMessageContentForSurface(
         copy.utilitiesTitle(input.period, dueDate),
         escapeHtml(copy.remaining(moneyText(summary!.totalRemaining, input.locale)))
       )
-      if (planIncludesPurchases(input.dashboard)) {
+      if (
+        planIncludesPurchases({
+          policy: input.dashboard.paymentBalanceAdjustmentPolicy,
+          memberSummaries: input.dashboard.utilityBillingPlan?.memberSummaries ?? null,
+          members: input.dashboard.members
+        })
+      ) {
         lines.push(escapeHtml(copy.purchasesExplained))
       }
       lines.push(
