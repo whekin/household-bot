@@ -31,6 +31,7 @@ import {
   readTelegramMessageText
 } from './topic-ingestion/topic-message-primitives'
 import { buildBotStartDeepLink } from './telegram-deep-links'
+import { PAYMENT_REMINDER_PAID_CALLBACK_PREFIX } from './payment-reminder-content'
 
 export const UTILITY_SCREENSHOT_ACTION = 'utility_screenshot'
 const TTL_MS = 30 * 60_000
@@ -777,6 +778,7 @@ export function registerUtilityScreenshotEntry(options: {
       await reply(ctx, copy.recognitionOff)
       return
     }
+    const cardPeriod = period
     if (!period) {
       const settings = await options.householdConfigurationRepository.getHouseholdBillingSettings(
         target.householdId
@@ -793,6 +795,21 @@ export function registerUtilityScreenshotEntry(options: {
         timeoutMs: options.timeoutMs
       })
       const recognition = await options.recognize(image)
+      if (recognition.kind === 'payment_receipt' && cardPeriod) {
+        // A receipt under the utilities card is a payment for that month; the card's own
+        // button records it for whoever presses it, instead of a dead end.
+        await reply(ctx, copy.receiptForCard(cardPeriod), {
+          inline_keyboard: [
+            [
+              {
+                text: copy.receiptMarkPaidButton,
+                callback_data: `${PAYMENT_REMINDER_PAID_CALLBACK_PREFIX}utilities:${cardPeriod}`
+              }
+            ]
+          ]
+        })
+        return
+      }
       if (recognition.kind !== 'utility_balances' || !recognition.bills.length) {
         await reply(
           ctx,

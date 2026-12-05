@@ -136,6 +136,9 @@ const ru = {
   recognitionOff:
     '⚠️ Скриншоты сейчас не распознаются — внесите суммы по шаблону или в приложении.',
   receiptNotBills: 'Это чек об оплате, а нужен экран со счетами к оплате. Оплата не записана.',
+  receiptForCard: (period: string) =>
+    `Это чек об оплате. Если это коммуналка за ${formatMonthDisplay(period, 'ru')}, отметьте оплату кнопкой ниже.`,
+  receiptMarkPaidButton: '✅ Отметить оплату',
   noBillsFound:
     'На скриншоте не нашлось счетов — пришлите список из Credo или TBC либо заполните шаблон. Ничего не сохранено.',
   recognitionFailed:
@@ -251,6 +254,9 @@ const en: typeof ru = {
   recognitionOff: "⚠️ Screenshots can't be read right now — use the template or the app.",
   receiptNotBills:
     'This is a payment receipt; send the screen with bills due instead. No payment was recorded.',
+  receiptForCard: (period: string) =>
+    `This is a payment receipt. If it pays utilities for ${formatMonthDisplay(period, 'en')}, mark it paid with the button below.`,
+  receiptMarkPaidButton: '✅ Mark as paid',
   noBillsFound:
     'No bills found — send the bill list from Credo or TBC, or use the template. Nothing was saved.',
   recognitionFailed:

@@ -607,12 +607,21 @@ test('unrelated screenshot, receipt, unreadable and failed OCR leave the ledger 
     expect(f.pending()).toBeNull()
     expect(f.imports).toEqual([])
     expect(f.messages().join()).toContain(
-      kind === 'payment_receipt' ? 'Оплата не записана' : 'Ничего не сохранено'
+      kind === 'payment_receipt' ? 'отметьте оплату кнопкой ниже' : 'Ничего не сохранено'
     )
   }
   const failed = setup({ failOcr: true })
   await failed.bot.handleUpdate(photo({ reply: 'utility' }) as never)
   expect(failed.messages().join()).toContain('Ничего не сохранено')
+})
+
+test("a receipt under the utilities card offers that month's paid button", async () => {
+  const f = setup({ recognition: { kind: 'payment_receipt', bills: [] } })
+  await f.bot.handleUpdate(photo({ reply: 'utility', period: '2026-11' }) as never)
+  const sent = f.calls.find((call) => call.method === 'sendMessage')!
+  expect(String(sent.payload.text)).toContain('коммуналка за ноябрь,')
+  expect(JSON.stringify(sent.payload.reply_markup)).toContain('pr:p:utilities:2026-11')
+  expect(f.imports).toEqual([])
 })
 
 test('unsupported files, unconfigured OCR, unknown and departed members never run recognition', async () => {
