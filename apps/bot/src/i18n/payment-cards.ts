@@ -41,7 +41,10 @@ const ru = {
   purchasesCreditSeparately: (amount: string) => `🛒 ${amount} за покупки вернут переводом`,
   recipient: (name: string) => `Получатель: ${name}`,
   copyAccount: (bank: string) => `📋 ${bank}`,
-  screenshotHint: 'Счета можно внести ответом на это сообщение — скриншотом из Credo или TBC.'
+  screenshotHint: 'Счета можно внести ответом на это сообщение — скриншотом из Credo или TBC.',
+  receiptPrompt: (name: string) => `${name}, похоже на чек. Если это оплата, отметьте её:`,
+  receiptPartButton: (kind: 'rent' | 'utilities', period: string, amount: string) =>
+    `✅ ${kind === 'rent' ? 'Аренда' : 'Коммуналка'} за ${formatMonthDisplay(period, 'ru')} · ${amount}`
 }
 
 const en: typeof ru = {
@@ -74,7 +77,10 @@ const en: typeof ru = {
   purchasesCreditSeparately: (amount) => `🛒 ${amount} for purchases comes back by transfer`,
   recipient: (name) => `Recipient: ${name}`,
   copyAccount: (bank) => `📋 ${bank}`,
-  screenshotHint: 'Reply to this message with a Credo or TBC screenshot to enter bills.'
+  screenshotHint: 'Reply to this message with a Credo or TBC screenshot to enter bills.',
+  receiptPrompt: (name) => `${name}, this looks like a receipt. If it's a payment, mark it:`,
+  receiptPartButton: (kind, period, amount) =>
+    `✅ ${kind === 'rent' ? 'Rent' : 'Utilities'} for ${formatMonthDisplay(period, 'en')} · ${amount}`
 }
 
 export const paymentCardCopy: Record<BotLocale, typeof ru> = { ru, en }

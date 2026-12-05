@@ -88,6 +88,7 @@ import { registerPaymentTopicCallbacks } from './payment-topic-ingestion'
 import { createOpenAiWakeClassifier } from './wake-gate'
 import { createPaymentInstructionPublisher } from './payment-instruction-publisher'
 import { registerPaymentReminderActions } from './payment-reminder-actions'
+import { registerPaymentReceiptPrompts } from './payment-receipt-prompts'
 import { registerReminderTopicUtilities } from './reminder-topic-utilities'
 import { registerUtilityScreenshotEntry } from './utility-screenshot-entry'
 import { createOpenAiUtilityImageRecognizer } from './openai-utility-image-recognizer'
@@ -637,6 +638,16 @@ export async function createBotRuntimeApp(): Promise<BotRuntimeApp> {
       },
       'Anonymous feedback is disabled. Set DATABASE_URL to enable household and topic lookups.'
     )
+  }
+
+  // Before the agent: a receipt photo in the payments topic is answered here, without AI.
+  if (householdConfigurationRepositoryClient && financeServiceRegistry) {
+    registerPaymentReceiptPrompts({
+      bot,
+      householdConfigurationRepository: householdConfigurationRepositoryClient.repository,
+      financeServiceForHousehold,
+      logger: getLogger('payment-receipts')
+    })
   }
 
   if (
