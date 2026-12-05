@@ -25,6 +25,7 @@ export function createFinanceServiceRegistry(options: {
   databaseUrl: string
   householdConfigurationRepository: HouseholdConfigurationRepository
   exchangeRateLogger?: Logger
+  financeLogger?: Logger
   onClose: (task: () => Promise<void>) => void
 }): FinanceServiceRegistry {
   const financeRepositoryClients = new Map<string, FinanceRepositoryClient>()
@@ -68,7 +69,8 @@ export function createFinanceServiceRegistry(options: {
       householdId,
       repository: financeRepositoryForHousehold(householdId),
       householdConfigurationRepository: options.householdConfigurationRepository,
-      exchangeRateProvider
+      exchangeRateProvider,
+      ...(options.financeLogger ? { logger: options.financeLogger } : {})
     })
     financeServices.set(householdId, service)
     return service

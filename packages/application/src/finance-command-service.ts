@@ -852,6 +852,7 @@ export interface FinanceCurrentBillPlan {
   currency: CurrencyCode
   timezone: string
   billingStage: 'utilities' | 'rent' | 'idle'
+  paymentBalanceAdjustmentPolicy: 'utilities' | 'rent' | 'separate'
   rentConversion: {
     sourceAmount: Money
     settlementAmount: Money
@@ -1137,6 +1138,11 @@ interface FinanceCommandServiceDependencies {
     | 'listHouseholdUtilityCategories'
   >
   exchangeRateProvider: ExchangeRateProvider
+  logger?: FinanceCommandLogger
+}
+
+export interface FinanceCommandLogger {
+  error: (payload: object, message: string) => void
 }
 
 // Those per-cycle loops ask for one cycle at a time, so a household with a year of
@@ -4609,18 +4615,35 @@ export function createFinanceCommandService(
 
     // Close every past cycle, not just the newest open one: closing one at a time
     // left older cycles open forever, which made closedAt meaningless.
-    const priorOpenIds = new Set(
+    const priorOpenPeriods = new Map(
       (await repository.listCycles())
         .filter((c) => c.period < period && !c.closedAt)
-        .map((c) => c.id)
+        .map((c) => [c.id, c.period])
     )
+    const priorOpenIds = new Set(priorOpenPeriods.keys())
     if (priorOpenIds.size > 0) {
       const recovered = new Set<string>()
       for (const record of await repository.listPendingPaymentReconciliations()) {
         const key = record.cycleId + ':' + record.memberId + ':' + record.kind
         if (priorOpenIds.has(record.cycleId) && !recovered.has(key)) {
-          await reconcilePaymentPurchaseAllocations(record.id)
           recovered.add(key)
+          // One stuck payment must not take every dashboard and reminder down with it:
+          // its month stays open below and is retried on the next call.
+          try {
+            await reconcilePaymentPurchaseAllocations(record.id)
+          } catch (error) {
+            rawDependencies.logger?.error(
+              {
+                event: 'finance.pending_reconciliation_failed',
+                householdId: dependencies.householdId,
+                paymentId: record.id,
+                period: priorOpenPeriods.get(record.cycleId),
+                kind: record.kind,
+                error
+              },
+              'A payment balance could not be reconciled; its month stays open'
+            )
+          }
         }
       }
       await repository.closeCyclesBeforePeriod(period, referenceInstant)
@@ -5850,6 +5873,7 @@ export function createFinanceCommandService(
         currency: dashboard.currency,
         timezone: dashboard.timezone,
         billingStage: dashboard.billingStage,
+        paymentBalanceAdjustmentPolicy: dashboard.paymentBalanceAdjustmentPolicy,
         rentConversion: {
           sourceAmount: dashboard.rentSourceAmount,
           settlementAmount: dashboard.rentDisplayAmount,

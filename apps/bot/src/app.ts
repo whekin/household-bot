@@ -167,6 +167,7 @@ export async function createBotRuntimeApp(): Promise<BotRuntimeApp> {
           databaseUrl: runtime.databaseUrl,
           householdConfigurationRepository: householdConfigurationRepositoryClient.repository,
           exchangeRateLogger: getLogger('fx'),
+          financeLogger: getLogger('finance'),
           onClose: (task) => shutdownTasks.push(task)
         })
       : null

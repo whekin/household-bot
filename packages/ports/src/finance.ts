@@ -318,6 +318,7 @@ export interface FinanceRepository extends RepaymentRepository {
   getLatestCycle(): Promise<FinanceCycleRecord | null>
   openCycle(period: string, currency: CurrencyCode): Promise<void>
   closeCycle(cycleId: string, closedAt: Instant, expectedPricingRevision?: string): Promise<void>
+  /** Closes earlier open months, except those with pending balance work; returns the closed ids. */
   closeCyclesBeforePeriod(period: string, closedAt: Instant): Promise<readonly string[]>
   saveRentRule(
     period: string,

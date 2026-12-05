@@ -7,7 +7,7 @@ import {
 } from '@household/application'
 import { createDbClient, schema } from '@household/db'
 import { nowInstant, paymentFundingRevision } from '@household/domain'
-import type { FinanceRepository } from '@household/ports'
+import type { ExchangeRateProvider, FinanceRepository } from '@household/ports'
 import { createDbFinanceRepository } from './finance-repository'
 import { createDbHouseholdConfigurationRepository } from './household-config-repository'
 
@@ -976,9 +976,10 @@ integration(
       expect((await service.generateDashboard(f.period))!.balanceUpdatePending).toBe(true)
       await expect(service.closeCycle(f.period)).rejects.toThrow('temporary failure')
       expect((await f.finance.repository.getCycleByPeriod(f.period))!.closedAt).toBeNull()
-      await expect(
-        f.finance.repository.closeCyclesBeforePeriod('2999-01', nowInstant())
-      ).rejects.toThrow('Pending balance')
+      expect(
+        await f.finance.repository.closeCyclesBeforePeriod('2999-01', nowInstant())
+      ).not.toContain(cycle.id)
+      expect((await f.finance.repository.getCycleByPeriod(f.period))!.closedAt).toBeNull()
       fail = false
       await service.closeCycle(f.period)
       expect(
@@ -1417,6 +1418,77 @@ integration(
           .find((m) => m.memberId === f.ids.alisa)!
           .overduePayments.flatMap((overdue) => overdue.periods)
       ).not.toContain('2026-11')
+    } finally {
+      setSystemTime()
+      await f.cleanup()
+    }
+  }
+)
+
+integration(
+  'a payment stuck in reconciliation keeps only its own month open, not the whole household down',
+  async () => {
+    setSystemTime(new Date('2026-11-10T09:00:00Z'))
+    const f = await fixture()
+    try {
+      await f.service.addPurchase('Groceries', '40', f.ids.stas, 'GEL')
+      await f.service.addUtilityBill('Electricity', '80', f.ids.stas, 'GEL', f.period)
+      const november = (await f.finance.repository.getCycleByPeriod(f.period))!
+      const bill = (await f.finance.repository.listUtilityBillsForCycle(november.id))[0]!
+      let fail = true
+      const repo = new Proxy(f.finance.repository, {
+        get(target, prop) {
+          if (prop === 'replacePaymentPurchaseAllocations')
+            return async (
+              input: Parameters<FinanceRepository['replacePaymentPurchaseAllocations']>[0]
+            ) => {
+              if (fail) throw new Error('temporary failure')
+              return target.replacePaymentPurchaseAllocations(input)
+            }
+          const value = Reflect.get(target, prop)
+          return typeof value === 'function' ? value.bind(target) : value
+        }
+      })
+      const loggedErrors: Array<{ event?: string; paymentId?: string; period?: string }> = []
+      const exchangeRateProvider: ExchangeRateProvider = {
+        getRate: async (input) => ({ ...input, rateMicros: 1000000n, source: 'nbg' })
+      }
+      const service = createFinanceCommandService({
+        householdId: f.householdId,
+        repository: repo,
+        householdConfigurationRepository: f.config.repository,
+        exchangeRateProvider,
+        logger: { error: (payload) => loggedErrors.push(payload) }
+      })
+      const confirmations = createPaymentConfirmationService({
+        householdId: f.householdId,
+        repository: repo,
+        householdConfigurationRepository: f.config.repository,
+        financeService: service,
+        exchangeRateProvider
+      })
+      expect(
+        await confirmations.submit(auditMessage(f, f.ids.ion, bill.id, '25', 'stuck-at-rollover'))
+      ).toMatchObject({ status: 'recorded', balanceUpdatePending: true })
+
+      setSystemTime(new Date('2026-12-06T09:00:00Z'))
+      const december = await service.ensureExpectedCycle()
+
+      expect(december.period).toBe('2026-12')
+      expect((await f.finance.repository.getCycleByPeriod('2026-11'))!.closedAt).toBeNull()
+      expect(loggedErrors).toMatchObject([
+        { event: 'finance.pending_reconciliation_failed', period: '2026-11' }
+      ])
+
+      fail = false
+      await service.ensureExpectedCycle()
+      expect((await f.finance.repository.getCycleByPeriod('2026-11'))!.closedAt).not.toBeNull()
+      expect(
+        (await f.finance.repository.listPaymentPurchaseAllocations()).reduce(
+          (n, a) => n + a.amountMinor,
+          0n
+        )
+      ).toBe(500n)
     } finally {
       setSystemTime()
       await f.cleanup()

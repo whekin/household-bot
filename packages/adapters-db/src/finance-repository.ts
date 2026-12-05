@@ -727,19 +727,26 @@ export function createDbFinanceRepository(
           .orderBy(schema.billingCycles.period)
           .for('update')
         if (!cycles.length) return []
-        const ids = cycles.map((c) => c.id)
-        const pending = await tx
-          .select({ id: schema.paymentRecords.id })
-          .from(schema.paymentRecords)
-          .where(
-            and(
-              inArray(schema.paymentRecords.cycleId, ids),
-              eq(schema.paymentRecords.purchaseReconciliationPending, 1)
-            )
-          )
-          .limit(1)
-        if (pending.length)
-          throw new Error('Pending balance reconciliation prevents closing the period')
+        // A month with unfinished balance work stays open so that work is retried;
+        // freezing it would lose the payment's purchase offset.
+        const blocked = new Set(
+          (
+            await tx
+              .selectDistinct({ cycleId: schema.paymentRecords.cycleId })
+              .from(schema.paymentRecords)
+              .where(
+                and(
+                  inArray(
+                    schema.paymentRecords.cycleId,
+                    cycles.map((c) => c.id)
+                  ),
+                  eq(schema.paymentRecords.purchaseReconciliationPending, 1)
+                )
+              )
+          ).map((row) => row.cycleId)
+        )
+        const ids = cycles.map((c) => c.id).filter((id) => !blocked.has(id))
+        if (!ids.length) return []
         await tx
           .update(schema.billingCycles)
           .set({ closedAt: instantToDate(closedAt) })
