@@ -485,6 +485,10 @@ test('reply to a historical utility reminder previews exact amounts before actor
   ])
   expect(f.metrics().refreshCalls).toBe(1)
   expect(f.metrics().publishCalls).toBe(1)
+  // The amounts live on the payments card; here only where to find it.
+  const saved = f.calls.filter((call) => call.method === 'editMessageText').at(-1)
+  expect(String(saved?.payload.text)).toContain('Как оплатить — уже в топике оплат.')
+  expect(f.messages().join()).not.toContain('К оплате')
 })
 
 test('ordinary groups without a utilities topic support reminder replies', async () => {

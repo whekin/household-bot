@@ -268,6 +268,8 @@ integration(
       await client.db
         .insert(schema.householdUtilityCategories)
         .values({ householdId, slug: 'cleaning', name: 'Cleaning' })
+        // Cleaning is a default category, seeded once the dashboard first lists them.
+        .onConflictDoNothing()
       await service.addUtilityBills(
         [{ billName: 'Cleaning', amountMajor: '2.50' }],
         stasId,

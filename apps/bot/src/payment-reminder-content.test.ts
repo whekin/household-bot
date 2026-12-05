@@ -620,6 +620,47 @@ describe('payment reminder content', () => {
     expect(markup).toContain('reminder_util:template:2026-05')
   })
 
+  test('the payments-topic card says how to pay each open bill', () => {
+    const base = dashboard()
+    const plan = base.utilityBillingPlan!
+    const withDetails: FinanceDashboard = {
+      ...base,
+      utilityBillingPlan: {
+        ...plan,
+        categories: plan.categories.map((category) => ({
+          ...category,
+          paymentDetails: {
+            providerName: 'Tbilisi <Energy>',
+            customerNumber: '123-456',
+            paymentLink: 'https://pay.example/gas',
+            note: null
+          }
+        }))
+      }
+    }
+    const input = {
+      locale: 'en' as const,
+      kind: 'utilities' as const,
+      dispatchKind: 'utilities' as const,
+      period: '2026-05',
+      dashboard: withDetails,
+      viewMode: 'compact' as const
+    }
+
+    const card = buildPaymentInstructionContent(input)
+    expect(card.text).toContain(
+      '   • Gas &lt;main&gt; · 120 ₾\n     provider: Tbilisi &lt;Energy&gt;\n     account: 123-456\n     link: https://pay.example/gas'
+    )
+    expect(JSON.stringify(card.replyMarkup)).toContain(
+      '{"text":"📋 Gas <main>","copy_text":{"text":"123-456"}}'
+    )
+
+    // The reminder points at the card; it does not repeat the instructions.
+    const reminder = buildScheduledPaymentReminderContent(input)
+    expect(reminder.text).not.toContain('123-456')
+    expect(JSON.stringify(reminder.replyMarkup)).not.toContain('copy_text')
+  })
+
   test('hides utility entry controls for payments-topic instruction refreshes', () => {
     const content = buildPaymentInstructionContent({
       locale: 'en',

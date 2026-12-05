@@ -5,6 +5,7 @@ import type { InlineKeyboardMarkup } from 'grammy/types'
 
 import { escapeHtml } from './html'
 import { getBotTranslations, type BotLocale } from './i18n'
+import { financeViewCopy } from './i18n/finance-views'
 import { paymentCardCopy } from './i18n/payment-cards'
 import { planIncludesPurchases, purchaseBalanceLine } from './purchase-balance-line'
 import { buildUtilitiesReminderReplyMarkup } from './reminder-topic-utilities'
@@ -105,6 +106,8 @@ function utilitiesByMemberLines(input: {
   dashboard: FinanceDashboard
   locale: BotLocale
   period: string
+  /** Show how to pay each open bill: the payments-topic card is where people pay from. */
+  withPaymentDetails: boolean
 }): string[] {
   const t = getBotTranslations(input.locale).reminders
   const copy = paymentCardCopy[input.locale]
@@ -222,6 +225,9 @@ function utilitiesByMemberLines(input: {
           moneyText(paidByMember ? category.assignedAmount : category.remainingAmount, input.locale)
         )}${partial ? ` ${copy.left}${partial}` : ''}`
       )
+      if (input.withPaymentDetails && !paidByMember) {
+        lines.push(...paymentDetailLines(category.paymentDetails, input.locale))
+      }
     }
     const purchaseLine = purchaseBalanceLine({
       locale: input.locale,
@@ -238,6 +244,44 @@ function utilitiesByMemberLines(input: {
   }
 
   return lines
+}
+
+type UtilityPlanCategory = NonNullable<FinanceDashboard['utilityBillingPlan']>['categories'][number]
+
+function paymentDetailLines(
+  details: UtilityPlanCategory['paymentDetails'],
+  locale: BotLocale
+): string[] {
+  if (!details) {
+    return []
+  }
+  const t = financeViewCopy[locale]
+  return [
+    details.providerName ? t.billProvider(details.providerName) : null,
+    details.customerNumber ? t.billCustomerNumber(details.customerNumber) : null,
+    details.paymentLink ? t.billLink(details.paymentLink) : null,
+    details.note ? t.billNote(details.note) : null
+  ].flatMap((line) => (line ? [`     ${escapeHtml(line)}`] : []))
+}
+
+/** Bills still open on the plan whose account number can be copied with one tap. */
+function utilityAccountCopyButtons(
+  dashboard: FinanceDashboard
+): InlineKeyboardMarkup['inline_keyboard'][number] {
+  const seen = new Set<string>()
+  return (dashboard.utilityBillingPlan?.categories ?? []).flatMap((category) => {
+    const account = category.paymentDetails?.customerNumber?.trim()
+    if (
+      !account ||
+      account.length > 256 ||
+      category.remainingAmount.amountMinor <= 0n ||
+      seen.has(account)
+    ) {
+      return []
+    }
+    seen.add(account)
+    return [{ text: `📋 ${category.billName.slice(0, 40)}`, copy_text: { text: account } }]
+  })
 }
 
 function isKindFullyPaid(summary: FinanceDashboardPaymentKindSummary | null): boolean {
@@ -274,6 +318,10 @@ function buildKeyboard(input: PaymentReminderRenderInput): InlineKeyboardMarkup 
         copy_text: { text: destination.account }
       })
     }
+  }
+
+  if (input.kind === 'utilities' && input.surface === 'payment-instruction' && !fullyPaid) {
+    actions.push(...utilityAccountCopyButtons(input.dashboard))
   }
 
   for (let index = 0; index < actions.length; index += 2) {
@@ -365,7 +413,8 @@ export function buildPaymentReminderMessageContentForSurface(
         ...utilitiesByMemberLines({
           dashboard: input.dashboard,
           locale: input.locale,
-          period: input.period
+          period: input.period,
+          withPaymentDetails: input.surface === 'payment-instruction'
         })
       )
       if (input.surface === 'scheduled-reminder') {

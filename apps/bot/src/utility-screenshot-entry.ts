@@ -234,7 +234,7 @@ export function registerUtilityScreenshotEntry(options: {
       householdId: string
       kind: 'utilities'
       period: string
-    }): Promise<unknown>
+    }): Promise<{ status: string }>
   }
   logger?: Logger
 }) {
@@ -562,66 +562,56 @@ export function registerUtilityScreenshotEntry(options: {
         await reply(ctx, copy.saveStale)
         return
       }
-      let acknowledgementFailed = false
-      const acknowledgement = ctx
-        .editMessageText(
-          result === 'applied'
-            ? copy.billsSaved(draft.period)
-            : copy.billsAlreadySaved(draft.period),
-          { reply_markup: { inline_keyboard: [] } }
+      const acknowledge = (published: boolean) =>
+        ctx
+          .editMessageText(
+            result === 'applied'
+              ? `${copy.billsSaved(draft.period)}${published ? `\n${copy.paymentInstructionSent}` : ''}`
+              : copy.billsAlreadySaved(draft.period),
+            { reply_markup: { inline_keyboard: [] } }
+          )
+          .then(
+            () => true,
+            () => false
+          )
+      if (result !== 'applied') {
+        await acknowledge(false)
+        return
+      }
+      // Amounts go out only on the payments card, which says how to pay and stays
+      // current as people pay. A bare list here read as a demand with no instructions.
+      let dashboard: Awaited<ReturnType<FinanceCommandService['generateDashboard']>> = null
+      try {
+        dashboard = await target.service.generateDashboard(draft.period)
+      } catch {
+        options.logger?.warn(
+          { event: 'utility_screenshot.plan_refresh_failed' },
+          'Bills saved; plan refresh needs retry'
         )
-        .catch(() => {
-          acknowledgementFailed = true
+        await reply(ctx, copy.planFailed)
+      }
+      const [cardRefresh, instruction] = await Promise.allSettled([
+        options.livePaymentCardService?.refresh({
+          householdId: target.householdId,
+          kind: 'utilities',
+          period: draft.period,
+          ...(dashboard ? { dashboard } : {})
+        }),
+        options.paymentInstructionPublisher?.sendPaymentInstruction({
+          householdId: target.householdId,
+          kind: 'utilities',
+          period: draft.period
         })
-      if (result === 'applied') {
-        let dashboard: Awaited<ReturnType<FinanceCommandService['generateDashboard']>> = null
-        try {
-          dashboard = await target.service.generateDashboard(draft.period)
-          if (dashboard?.utilityBillingPlan)
-            await reply(
-              ctx,
-              [
-                copy.planTitle(draft.period),
-                ...dashboard.utilityBillingPlan.memberSummaries.map((member) =>
-                  copy.planLine(
-                    member.displayName,
-                    member.assignedThisCycle.toMajorString(),
-                    dashboard!.currency
-                  )
-                ),
-                '',
-                copy.planFootnote
-              ].join('\n')
-            )
-        } catch {
-          options.logger?.warn(
-            { event: 'utility_screenshot.plan_refresh_failed' },
-            'Bills saved; plan refresh needs retry'
-          )
-          await reply(ctx, copy.planFailed)
-        }
-        const outcomes = await Promise.allSettled([
-          acknowledgement,
-          options.livePaymentCardService?.refresh({
-            householdId: target.householdId,
-            kind: 'utilities',
-            period: draft.period,
-            ...(dashboard ? { dashboard } : {})
-          }),
-          options.paymentInstructionPublisher?.sendPaymentInstruction({
-            householdId: target.householdId,
-            kind: 'utilities',
-            period: draft.period
-          })
-        ])
-        if (acknowledgementFailed || outcomes.some((outcome) => outcome.status === 'rejected')) {
-          options.logger?.warn(
-            { event: 'utility_screenshot.delivery_failed' },
-            'Bills saved; card delivery needs retry'
-          )
-          await reply(ctx, copy.deliveryFailed)
-        }
-      } else await acknowledgement
+      ])
+      const published = instruction.status === 'fulfilled' && instruction.value?.status === 'sent'
+      const acknowledged = await acknowledge(published)
+      if (!acknowledged || cardRefresh.status === 'rejected' || instruction.status === 'rejected') {
+        options.logger?.warn(
+          { event: 'utility_screenshot.delivery_failed' },
+          'Bills saved; card delivery needs retry'
+        )
+        await reply(ctx, copy.deliveryFailed)
+      }
       return
     }
     await ack(ctx)

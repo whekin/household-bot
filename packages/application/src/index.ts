@@ -31,7 +31,8 @@ export {
   type FinanceClosePaymentPeriodResult,
   type FinanceCommandService,
   type FinanceDashboard,
-  type FinanceDashboardPaymentKindSummary
+  type FinanceDashboardPaymentKindSummary,
+  type FinanceUtilityBillPaymentDetails
 } from './finance-command-service'
 export {
   computeUtilityBillingPlan,

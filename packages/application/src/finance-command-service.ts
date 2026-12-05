@@ -27,7 +27,8 @@ import type {
   HouseholdConfigurationRepository,
   HouseholdMemberPresenceDaysRecord,
   HouseholdMemberRecord,
-  HouseholdRentPaymentDestination
+  HouseholdRentPaymentDestination,
+  HouseholdUtilityCategoryRecord
 } from '@household/ports'
 import {
   BillingCycleId,
@@ -779,6 +780,13 @@ async function buildLegacyCycleHistory(input: {
   }
 }
 
+export interface FinanceUtilityBillPaymentDetails {
+  providerName: string | null
+  customerNumber: string | null
+  paymentLink: string | null
+  note: string | null
+}
+
 export interface FinanceDashboardUtilityBillingPlan {
   id: string
   version: number
@@ -797,6 +805,8 @@ export interface FinanceDashboardUtilityBillingPlan {
     paidAmount: Money
     isFullAssignment: boolean
     splitGroupId: string | null
+    /** How to pay this bill, from the household's utility category of the same name. */
+    paymentDetails?: FinanceUtilityBillPaymentDetails | null
   }[]
   memberSummaries: readonly {
     memberId: string
@@ -2295,7 +2305,20 @@ function buildDashboardUtilityBillingPlan(input: {
   memberNameById: ReadonlyMap<string, string>
   priorVersionByPlanId: ReadonlyMap<string, number>
   vendorFacts: readonly FinanceUtilityVendorPaymentFactRecord[]
+  utilityCategories: readonly HouseholdUtilityCategoryRecord[]
 }): FinanceDashboardUtilityBillingPlan {
+  // Bills are named after their category, so the name is the join key.
+  const detailsByName = new Map(
+    input.utilityCategories.map((category) => [
+      category.name.trim().toLowerCase(),
+      {
+        providerName: category.providerName ?? null,
+        customerNumber: category.customerNumber ?? null,
+        paymentLink: category.paymentLink ?? null,
+        note: category.note ?? null
+      }
+    ])
+  )
   return {
     id: input.planRecord.id,
     version: input.planRecord.version,
@@ -2316,7 +2339,8 @@ function buildDashboardUtilityBillingPlan(input: {
         input.memberNameById.get(category.assignedMemberId) ?? category.assignedMemberId,
       paidAmount: category.paidAmount,
       isFullAssignment: category.isFullAssignment,
-      splitGroupId: category.splitGroupId
+      splitGroupId: category.splitGroupId,
+      paymentDetails: detailsByName.get(category.billName.trim().toLowerCase()) ?? null
     })),
     memberSummaries: input.computed.memberSummaries.map((summary) => {
       return {
@@ -3672,7 +3696,13 @@ async function buildFinanceDashboardOnce(
           computed: ensuredUtilityPlan.computed,
           memberNameById,
           priorVersionByPlanId: utilityPlanVersionById,
-          vendorFacts: await dependencies.repository.listUtilityVendorPaymentFactsForCycle(cycle.id)
+          vendorFacts: await dependencies.repository.listUtilityVendorPaymentFactsForCycle(
+            cycle.id
+          ),
+          utilityCategories:
+            await dependencies.householdConfigurationRepository.listHouseholdUtilityCategories(
+              dependencies.householdId
+            )
         })
       : null
   const rentPaidByMemberId = new Map<string, Money>()

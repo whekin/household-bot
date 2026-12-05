@@ -116,10 +116,6 @@ const ru = {
   billsSaved: (period: string) => `✅ Коммуналка за ${formatMonthDisplay(period, 'ru')} сохранена.`,
   billsAlreadySaved: (period: string) =>
     `Коммуналка за ${formatMonthDisplay(period, 'ru')} уже сохранена.`,
-  planTitle: (period: string) => `💡 <b>К оплате за ${formatMonthDisplay(period, 'ru')}</b>`,
-  planLine: (displayName: string, amountMajor: string, currency: string) =>
-    `${escapeHtml(displayName)}: ${formatMajorMoneyDisplay(amountMajor, currency, 'ru')}`,
-  planFootnote: 'Уже внесённые оплаты учтены.',
   planFailed:
     '⚠️ Счета сохранены, но расчёт не загрузился — проверьте суммы в приложении перед оплатой.',
   deliveryFailed:
@@ -234,10 +230,6 @@ const en: typeof ru = {
   billsSaved: (period) => `✅ ${formatMonthDisplay(period, 'en')} utilities saved.`,
   billsAlreadySaved: (period) =>
     `${formatMonthDisplay(period, 'en')} utilities were already saved.`,
-  planTitle: (period) => `💡 <b>Due for ${formatMonthDisplay(period, 'en')}</b>`,
-  planLine: (displayName, amountMajor, currency) =>
-    `${escapeHtml(displayName)}: ${formatMajorMoneyDisplay(amountMajor, currency, 'en')}`,
-  planFootnote: 'Payments already made are counted.',
   planFailed:
     "⚠️ Bills saved, but the split didn't load — check the amounts in the app before paying.",
   deliveryFailed:
