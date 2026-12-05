@@ -55,7 +55,26 @@ export function canEditLedgerEntry(input: {
   )
 }
 
-export function purchaseDraftForEntry(entry: MiniAppDashboard['ledger'][number]): PurchaseDraft {
+/**
+ * Active members not on the purchase are listed unticked, so someone who joined
+ * later, or was never counted, can be added to the split.
+ */
+export function purchaseDraftForEntry(
+  entry: MiniAppDashboard['ledger'][number],
+  members: readonly Pick<MiniAppDashboard['members'][number], 'memberId' | 'status'>[] = []
+): PurchaseDraft {
+  const listed = new Set(entry.purchaseParticipants?.map((participant) => participant.memberId))
+  const missing = members
+    .filter(
+      (member) =>
+        !listed.has(member.memberId) && (member.status === undefined || member.status === 'active')
+    )
+    .map((member) => ({
+      memberId: member.memberId,
+      included: false,
+      shareAmountMajor: '',
+      sharePercentage: ''
+    }))
   return {
     description: entry.title,
     amountMajor: entry.amountMajor,
@@ -64,13 +83,15 @@ export function purchaseDraftForEntry(entry: MiniAppDashboard['ledger'][number])
     ...(entry.payerMemberId !== undefined ? { payerMemberId: entry.payerMemberId } : {}),
     splitMode: entry.purchaseSplitMode ?? 'equal',
     splitInputMode: (entry.purchaseSplitMode ?? 'equal') === 'equal' ? 'equal' : 'exact',
-    participants:
-      entry.purchaseParticipants?.map((participant) => ({
+    participants: [
+      ...(entry.purchaseParticipants?.map((participant) => ({
         memberId: participant.memberId,
         included: participant.included ?? true,
         shareAmountMajor: participant.shareAmountMajor ?? '',
         sharePercentage: ''
-      })) ?? []
+      })) ?? []),
+      ...missing
+    ]
   }
 }
 

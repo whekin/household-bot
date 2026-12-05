@@ -83,7 +83,7 @@ function repository(
     deleteParsedPurchase: async () => false,
     getParsedPurchase: async () => null,
     ensureEqualPurchaseParticipants: async () => null,
-    toggleSavedPurchaseParticipant: async () => ({ status: 'not_found' }),
+    setSavedPurchaseParticipation: async () => ({ status: 'not_found' }),
     getPurchaseTopicMessage: async () => null,
     upsertPurchaseTopicMessage: async (input) => ({
       purchaseMessageId: input.purchaseMessageId,

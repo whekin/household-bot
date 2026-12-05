@@ -255,6 +255,17 @@ export const enBotTranslations: BotTranslationCatalog = {
     participantExcluded: (displayName) => `<s>${displayName}</s>`,
     participantToggleIncluded: (displayName) => `✅ ${displayName}`,
     participantToggleExcluded: (displayName) => `⬜ ${displayName}`,
+    participantGroupChange: (displayNames, change) => `${displayNames} — ${change} each`,
+    participantsExcluded: (displayNames) => `Not sharing: ${displayNames}`,
+    leaveSplitButton: '🙅 I’m not in',
+    joinSplitButton: '↩️ I’m in',
+    leftSplitToast: 'Done, you’re out',
+    joinedSplitToast: 'Done, you’re in',
+    alreadyOutOfSplit: 'You’re already out',
+    alreadyInSplit: 'You’re already in',
+    notInThisPurchase: 'You’re not on this purchase. An admin can add you in the app.',
+    outdatedParticipantButton:
+      'This button is outdated. An admin changes who shares a purchase in the app.',
     splitEqualLine: (participantCount, perHead) =>
       participantCount === 1
         ? 'for one person'
@@ -265,8 +276,8 @@ export const enBotTranslations: BotTranslationCatalog = {
     payerFallbackQuestion: 'Not sure who paid. Pick below.',
     payerButton: (displayName) => displayName,
     payerSelectedToast: (displayName) => `${displayName} paid`,
-    confirmButton: '✅ Save',
-    calculatedConfirmButton: '✅ Right',
+    confirmButton: '💾 Save',
+    calculatedConfirmButton: '👍 Right',
     calculatedFixAmountButton: 'Fix amount',
     cancelButton: 'Cancel',
     calculatedFixAmountPrompt: '✏️ Reply with the correct total and currency — I will recalculate.',

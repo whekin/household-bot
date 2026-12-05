@@ -104,7 +104,7 @@ export type {
   FinancePaymentRecord,
   FinancePurchaseTopicMessageRecord,
   FinanceUtilityReimbursementFactRecord,
-  FinanceSavedPurchaseParticipantToggleResult,
+  FinanceSavedPurchaseParticipationResult,
   FinanceSettlementSnapshotLineRecord,
   FinanceMemberRecord,
   FinanceParsedPurchaseRecord,

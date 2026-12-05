@@ -19,7 +19,10 @@ import type {
 import { escapeHtml } from './html'
 import { getBotTranslations, type BotLocale } from './i18n'
 
-const PURCHASE_NOTICE_PARTICIPANT_CALLBACK_PREFIX = 'purchase_saved:part:'
+// `purchase_saved:me:<in|out>:<purchaseId>`: the presser joins or leaves the split.
+const PURCHASE_NOTICE_SELF_CALLBACK_PREFIX = 'purchase_saved:me:'
+// Cards posted before December 2026 toggled any member by participant id.
+const LEGACY_PARTICIPANT_CALLBACK_PREFIX = 'purchase_saved:part:'
 
 type InlineKeyboardMarkup = {
   inline_keyboard: Array<Array<{ text: string; callback_data: string }>>
@@ -155,27 +158,42 @@ function renderParticipantLines(input: {
       currency
     )
 
-  const lines = participants.map((participant) => {
-    const displayName = displayNameOf(participant.memberId)
-    if (participant.included !== false) {
-      return t.participantBalanceChange(displayName, changeOf(participant.memberId))
-    }
-    return participant.memberId === payerMemberId
-      ? t.participantPayerWithoutShare(displayName, changeOf(participant.memberId))
-      : t.participantExcluded(displayName)
-  })
-  if (!participants.some((participant) => participant.memberId === payerMemberId)) {
+  // The payer first, then everyone whose balance moves by the same amount on one line.
+  const lines: string[] = []
+  const payerParticipant = participants.find(
+    (participant) => participant.memberId === payerMemberId
+  )
+  if (!payerParticipant || payerParticipant.included === false) {
     lines.push(
       t.participantPayerWithoutShare(displayNameOf(payerMemberId), changeOf(payerMemberId))
     )
+  } else {
+    lines.push(t.participantBalanceChange(displayNameOf(payerMemberId), changeOf(payerMemberId)))
   }
 
-  // Two people per line keeps a four-person split to two short rows.
-  const rows: string[] = []
-  for (let index = 0; index < lines.length; index += 2) {
-    rows.push(lines.slice(index, index + 2).join(' · '))
+  const groups = new Map<string, string[]>()
+  for (const participant of participants) {
+    if (participant.memberId === payerMemberId || participant.included === false) continue
+    const change = changeOf(participant.memberId)
+    groups.set(change, [...(groups.get(change) ?? []), displayNameOf(participant.memberId)])
   }
-  return rows.join('\n')
+  for (const [change, names] of groups) {
+    lines.push(
+      names.length === 1
+        ? t.participantBalanceChange(names[0]!, change)
+        : t.participantGroupChange(names.join(', '), change)
+    )
+  }
+
+  const excluded = participants
+    .filter(
+      (participant) => participant.included === false && participant.memberId !== payerMemberId
+    )
+    .map((participant) => displayNameOf(participant.memberId))
+  if (excluded.length > 0) {
+    lines.push(t.participantsExcluded(excluded.join(', ')))
+  }
+  return lines.join('\n')
 }
 
 function purchaseSummary(locale: BotLocale, purchase: FinanceParsedPurchaseRecord): string {
@@ -205,42 +223,36 @@ export function renderPurchaseTopicNotice(input: {
     participants
   ]
 
-  const toggles =
-    input.purchase.splitMode !== 'custom_amounts'
-      ? (input.purchase.participants ?? [])
-          .filter(
-            (participant) =>
-              participant.id &&
-              (participant.included !== false ||
-                memberStatus(input.members, participant.memberId) === 'active')
-          )
-          .map((participant) => {
-            const displayName =
-              memberName(input.members, participant.memberId) ?? participant.memberId
-            return {
-              text:
-                participant.included === false
-                  ? t.participantToggleExcluded(displayName)
-                  : t.participantToggleIncluded(displayName),
-              callback_data: `${PURCHASE_NOTICE_PARTICIPANT_CALLBACK_PREFIX}${participant.id}`
-            }
-          })
+  // Telegram shows the same buttons to everyone, so they act on whoever presses them.
+  // Changing someone else's share is an admin job, done in the mini app.
+  const someoneOut = (input.purchase.participants ?? []).some(
+    (participant) =>
+      participant.included === false &&
+      participant.memberId !== input.purchase.payerMemberId &&
+      memberStatus(input.members, participant.memberId) === 'active'
+  )
+  const selfButtons =
+    input.purchase.splitMode !== 'custom_amounts' && (input.purchase.participants ?? []).length > 0
+      ? [
+          {
+            text: t.leaveSplitButton,
+            callback_data: `${PURCHASE_NOTICE_SELF_CALLBACK_PREFIX}out:${input.purchase.id}`
+          },
+          ...(someoneOut
+            ? [
+                {
+                  text: t.joinSplitButton,
+                  callback_data: `${PURCHASE_NOTICE_SELF_CALLBACK_PREFIX}in:${input.purchase.id}`
+                }
+              ]
+            : [])
+        ]
       : []
-  const participantButtons: (typeof toggles)[] = []
-  for (let index = 0; index < toggles.length; index += 2) {
-    participantButtons.push(toggles.slice(index, index + 2))
-  }
 
   return {
     text: lines.filter((line): line is string => line !== null).join('\n'),
     parseMode: 'HTML',
-    ...(participantButtons.length > 0
-      ? {
-          replyMarkup: {
-            inline_keyboard: participantButtons
-          }
-        }
-      : {})
+    ...(selfButtons.length > 0 ? { replyMarkup: { inline_keyboard: [selfButtons] } } : {})
   }
 }
 
@@ -523,12 +535,13 @@ export function createPurchaseTopicNoticeService(input: {
   }
 
   input.bot.callbackQuery(
-    new RegExp(`^${PURCHASE_NOTICE_PARTICIPANT_CALLBACK_PREFIX}([^:]+)$`),
+    new RegExp(`^${PURCHASE_NOTICE_SELF_CALLBACK_PREFIX}(in|out):([0-9a-f-]{36})$`),
     async (ctx) => {
-      const participantId = ctx.match[1]
+      const included = ctx.match[1] === 'in'
+      const purchaseId = ctx.match[2]!
       const actorTelegramUserId = ctx.from?.id?.toString()
       const context = messageContext(ctx)
-      if (!participantId || !actorTelegramUserId || !context) {
+      if (!actorTelegramUserId || !context) {
         await ctx.answerCallbackQuery()
         return
       }
@@ -546,24 +559,35 @@ export function createPurchaseTopicNoticeService(input: {
       const locale = await localeForHousehold(binding.householdId)
       const t = getBotTranslations(locale).purchase
       const financeService = input.financeServiceForHousehold(binding.householdId)
-      const result = financeService.togglePurchaseParticipant
-        ? await financeService.togglePurchaseParticipant(participantId, actorTelegramUserId)
+      const result = financeService.setPurchaseParticipation
+        ? await financeService.setPurchaseParticipation({
+            purchaseId,
+            actorTelegramUserId,
+            included
+          })
         : null
 
-      if (!result || result.status === 'forbidden') {
-        await ctx.answerCallbackQuery({ text: t.participantChangeForbidden, show_alert: true })
-        return
-      }
-      if (result.status !== 'updated') {
+      if (!result || (result.status !== 'updated' && result.status !== 'unchanged')) {
+        const status = result?.status ?? 'forbidden'
         await ctx.answerCallbackQuery({
           text:
-            result.status === 'at_least_one_required'
-              ? t.atLeastOneParticipant
-              : t.proposalUnavailable,
+            status === 'forbidden'
+              ? t.participantChangeForbidden
+              : status === 'at_least_one_required'
+                ? t.atLeastOneParticipant
+                : status === 'not_participant'
+                  ? t.notInThisPurchase
+                  : t.proposalUnavailable,
           show_alert: true
         })
         return
       }
+      if (result.status === 'unchanged') {
+        await ctx.answerCallbackQuery({ text: included ? t.alreadyInSplit : t.alreadyOutOfSplit })
+        return
+      }
+
+      await ctx.answerCallbackQuery({ text: included ? t.joinedSplitToast : t.leftSplitToast })
 
       const repository = input.financeRepositoryForHousehold(binding.householdId)
       const mapping = repository.getPurchaseTopicMessage
@@ -583,9 +607,8 @@ export function createPurchaseTopicNoticeService(input: {
             callbackContext: context,
             mapping
           },
-          'Rejected purchase topic notice callback for a mismatched message'
+          'Purchase participation changed from a message that is not its card'
         )
-        await ctx.answerCallbackQuery()
         return
       }
 
@@ -593,13 +616,34 @@ export function createPurchaseTopicNoticeService(input: {
         binding.householdId
       )
       const rendered = renderPurchaseTopicNotice({ locale, purchase: result.purchase, members })
-      await ctx.editMessageText(rendered.text, {
-        parse_mode: rendered.parseMode,
-        ...(rendered.replyMarkup ? { reply_markup: rendered.replyMarkup } : {})
-      })
-      await ctx.answerCallbackQuery()
+      await ctx
+        .editMessageText(rendered.text, {
+          parse_mode: rendered.parseMode,
+          reply_markup: rendered.replyMarkup ?? emptyInlineKeyboard()
+        })
+        .catch((error: unknown) => {
+          input.logger?.warn(
+            { event: 'purchase_topic_notice.refresh_failed', purchaseId, error },
+            'Could not redraw the purchase card'
+          )
+        })
     }
   )
+
+  input.bot.callbackQuery(new RegExp(`^${LEGACY_PARTICIPANT_CALLBACK_PREFIX}`), async (ctx) => {
+    const context = messageContext(ctx)
+    const binding = context
+      ? await input.householdConfigurationRepository.findHouseholdTopicByTelegramContext({
+          telegramChatId: context.chatId,
+          telegramThreadId: context.threadId
+        })
+      : null
+    const locale = binding ? await localeForHousehold(binding.householdId) : 'en'
+    await ctx.answerCallbackQuery({
+      text: getBotTranslations(locale).purchase.outdatedParticipantButton,
+      show_alert: true
+    })
+  })
 
   return service
 }

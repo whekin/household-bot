@@ -72,22 +72,19 @@ export interface FinancePurchaseTopicMessageRecord {
   lastError: string | null
 }
 
-export type FinanceSavedPurchaseParticipantToggleResult =
+export type FinanceSavedPurchaseParticipationResult =
   | {
-      status: 'updated'
+      /** `unchanged`: the member was already in (or out); pressing twice is harmless. */
+      status: 'updated' | 'unchanged'
       purchase: FinanceParsedPurchaseRecord
     }
   | {
-      status: 'not_found'
-    }
-  | {
-      status: 'forbidden'
-    }
-  | {
-      status: 'not_editable'
-    }
-  | {
-      status: 'at_least_one_required'
+      status:
+        | 'not_found'
+        | 'forbidden'
+        | 'not_participant'
+        | 'not_editable'
+        | 'at_least_one_required'
     }
 
 export interface FinancePaymentPurchaseAllocationRecord {
@@ -378,10 +375,12 @@ export interface FinanceRepository extends RepaymentRepository {
   deleteParsedPurchase(purchaseId: string): Promise<boolean>
   getParsedPurchase(purchaseId: string): Promise<FinanceParsedPurchaseRecord | null>
   ensureEqualPurchaseParticipants(purchaseId: string): Promise<FinanceParsedPurchaseRecord | null>
-  toggleSavedPurchaseParticipant(
-    participantId: string,
+  /** Puts the acting member in or out of a saved purchase's equal split. */
+  setSavedPurchaseParticipation(input: {
+    purchaseId: string
     actorTelegramUserId: string
-  ): Promise<FinanceSavedPurchaseParticipantToggleResult>
+    included: boolean
+  }): Promise<FinanceSavedPurchaseParticipationResult>
   getPurchaseTopicMessage(purchaseId: string): Promise<FinancePurchaseTopicMessageRecord | null>
   upsertPurchaseTopicMessage(input: {
     purchaseMessageId: string

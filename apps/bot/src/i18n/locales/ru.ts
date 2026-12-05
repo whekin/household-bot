@@ -251,6 +251,16 @@ export const ruBotTranslations: BotTranslationCatalog = {
     participantExcluded: (displayName) => `<s>${displayName}</s>`,
     participantToggleIncluded: (displayName) => `✅ ${displayName}`,
     participantToggleExcluded: (displayName) => `⬜ ${displayName}`,
+    participantGroupChange: (displayNames, change) => `${displayNames} — по ${change}`,
+    participantsExcluded: (displayNames) => `Не в доле: ${displayNames}`,
+    leaveSplitButton: '🙅 Я не участвую',
+    joinSplitButton: '↩️ Я участвую',
+    leftSplitToast: 'Готово, вы не в доле',
+    joinedSplitToast: 'Готово, вы в доле',
+    alreadyOutOfSplit: 'Вы и так не в доле',
+    alreadyInSplit: 'Вы и так в доле',
+    notInThisPurchase: 'Вас нет в этой покупке. Добавить может админ в приложении.',
+    outdatedParticipantButton: 'Эта кнопка устарела. Участников покупки меняет админ в приложении.',
     splitEqualLine: (participantCount, perHead) =>
       participantCount === 1
         ? 'на одного'
@@ -261,8 +271,8 @@ export const ruBotTranslations: BotTranslationCatalog = {
     payerFallbackQuestion: 'Не ясно, кто платил. Выберите ниже.',
     payerButton: (displayName) => displayName,
     payerSelectedToast: (displayName) => `Платит ${displayName}`,
-    confirmButton: '✅ Записать',
-    calculatedConfirmButton: '✅ Верно',
+    confirmButton: '💾 Записать',
+    calculatedConfirmButton: '👍 Верно',
     calculatedFixAmountButton: 'Исправить сумму',
     cancelButton: 'Отмена',
     calculatedFixAmountPrompt: '✏️ Напишите в ответ правильную сумму с валютой — пересчитаю.',

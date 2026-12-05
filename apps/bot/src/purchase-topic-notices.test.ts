@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test'
+import type { FinanceCommandService } from '@household/application'
 
 import { instantFromIso } from '@household/domain'
 import type {
@@ -50,9 +51,11 @@ const members: HouseholdMemberRecord[] = [
   }
 ]
 
+const PURCHASE_ID = '0d6f1c1e-6d0a-4c2b-9a51-3c7e5f0a9b11'
+
 function purchase(input: Partial<FinanceParsedPurchaseRecord> = {}): FinanceParsedPurchaseRecord {
   return {
-    id: input.id ?? 'purchase-1',
+    id: input.id ?? PURCHASE_ID,
     cycleId: input.cycleId ?? 'cycle-1',
     cyclePeriod: input.cyclePeriod ?? '2026-03',
     createdByMemberId: input.createdByMemberId ?? 'member-1',
@@ -155,15 +158,8 @@ function callbackUpdate(data: string) {
   }
 }
 
-function participantButton(rendered: ReturnType<typeof renderPurchaseTopicNotice>, id: string) {
-  const button = rendered.replyMarkup?.inline_keyboard
-    .flat()
-    .find((candidate) => candidate.callback_data === `purchase_saved:part:${id}`)
-  if (!button) {
-    throw new Error(`No toggle button for ${id}`)
-  }
-  return button
-}
+const leave = { text: '🙅 Я не участвую', callback_data: `purchase_saved:me:out:${PURCHASE_ID}` }
+const join = { text: '↩️ Я участвую', callback_data: `purchase_saved:me:in:${PURCHASE_ID}` }
 
 describe('renderPurchaseTopicNotice', () => {
   test('renders saved purchase cards in English and Russian', () => {
@@ -175,13 +171,12 @@ describe('renderPurchaseTopicNotice', () => {
     const [enHeadline, enPayer, ...enRest] = en.text.split('\n')
     expect(enHeadline).toBe('🛒 <b>Pizza · 30 ₾</b>')
     expect(enPayer).toStartWith('💳 Стас · ')
-    expect(enRest).toEqual(['', 'Стас 0 ₾ · <s>Дима</s>'])
+    expect(enRest).toEqual(['', 'Стас 0 ₾', 'Not sharing: Дима'])
     expect(en.parseMode).toBe('HTML')
-    // Toggles sit two per row.
     expect(en.replyMarkup?.inline_keyboard).toEqual([
       [
-        { text: '✅ Стас', callback_data: 'purchase_saved:part:participant-1' },
-        { text: '⬜ Дима', callback_data: 'purchase_saved:part:participant-2' }
+        { text: '🙅 I’m not in', callback_data: `purchase_saved:me:out:${PURCHASE_ID}` },
+        { text: '↩️ I’m in', callback_data: `purchase_saved:me:in:${PURCHASE_ID}` }
       ]
     ])
 
@@ -193,7 +188,8 @@ describe('renderPurchaseTopicNotice', () => {
     const [ruHeadline, ruPayer, ...ruRest] = ru.text.split('\n')
     expect(ruHeadline).toBe('🛒 <b>Pizza · 30 ₾</b>')
     expect(ruPayer).toStartWith('💳 Стас · ')
-    expect(ruRest).toEqual(['', 'Стас 0 ₾ · <s>Дима</s>'])
+    expect(ruRest).toEqual(['', 'Стас 0 ₾', 'Не в доле: Дима'])
+    expect(ru.replyMarkup?.inline_keyboard).toEqual([[leave, join]])
 
     const ruWithFemininePayer = renderPurchaseTopicNotice({
       locale: 'ru',
@@ -208,7 +204,7 @@ describe('renderPurchaseTopicNotice', () => {
     expect(ruPayer).not.toBe('💳 Стас · поровну на 1')
   })
 
-  test('omits participant buttons for custom amount purchases', () => {
+  test('omits participation buttons for custom amount purchases', () => {
     const rendered = renderPurchaseTopicNotice({
       locale: 'ru',
       purchase: purchase({
@@ -229,7 +225,7 @@ describe('renderPurchaseTopicNotice', () => {
     expect(rendered.replyMarkup).toBeUndefined()
   })
 
-  test('shows how each participant balance moves on an equal split', () => {
+  test('puts the payer first and everyone who owes the same on one line', () => {
     const rendered = renderPurchaseTopicNotice({
       locale: 'ru',
       purchase: purchase({
@@ -248,10 +244,12 @@ describe('renderPurchaseTopicNotice', () => {
         '🛒 <b>Pizza · 21 ₾</b>',
         '💳 Стас · поровну на 3, по 7 ₾',
         '',
-        'Алиса −7 ₾ · Дима −7 ₾',
-        'Стас +14 ₾'
+        'Стас +14 ₾',
+        'Алиса, Дима — по −7 ₾'
       ].join('\n')
     )
+    // Everyone is in: only the way out is offered.
+    expect(rendered.replyMarkup?.inline_keyboard).toEqual([[leave]])
   })
 
   test('assigns uneven split remainders the way settlement does', () => {
@@ -269,10 +267,9 @@ describe('renderPurchaseTopicNotice', () => {
       members
     })
 
-    // No single per-head figure when the cents do not divide evenly.
+    // No single per-head figure on the split line when the cents do not divide evenly.
     expect(rendered.text).toContain('💳 Стас · split 3 ways\n')
-    expect(rendered.text).not.toContain(' each')
-    expect(rendered.text).toEndWith('\n\nСтас +$6.66 · Дима −$3.33\nАлиса −$3.33')
+    expect(rendered.text).toEndWith('\n\nСтас +$6.66\nДима, Алиса — −$3.33 each')
   })
 
   test('uses custom shares for the balance change', () => {
@@ -289,7 +286,7 @@ describe('renderPurchaseTopicNotice', () => {
       members
     })
 
-    expect(rendered.text).toEndWith('\n\nСтас +13 ₾ · Алиса −13 ₾')
+    expect(rendered.text).toEndWith('\n\nСтас +13 ₾\nАлиса −13 ₾')
   })
 
   test('credits a payer who does not share the purchase', () => {
@@ -303,7 +300,9 @@ describe('renderPurchaseTopicNotice', () => {
       }),
       members
     })
-    expect(excludedPayer.text).toEndWith('\n\nСтас +30 ₾ (без доли) · Дима −30 ₾')
+    expect(excludedPayer.text).toEndWith('\n\nСтас +30 ₾ (без доли)\nДима −30 ₾')
+    // The payer opting out is not someone to bring back in.
+    expect(excludedPayer.replyMarkup?.inline_keyboard).toEqual([[leave]])
 
     const unlistedPayer = renderPurchaseTopicNotice({
       locale: 'en',
@@ -314,10 +313,10 @@ describe('renderPurchaseTopicNotice', () => {
       }),
       members
     })
-    expect(unlistedPayer.text).toEndWith('\n\nДима −30 ₾ · Стас +30 ₾ (no share)')
+    expect(unlistedPayer.text).toEndWith('\n\nСтас +30 ₾ (no share)\nДима −30 ₾')
   })
 
-  test('does not offer excluded inactive participants as toggle targets', () => {
+  test('an inactive member left out is not a reason to offer the way back in', () => {
     const rendered = renderPurchaseTopicNotice({
       locale: 'ru',
       purchase: purchase(),
@@ -326,132 +325,133 @@ describe('renderPurchaseTopicNotice', () => {
       )
     })
 
-    expect(rendered.text).toEndWith('\n\nСтас 0 ₾ · <s>Дима</s>')
-    expect(rendered.replyMarkup?.inline_keyboard).toEqual([
-      [{ text: '✅ Стас', callback_data: 'purchase_saved:part:participant-1' }]
-    ])
-    expect(JSON.stringify(rendered.replyMarkup)).not.toContain('participant-2')
+    expect(rendered.text).toEndWith('\n\nСтас 0 ₾\nНе в доле: Дима')
+    expect(rendered.replyMarkup?.inline_keyboard).toEqual([[leave]])
   })
 })
 
+function noticeBot(input: {
+  setPurchaseParticipation: NonNullable<FinanceCommandService['setPurchaseParticipation']>
+}) {
+  const bot = createTelegramBot('000000:test-token')
+  setBotInfo(bot)
+  const calls: Array<{ method: string; payload: unknown }> = []
+  bot.api.config.use(async (_prev, method, payload) => {
+    calls.push({ method, payload })
+    return { ok: true, result: true } as never
+  })
+  const repository = {
+    getPurchaseTopicMessage: async () => ({
+      purchaseMessageId: PURCHASE_ID,
+      householdId: 'household-1',
+      telegramChatId: '-100123',
+      telegramThreadId: '777',
+      telegramMessageId: '9001',
+      status: 'sent',
+      lastError: null
+    })
+  } as unknown as FinanceRepository
+  createPurchaseTopicNoticeService({
+    bot,
+    householdConfigurationRepository: householdRepository(),
+    financeRepositoryForHousehold: () => repository,
+    financeServiceForHousehold: () =>
+      ({ setPurchaseParticipation: input.setPurchaseParticipation }) as never
+  })
+  return { bot, calls }
+}
+
 describe('createPurchaseTopicNoticeService', () => {
-  test('toggles a saved purchase participant and edits the same message', async () => {
-    const bot = createTelegramBot('000000:test-token')
-    setBotInfo(bot)
-    const calls: Array<{ method: string; payload: unknown }> = []
-    const updatedPurchase = purchase({
-      participants: [
-        {
-          id: 'participant-1',
-          memberId: 'member-1',
-          included: true,
-          shareAmountMinor: null
-        },
-        {
-          id: 'participant-2',
-          memberId: 'member-2',
-          included: true,
-          shareAmountMinor: null
-        }
-      ]
-    })
-
-    bot.api.config.use(async (_prev, method, payload) => {
-      calls.push({ method, payload })
-      return { ok: true, result: true } as never
-    })
-
-    const repository: FinanceRepository = {
-      getPurchaseTopicMessage: async () => ({
-        purchaseMessageId: 'purchase-1',
-        householdId: 'household-1',
-        telegramChatId: '-100123',
-        telegramThreadId: '777',
-        telegramMessageId: '9001',
-        status: 'sent',
-        lastError: null
-      })
-    } as unknown as FinanceRepository
-
-    createPurchaseTopicNoticeService({
-      bot,
-      householdConfigurationRepository: householdRepository(),
-      financeRepositoryForHousehold: () => repository,
-      financeServiceForHousehold: () =>
-        ({
-          togglePurchaseParticipant: async () => ({
-            status: 'updated',
-            purchase: updatedPurchase
+  test('the presser leaves the split, and the same card is redrawn', async () => {
+    const requests: unknown[] = []
+    const { bot, calls } = noticeBot({
+      setPurchaseParticipation: async (request) => {
+        requests.push(request)
+        return {
+          status: 'updated',
+          purchase: purchase({
+            participants: [
+              { id: 'participant-1', memberId: 'member-1', included: true, shareAmountMinor: null },
+              { id: 'participant-2', memberId: 'member-2', included: false, shareAmountMinor: null }
+            ]
           })
-        }) as never
+        }
+      }
     })
 
-    const button = participantButton(
-      renderPurchaseTopicNotice({
-        locale: 'ru',
-        purchase: purchase(),
-        members
-      }),
-      'participant-2'
-    )
-    expect(button.text).toBe('⬜ Дима')
+    await bot.handleUpdate(callbackUpdate(leave.callback_data) as never)
 
-    await bot.handleUpdate(callbackUpdate(button.callback_data) as never)
-
+    expect(requests).toEqual([
+      { purchaseId: PURCHASE_ID, actorTelegramUserId: '1002', included: false }
+    ])
     expect(calls[0]).toMatchObject({
+      method: 'answerCallbackQuery',
+      payload: { text: 'Готово, вы не в доле' }
+    })
+    expect(calls[1]).toMatchObject({
       method: 'editMessageText',
       payload: {
         chat_id: -100123,
         message_id: 9001,
         parse_mode: 'HTML',
-        text: expect.stringContaining('\n\nСтас +15 ₾ · Дима −15 ₾')
+        text: expect.stringContaining('\n\nСтас 0 ₾\nНе в доле: Дима')
       }
     })
-    expect(JSON.stringify(calls[0]?.payload)).toContain('✅ Дима')
-    expect(calls[1]?.method).toBe('answerCallbackQuery')
+    expect(JSON.stringify(calls[1]?.payload)).toContain('↩️ Я участвую')
   })
 
-  test('rejects non-member and last-participant toggles without editing', async () => {
-    for (const status of ['forbidden', 'at_least_one_required'] as const) {
-      const bot = createTelegramBot('000000:test-token')
-      setBotInfo(bot)
-      const calls: Array<{ method: string; payload: unknown }> = []
+  test('pressing again changes nothing and redraws nothing', async () => {
+    const { bot, calls } = noticeBot({
+      setPurchaseParticipation: async () => ({ status: 'unchanged', purchase: purchase() })
+    })
 
-      bot.api.config.use(async (_prev, method, payload) => {
-        calls.push({ method, payload })
-        return { ok: true, result: true } as never
-      })
+    await bot.handleUpdate(callbackUpdate(join.callback_data) as never)
 
-      createPurchaseTopicNoticeService({
-        bot,
-        householdConfigurationRepository: householdRepository(),
-        financeRepositoryForHousehold: () => ({}) as FinanceRepository,
-        financeServiceForHousehold: () =>
-          ({
-            togglePurchaseParticipant: async () => ({ status })
-          }) as never
-      })
+    expect(calls).toEqual([
+      {
+        method: 'answerCallbackQuery',
+        payload: expect.objectContaining({ text: 'Вы и так в доле' })
+      }
+    ])
+  })
 
-      const button = participantButton(
-        renderPurchaseTopicNotice({
-          locale: 'ru',
-          purchase: purchase(),
-          members
-        }),
-        'participant-2'
-      )
+  test('refusals are explained without editing the card', async () => {
+    for (const [status, text] of [
+      ['forbidden', 'Менять это могут только участники дома'],
+      ['at_least_one_required', 'Кто-то должен остаться в доле'],
+      ['not_participant', 'Вас нет в этой покупке. Добавить может админ в приложении.']
+    ] as const) {
+      const { bot, calls } = noticeBot({ setPurchaseParticipation: async () => ({ status }) })
 
-      await bot.handleUpdate(callbackUpdate(button.callback_data) as never)
+      await bot.handleUpdate(callbackUpdate(leave.callback_data) as never)
 
-      expect(calls.map((call) => call.method)).toEqual(['answerCallbackQuery'])
-      expect(calls[0]?.payload).toMatchObject({
-        show_alert: true,
-        text:
-          status === 'forbidden'
-            ? 'Менять это могут только участники дома'
-            : 'Кто-то должен остаться в доле'
-      })
+      expect(calls).toEqual([
+        {
+          method: 'answerCallbackQuery',
+          payload: expect.objectContaining({ text, show_alert: true })
+        }
+      ])
     }
+  })
+
+  test('a button from an older card says where to change it now', async () => {
+    const { bot, calls } = noticeBot({
+      setPurchaseParticipation: async () => {
+        throw new Error('must not be called')
+      }
+    })
+
+    await bot.handleUpdate(callbackUpdate('purchase_saved:part:participant-2') as never)
+
+    expect(calls).toEqual([
+      {
+        method: 'answerCallbackQuery',
+        payload: expect.objectContaining({
+          text: 'Эта кнопка устарела. Участников покупки меняет админ в приложении.',
+          show_alert: true
+        })
+      }
+    ])
   })
 })
 
@@ -475,7 +475,8 @@ test('uneven purchase card balances do not depend on database participant row or
       members
     })
     // Lines follow the row order; the amounts must not.
-    const changes = rendered.text.split('\n\n')[1]!.split(/ · |\n/)
-    expect([...changes].sort()).toEqual(['Алиса −$3.33', 'Дима −$3.33', 'Стас +$6.66'])
+    const [payerLine, othersLine] = rendered.text.split('\n\n')[1]!.split('\n')
+    expect(payerLine).toBe('Стас +$6.66')
+    expect(othersLine).toMatch(/^(Дима, Алиса|Алиса, Дима) — −\$3\.33 each$/)
   }
 })

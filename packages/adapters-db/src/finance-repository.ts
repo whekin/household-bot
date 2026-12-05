@@ -8,7 +8,7 @@ import type {
   FinanceRepository,
   SettlementSnapshotRecord,
   SettlementSnapshotLineRecord,
-  FinanceSavedPurchaseParticipantToggleResult,
+  FinanceSavedPurchaseParticipationResult,
   FinanceUtilityBillingPlanPayload,
   FinanceUtilityBillingPlanRecord
 } from '@household/ports'
@@ -1206,128 +1206,97 @@ export function createDbFinanceRepository(
       return getParsedPurchaseById(purchaseId)
     },
 
-    async toggleSavedPurchaseParticipant(
-      participantId,
-      actorTelegramUserId
-    ): Promise<FinanceSavedPurchaseParticipantToggleResult> {
+    async setSavedPurchaseParticipation(input): Promise<FinanceSavedPurchaseParticipationResult> {
       const result = await db.transaction(
         async (
           tx
         ): Promise<
-          | { status: 'updated'; purchaseId: string }
-          | { status: 'not_found' | 'forbidden' | 'not_editable' | 'at_least_one_required' }
+          | { status: 'updated' | 'unchanged' }
+          | {
+              status:
+                | 'not_found'
+                | 'forbidden'
+                | 'not_participant'
+                | 'not_editable'
+                | 'at_least_one_required'
+            }
         > => {
-          await markOpenPaymentBalancesPending(tx)
-          const rows = await tx
+          // Locked so a double tap cannot read the same state twice and flip it back.
+          const [purchase] = await tx
             .select({
-              participantId: schema.purchaseMessageParticipants.id,
-              purchaseMessageId: schema.purchaseMessageParticipants.purchaseMessageId,
-              memberId: schema.purchaseMessageParticipants.memberId,
-              included: schema.purchaseMessageParticipants.included,
-              purchaseHouseholdId: schema.purchaseMessages.householdId,
               splitMode: schema.purchaseMessages.participantSplitMode,
               processingStatus: schema.purchaseMessages.processingStatus
             })
-            .from(schema.purchaseMessageParticipants)
-            .innerJoin(
-              schema.purchaseMessages,
-              eq(schema.purchaseMessageParticipants.purchaseMessageId, schema.purchaseMessages.id)
-            )
+            .from(schema.purchaseMessages)
             .where(
               and(
-                eq(schema.purchaseMessageParticipants.id, participantId),
+                eq(schema.purchaseMessages.id, input.purchaseId),
                 eq(schema.purchaseMessages.householdId, householdId)
               )
             )
+            .for('update')
             .limit(1)
-
-          const row = rows[0]
-          if (!row) {
+          if (!purchase) {
             return { status: 'not_found' as const }
           }
-
-          const actorRows = await tx
-            .select({
-              id: schema.members.id,
-              lifecycleStatus: schema.members.lifecycleStatus
-            })
-            .from(schema.members)
-            .where(
-              and(
-                eq(schema.members.householdId, row.purchaseHouseholdId),
-                eq(schema.members.telegramUserId, actorTelegramUserId)
-              )
-            )
-            .limit(1)
-
-          const actor = actorRows[0]
-          if (!actor || actor.lifecycleStatus !== 'active') {
-            return { status: 'forbidden' as const }
-          }
-
-          const participantRows = await tx
-            .select({
-              lifecycleStatus: schema.members.lifecycleStatus
-            })
-            .from(schema.members)
-            .where(
-              and(
-                eq(schema.members.householdId, row.purchaseHouseholdId),
-                eq(schema.members.id, row.memberId)
-              )
-            )
-            .limit(1)
-
-          const participant = participantRows[0]
-          if (!participant) {
-            return { status: 'not_found' as const }
-          }
-
-          if (row.included !== 1 && participant.lifecycleStatus !== 'active') {
-            return { status: 'not_editable' as const }
-          }
-
           if (
-            row.splitMode === 'custom_amounts' ||
-            (row.processingStatus !== 'confirmed' && row.processingStatus !== 'parsed')
+            purchase.splitMode === 'custom_amounts' ||
+            (purchase.processingStatus !== 'confirmed' && purchase.processingStatus !== 'parsed')
           ) {
             return { status: 'not_editable' as const }
           }
 
-          if (row.included === 1) {
-            const includedRows = await tx
-              .select({ id: schema.purchaseMessageParticipants.id })
-              .from(schema.purchaseMessageParticipants)
-              .where(
-                and(
-                  eq(schema.purchaseMessageParticipants.purchaseMessageId, row.purchaseMessageId),
-                  eq(schema.purchaseMessageParticipants.included, 1)
-                )
+          const [actor] = await tx
+            .select({ id: schema.members.id, lifecycleStatus: schema.members.lifecycleStatus })
+            .from(schema.members)
+            .where(
+              and(
+                eq(schema.members.householdId, householdId),
+                eq(schema.members.telegramUserId, input.actorTelegramUserId)
               )
-
-            if (includedRows.length <= 1) {
-              return { status: 'at_least_one_required' as const }
-            }
+            )
+            .limit(1)
+          if (!actor || actor.lifecycleStatus !== 'active') {
+            return { status: 'forbidden' as const }
           }
 
+          const participants = await tx
+            .select({
+              id: schema.purchaseMessageParticipants.id,
+              memberId: schema.purchaseMessageParticipants.memberId,
+              included: schema.purchaseMessageParticipants.included
+            })
+            .from(schema.purchaseMessageParticipants)
+            .where(eq(schema.purchaseMessageParticipants.purchaseMessageId, input.purchaseId))
+          const own = participants.find((participant) => participant.memberId === actor.id)
+          if (!own) {
+            return { status: 'not_participant' as const }
+          }
+          if ((own.included === 1) === input.included) {
+            return { status: 'unchanged' as const }
+          }
+          if (
+            !input.included &&
+            participants.filter((participant) => participant.included === 1).length <= 1
+          ) {
+            return { status: 'at_least_one_required' as const }
+          }
+
+          await markOpenPaymentBalancesPending(tx)
           await tx
             .update(schema.purchaseMessageParticipants)
-            .set({
-              included: row.included === 1 ? 0 : 1,
-              updatedAt: new Date()
-            })
-            .where(eq(schema.purchaseMessageParticipants.id, participantId))
-
-          return { status: 'updated' as const, purchaseId: row.purchaseMessageId }
+            .set({ included: input.included ? 1 : 0, updatedAt: new Date() })
+            .where(eq(schema.purchaseMessageParticipants.id, own.id))
+          return { status: 'updated' as const }
         }
       )
 
-      if (result.status !== 'updated') {
-        return result
+      const status = result.status
+      if (status !== 'updated' && status !== 'unchanged') {
+        return { status }
       }
-
-      const purchase = await getParsedPurchaseById(result.purchaseId)
-      return purchase ? { status: 'updated' as const, purchase } : { status: 'not_found' as const }
+      const purchase = await getParsedPurchaseById(input.purchaseId)
+      return purchase ? { status, purchase } : { status: 'not_found' as const }
     },
 
     async getPurchaseTopicMessage(purchaseId) {

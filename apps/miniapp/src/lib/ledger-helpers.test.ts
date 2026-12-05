@@ -5,6 +5,7 @@ import { describe, expect, test } from 'bun:test'
 import {
   canEditLedgerEntry,
   percentageStringToBasisPoints,
+  purchaseDraftForEntry,
   rebalancePurchaseSplit,
   validatePurchaseDraft,
   type PurchaseDraft
@@ -34,6 +35,31 @@ function purchaseLedgerEntry(
     ...input
   }
 }
+
+describe('purchaseDraftForEntry', () => {
+  test('lists active members missing from the purchase, unticked, so an admin can add them', () => {
+    const draft = purchaseDraftForEntry(
+      purchaseLedgerEntry({
+        purchaseParticipants: [
+          { memberId: 'member-a', included: true, shareAmountMajor: null },
+          { memberId: 'member-b', included: false, shareAmountMajor: null }
+        ]
+      }),
+      [
+        { memberId: 'member-a', status: 'active' },
+        { memberId: 'member-b', status: 'active' },
+        { memberId: 'member-c', status: 'active' },
+        { memberId: 'member-d', status: 'left' }
+      ]
+    )
+
+    expect(draft.participants.map((item) => [item.memberId, item.included])).toEqual([
+      ['member-a', true],
+      ['member-b', false],
+      ['member-c', false]
+    ])
+  })
+})
 
 describe('canEditLedgerEntry', () => {
   test('allows an administrator to edit any ledger entry', () => {

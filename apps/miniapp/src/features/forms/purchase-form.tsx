@@ -67,7 +67,7 @@ export function PurchaseEditor({
     if (!open) return
     setDraft(
       entry
-        ? purchaseDraftForEntry(entry)
+        ? purchaseDraftForEntry(entry, dashboard?.members ?? [])
         : buildEmptyPurchaseDraft(dashboard, currentMemberLine?.memberId)
     )
     // Build the draft when the form opens for a target, never on background refreshes.

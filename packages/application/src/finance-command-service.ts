@@ -19,6 +19,7 @@ import type {
   FinanceRentRuleRangeRecord,
   FinanceRentRuleRecord,
   FinanceRepository,
+  FinanceSavedPurchaseParticipationResult,
   SettlementSnapshotRecord,
   FinanceUtilityBillingPlanPayload,
   FinanceUtilityBillingPlanStatus,
@@ -4209,18 +4210,11 @@ export interface FinanceCommandService {
     currency: CurrencyCode
   }>
   deletePurchase(purchaseId: string): Promise<boolean>
-  togglePurchaseParticipant?(
-    participantId: string,
+  setPurchaseParticipation?(input: {
+    purchaseId: string
     actorTelegramUserId: string
-  ): Promise<
-    | {
-        status: 'updated'
-        purchase: FinanceParsedPurchaseRecord
-      }
-    | {
-        status: 'not_found' | 'forbidden' | 'not_editable' | 'at_least_one_required'
-      }
-  >
+    included: boolean
+  }): Promise<FinanceSavedPurchaseParticipationResult>
   addPayment(
     memberId: string,
     kind: FinancePaymentKind,
@@ -5435,21 +5429,12 @@ export function createFinanceCommandService(
       return deleted
     },
 
-    async togglePurchaseParticipant(participantId, actorTelegramUserId) {
-      if (!repository.toggleSavedPurchaseParticipant) {
-        return {
-          status: 'not_editable'
-        }
-      }
+    async setPurchaseParticipation(input) {
       await prepareOpenPaymentContexts()
-      const result = await repository.toggleSavedPurchaseParticipant(
-        participantId,
-        actorTelegramUserId
-      )
+      const result = await repository.setSavedPurchaseParticipation(input)
       if (result.status === 'updated') {
         await invalidateCurrentUtilityBillingPlan(dependencies)
       }
-
       return result
     },
 

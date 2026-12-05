@@ -370,7 +370,7 @@ class FinanceRepositoryStub implements FinanceRepository {
     return this.getParsedPurchase(purchaseId)
   }
 
-  async toggleSavedPurchaseParticipant() {
+  async setSavedPurchaseParticipation() {
     return { status: 'not_found' as const }
   }
 

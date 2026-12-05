@@ -197,6 +197,16 @@ export interface BotTranslationCatalog {
     participantExcluded: (displayName: string) => string
     participantToggleIncluded: (displayName: string) => string
     participantToggleExcluded: (displayName: string) => string
+    participantGroupChange: (displayNames: string, change: string) => string
+    participantsExcluded: (displayNames: string) => string
+    leaveSplitButton: string
+    joinSplitButton: string
+    leftSplitToast: string
+    joinedSplitToast: string
+    alreadyOutOfSplit: string
+    alreadyInSplit: string
+    notInThisPurchase: string
+    outdatedParticipantButton: string
     splitEqualLine: (participantCount: number, perHead: string | null) => string
     splitCustomLine: string
     payerLine: (displayName: string) => string
