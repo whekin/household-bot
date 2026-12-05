@@ -1,6 +1,7 @@
 x-shared-bot-env: &shared-bot-env
   NODE_ENV: production
   LOG_LEVEL: ${LOG_LEVEL:-info}
+  OPS_ALERT_TELEGRAM_USER_ID: ${OPS_ALERT_TELEGRAM_USER_ID:-}
   DATABASE_URL: ${DATABASE_URL:?}
   DB_SCHEMA: ${DB_SCHEMA:-public}
   TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:?}

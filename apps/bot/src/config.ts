@@ -11,6 +11,8 @@ export interface BotRuntimeConfig {
   miniAppAllowedOrigins: readonly string[]
   miniAppAuthEnabled: boolean
   schedulerSharedSecret?: string
+  // Telegram user who gets a DM for every error the bot logs (the operator).
+  opsAlertTelegramUserId?: string
   schedulerOidcAllowedEmails: readonly string[]
   // In-process poll cadence for the self-hosted provider (which has no external
   // scheduler). Ignored for gcp/aws, where an external scheduler drives delivery.
@@ -175,6 +177,7 @@ function parsePositiveInteger(raw: string | undefined, fallback: number, key: st
 export function getBotRuntimeConfig(env: NodeJS.ProcessEnv = process.env): BotRuntimeConfig {
   const databaseUrl = parseOptionalValue(env.DATABASE_URL)
   const schedulerSharedSecret = parseOptionalValue(env.SCHEDULER_SHARED_SECRET)
+  const opsAlertTelegramUserId = parseOptionalValue(env.OPS_ALERT_TELEGRAM_USER_ID)
   const schedulerOidcAllowedEmails = parseOptionalCsv(env.SCHEDULER_OIDC_ALLOWED_EMAILS)
   const miniAppAllowedOrigins = parseOptionalCsv(env.MINI_APP_ALLOWED_ORIGINS)
   const miniAppUrl = parseOptionalValue(env.MINI_APP_URL)
@@ -240,6 +243,9 @@ export function getBotRuntimeConfig(env: NodeJS.ProcessEnv = process.env): BotRu
   }
   if (schedulerSharedSecret !== undefined) {
     runtime.schedulerSharedSecret = schedulerSharedSecret
+  }
+  if (opsAlertTelegramUserId !== undefined) {
+    runtime.opsAlertTelegramUserId = opsAlertTelegramUserId
   }
   if (scheduledDispatch !== undefined) {
     if (

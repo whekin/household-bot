@@ -11,7 +11,12 @@ import {
   createLocalePreferenceService,
   createMiniAppAdminService
 } from '@household/application'
-import { configureLogger, getLogger, withQueryMetrics } from '@household/observability'
+import {
+  configureLogger,
+  getLogger,
+  setErrorLogSink,
+  withQueryMetrics
+} from '@household/observability'
 
 import { registerAdHocNotifications } from './ad-hoc-notifications'
 import { registerAuditNotificationCallbacks } from './audit-notifications'
@@ -90,6 +95,7 @@ import { createSchedulerRequestAuthorizer } from './scheduler-auth'
 import { createScheduledDispatchHandler } from './scheduled-dispatch-handler'
 import { createLivePaymentCardService } from './live-payment-cards'
 import { createBotWebhookServer } from './server'
+import { createOpsAlerter } from './ops-alerts'
 import { createTelegramTransport } from './runtime/telegram-transport'
 import { createFinanceServiceRegistry } from './runtime/finance-service-registry'
 import { createBotRepositoryClients } from './runtime/repositories'
@@ -143,6 +149,18 @@ export async function createBotRuntimeApp(): Promise<BotRuntimeApp> {
     onTimeout: 'return'
   })
   const telegramTransport = createTelegramTransport(bot)
+  const opsAlertTelegramUserId = runtime.opsAlertTelegramUserId
+  if (opsAlertTelegramUserId) {
+    const alerter = createOpsAlerter({
+      send: (text) =>
+        telegramTransport.sendDirectMessage({ telegramUserId: opsAlertTelegramUserId, text }),
+      // warn, not error: a failed alert must not trigger another alert.
+      onSendFailed: (error) =>
+        logger.warn({ event: 'ops_alert.send_failed', error }, 'Operator alert was not delivered')
+    })
+    setErrorLogSink(alerter.notify)
+    shutdownTasks.push(async () => setErrorLogSink(null))
+  }
   const financeServiceRegistry =
     runtime.databaseUrl && householdConfigurationRepositoryClient
       ? createFinanceServiceRegistry({

@@ -103,6 +103,10 @@ Optional AI/runtime:
 - `ASSISTANT_MODEL`
 - assistant timeout/rate-limit variables
 
+Operator alerts:
+
+- `OPS_ALERT_TELEGRAM_USER_ID` — Telegram user id that gets a direct message for every error the bot logs (one per error kind per hour). That user must have started a chat with the bot. Unset means no alerts.
+
 Miniapp:
 
 - `BOT_API_URL`
