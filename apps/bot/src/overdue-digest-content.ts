@@ -228,7 +228,13 @@ export function buildOverdueDigestMessage(
   const replyMarkup: InlineKeyboardMarkup = {
     inline_keyboard: digest.parts.slice(0, MAX_BUTTONS).map((part) => [
       {
-        text: t.button(shortName(part.displayName), label(part), money(part.amount, locale)),
+        text: t.button(
+          shortName(part.displayName),
+          money(part.amount, locale),
+          digest.parts.filter((other) => other.memberId === part.memberId).length > 1
+            ? label(part)
+            : null
+        ),
         callback_data: `${PAYMENT_REMINDER_PAID_CALLBACK_PREFIX}${part.kind}:${part.period}:${part.memberId}`
       }
     ])

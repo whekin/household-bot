@@ -22,7 +22,10 @@ const ru = {
   moreMembers: (count: number) => `…и ещё ${count}`,
   moreButtons: (count: number) =>
     `Ещё ${count} ${pluralRu(count, ['платёж', 'платежа', 'платежей'])} можно отметить в приложении.`,
-  button: (name: string, label: string, amount: string) => `✅ ${name}: ${label} · ${amount}`,
+  // An action, not a status: a ✅ here read as "already paid". The label is only there
+  // to tell one member's payments apart, and goes last so a narrow screen cuts it first.
+  button: (name: string, amount: string, label: string | null) =>
+    `💳 Отметить: ${name} · ${amount}${label ? ` · ${label}` : ''}`,
   imageTitle: 'Не оплачено',
   imageDate: (date: string) => `на ${date}`,
   imageTotal: 'Всего',
@@ -42,7 +45,7 @@ const en: typeof ru = {
   moreMembers: (count) => `…and ${count} more`,
   moreButtons: (count) =>
     `${count} more ${count === 1 ? 'payment' : 'payments'} can be marked in the app.`,
-  button: (name, label, amount) => `✅ ${name}: ${label} · ${amount}`,
+  button: (name, amount, label) => `💳 Mark paid: ${name} · ${amount}${label ? ` · ${label}` : ''}`,
   imageTitle: 'Unpaid',
   imageDate: (date) => `as of ${date}`,
   imageTotal: 'Total',

@@ -141,13 +141,13 @@ describe('buildOverdueDigestMessage', () => {
       ].join('\n')
     )
     expect(message.replyMarkup.inline_keyboard.flat()).toEqual([
-      { text: '✅ Дима: аренда за ноябрь · 454 ₾', callback_data: `pr:p:rent:2026-11:${DIMA}` },
+      { text: '💳 Отметить: Дима · 454 ₾', callback_data: `pr:p:rent:2026-11:${DIMA}` },
       {
-        text: '✅ Алиса: коммуналка за ноябрь · 116.21 ₾',
+        text: '💳 Отметить: Алиса · 116.21 ₾ · коммуналка за ноябрь',
         callback_data: `pr:p:utilities:2026-11:${ALISA}`
       },
       {
-        text: '✅ Алиса: коммуналка за декабрь · 120 ₾',
+        text: '💳 Отметить: Алиса · 120 ₾ · коммуналка за декабрь',
         callback_data: `pr:p:utilities:2026-12:${ALISA}`
       }
     ])
