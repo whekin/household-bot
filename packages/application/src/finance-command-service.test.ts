@@ -5668,10 +5668,12 @@ describe('createFinanceCommandService', () => {
       expect(updated?.members.find((member) => member.memberId === 'ion')?.netDue.amountMinor).toBe(
         firstPaidMinor + 1000n
       )
+      // His purchase debt is part of this month's target, paid or not; it is settled
+      // by this month's money once the month is over, so the offset stays put meanwhile.
       if (includesPurchase)
         expect(
           updated?.members.find((member) => member.memberId === 'ion')?.purchaseOffset.amountMinor
-        ).toBe(0n)
+        ).toBe(1000n)
       expect(
         updated?.paymentPeriods
           ?.find((summary) => summary.period === period)
@@ -6144,8 +6146,8 @@ describe('createFinanceCommandService', () => {
     const aliceSettledLine = settledMayDashboard?.members.find(
       (member) => member.memberId === 'alice'
     )
-    // 150.00 owed less 100.00 funded — the 50.00 remainder stays with the purchase.
-    expect(aliceSettledLine?.purchaseOffset.amountMinor).toBe(-5000n)
+    // Still May: the 100.00 Bob paid towards the 150.00 counts once May is behind us.
+    expect(aliceSettledLine?.purchaseOffset.amountMinor).toBe(-15000n)
 
     repository.openCycleRecord = repository.cycles[1]!
     repository.latestCycleRecord = repository.cycles[1]!
@@ -7521,36 +7523,114 @@ describe('member repayment accounting', () => {
         ?.outstandingByMember?.find((member) => member.memberId === 'bob')?.amount.amountMinor
     ).toBe(25000n)
   })
-  test('later billing allocations clear only the remainder and do not resurrect transferred debt', async () => {
-    const { repository, service } = repaymentFixture()
-    repository.repayments[0]!.status = 'confirmed'
-    repository.paymentPurchaseAllocations = [
+  // Purchase debt is settled by paying a bigger share of the bills (and the member who
+  // is owed paying a smaller one). That money counts from the month after, whatever
+  // per-purchase marks were written for it.
+  function marchPaid(
+    repository: FinanceRepositoryStub,
+    paidMinor: Record<'alice' | 'bob' | 'carol', bigint>
+  ) {
+    const march = repository.openCycleRecord!
+    const april: FinanceCycleRecord = { id: 'cycle-2026-04', period: '2026-04', currency: 'GEL' }
+    repository.cycles = [march, april]
+    repository.utilityBills = [
       {
-        id: 'allocation',
-        paymentRecordId: 'utility-payment',
-        purchaseId: 'large-purchase',
-        memberId: 'bob',
-        amountMinor: 25000n,
-        resolutionCycleId: 'cycle-2026-03',
-        resolutionMethod: 'utilities_plan',
-        resolutionPlanId: null,
-        recordedAt: instantFromIso('2026-03-10T00:00:00Z')
+        id: 'march-gas',
+        cycleId: march.id,
+        billName: 'Gas',
+        amountMinor: 90000n,
+        currency: 'GEL',
+        createdByMemberId: 'alice',
+        createdAt: instantFromIso('2026-03-01T00:00:00Z')
       }
     ]
+    repository.paymentRecords = Object.entries(paidMinor).map(([memberId, amountMinor]) => ({
+      id: `march-utilities-${memberId}`,
+      cycleId: march.id,
+      cyclePeriod: march.period,
+      memberId,
+      kind: 'utilities' as const,
+      amountMinor,
+      currency: 'GEL' as const,
+      recordedAt: instantFromIso('2026-03-10T00:00:00Z')
+    }))
+    // March's plan asked each member for exactly what they paid, and it was settled.
+    repository.utilityBillingPlans = [
+      {
+        cycleId: march.id,
+        version: 1,
+        status: 'settled',
+        dueDate: '2026-03-04',
+        currency: 'GEL',
+        maxCategoriesPerMemberApplied: 3,
+        updatedFromPlanId: null,
+        reason: null,
+        payload: {
+          categories: [],
+          purchaseIds: [],
+          memberSummaries: Object.entries(paidMinor).map(([memberId, amountMinor]) => ({
+            memberId,
+            fairShareMinor: amountMinor.toString(),
+            vendorPaidMinor: '0',
+            assignedThisCycleMinor: amountMinor.toString(),
+            projectedDeltaAfterPlanMinor: '0'
+          })),
+          fairShareByMember: Object.entries(paidMinor).map(([memberId, amountMinor]) => ({
+            memberId,
+            amountMinor: amountMinor.toString()
+          })),
+          preferredUtilityPayerMemberId: null
+        }
+      }
+    ]
+    repository.openCycleRecord = april
+    repository.cycleByPeriodRecord = april
+    repository.latestCycleRecord = april
+  }
+
+  test('a later billing overpayment clears only the remainder and does not resurrect transferred debt', async () => {
+    const { repository, service } = repaymentFixture()
+    repository.repayments[0]!.status = 'confirmed'
     expect(offsets((await service.generateDashboard('2026-03'))!)).toEqual({
-      alice: -45000n,
-      bob: 0n,
+      alice: -70000n,
+      bob: 25000n,
       carol: 45000n
     })
-    repository.openCycleRecord = { id: 'cycle-2026-04', period: '2026-04', currency: 'GEL' }
-    repository.cycleByPeriodRecord = repository.openCycleRecord
+    // Gas 900 is 300 each. Bob pays his 250 on top; Alice, who is owed, pays 250 less.
+    marchPaid(repository, { alice: 5000n, bob: 55000n, carol: 30000n })
     expect(offsets((await service.generateDashboard('2026-04'))!)).toEqual({
       alice: -45000n,
       bob: 0n,
       carol: 45000n
     })
   })
-  test('excess payment becomes sender credit and can be resolved by a later payment', async () => {
+
+  test('credit the current bill already pays out cannot be requested again directly', async () => {
+    const { repository, service } = repaymentFixture()
+    repository.repayments = []
+    repository.utilityBills = [
+      {
+        id: 'march-gas',
+        billName: 'Gas',
+        amountMinor: 90000n,
+        currency: 'GEL',
+        createdByMemberId: 'alice',
+        createdAt: instantFromIso('2026-03-01T00:00:00Z')
+      }
+    ]
+    // Alice is owed 900; the month's gas asks her 300 less, so only 600 is left to ask for.
+    // (No cycle on the bill: credit() reads whichever month is current.)
+    const request = (amountMajor: string) =>
+      service.repayments.execute('alice', {
+        action: 'request',
+        id: crypto.randomUUID(),
+        amountMajor
+      })
+    await expect(request('600.01')).rejects.toThrow('exceeds your outstanding credit')
+    await request('600')
+  })
+
+  test('an excess transfer becomes sender credit and is resolved by a later payment', async () => {
     const { repository, service } = repaymentFixture(50000n)
     repository.repayments[0]!.status = 'confirmed'
     expect(offsets((await service.generateDashboard('2026-03'))!)).toEqual({
@@ -7558,20 +7638,8 @@ describe('member repayment accounting', () => {
       bob: -5000n,
       carol: 45000n
     })
-    repository.paymentPurchaseAllocations = [
-      {
-        id: 'allocation',
-        paymentRecordId: 'utility-payment',
-        purchaseId: repository.repayments[0]!.id,
-        memberId: 'alice',
-        amountMinor: 5000n,
-        resolutionCycleId: 'cycle-2026-03',
-        resolutionMethod: 'utilities_plan',
-        resolutionPlanId: null,
-        recordedAt: instantFromIso('2026-03-10T00:00:00Z')
-      }
-    ]
-    expect(offsets((await service.generateDashboard('2026-03'))!)).toEqual({
+    marchPaid(repository, { alice: 35000n, bob: 25000n, carol: 30000n })
+    expect(offsets((await service.generateDashboard('2026-04'))!)).toEqual({
       alice: -45000n,
       bob: 0n,
       carol: 45000n
@@ -7620,4 +7688,167 @@ test('dashboard purchase balances remain identical when persisted participants a
       Object.fromEntries(dashboard.members.map((m) => [m.memberId, m.purchaseOffset.amountMinor]))
     ).toEqual({ alice: -666n, bob: 333n, carol: 333n })
   }
+})
+
+test('purchase balances follow the money, not per-purchase settled marks', async () => {
+  const repository = new FinanceRepositoryStub()
+  seedPurchaseMutationFixture(repository)
+  repository.members = repository.members.filter((member) => member.id !== 'carol')
+  const march: FinanceCycleRecord = { id: 'cycle-2026-03', period: '2026-03', currency: 'GEL' }
+  const april: FinanceCycleRecord = { id: 'cycle-2026-04', period: '2026-04', currency: 'GEL' }
+  repository.cycles = [march, april]
+  repository.openCycleRecord = april
+  repository.cycleByPeriodRecord = april
+  repository.latestCycleRecord = april
+  repository.rentRule = { amountMinor: 0n, currency: 'GEL' }
+  repository.purchases = [
+    {
+      id: 'groceries',
+      cycleId: march.id,
+      cyclePeriod: march.period,
+      payerMemberId: 'alice',
+      amountMinor: 10000n,
+      currency: 'GEL',
+      description: 'Groceries',
+      occurredAt: instantFromIso('2026-03-02T10:00:00Z'),
+      splitMode: 'equal',
+      participants: []
+    }
+  ]
+  repository.utilityBills = [
+    {
+      id: 'march-gas',
+      cycleId: march.id,
+      billName: 'Gas',
+      amountMinor: 20000n,
+      currency: 'GEL',
+      createdByMemberId: 'alice',
+      createdAt: instantFromIso('2026-03-01T00:00:00Z')
+    }
+  ]
+  // March was paid at the raw shares, so Bob's 50 for the groceries is still owed...
+  repository.paymentRecords = ['alice', 'bob'].map((memberId) => ({
+    id: `march-${memberId}`,
+    cycleId: march.id,
+    cyclePeriod: march.period,
+    memberId,
+    kind: 'utilities' as const,
+    amountMinor: 10000n,
+    currency: 'GEL' as const,
+    recordedAt: instantFromIso('2026-03-04T00:00:00Z')
+  }))
+  // ...even though a mark says his payment cleared it. Marks like this one, written
+  // without the money behind them, are how balances drifted by 31 lari in production.
+  repository.paymentPurchaseAllocations = [
+    {
+      id: 'stale-mark',
+      paymentRecordId: 'march-bob',
+      purchaseId: 'groceries',
+      memberId: 'bob',
+      amountMinor: 5000n,
+      resolutionCycleId: march.id,
+      resolutionMethod: 'utilities_plan',
+      resolutionPlanId: null,
+      recordedAt: instantFromIso('2026-03-04T00:00:00Z')
+    }
+  ]
+
+  const dashboard = await createService(repository).generateDashboard('2026-04')
+  expect(
+    Object.fromEntries(
+      dashboard!.members.map((member) => [member.memberId, member.purchaseOffset.amountMinor])
+    )
+  ).toEqual({ alice: -5000n, bob: 5000n })
+})
+
+test('a closed month keeps the shares it closed with when a member later goes away or leaves', async () => {
+  const repository = new FinanceRepositoryStub()
+  seedPurchaseMutationFixture(repository)
+  repository.purchases = []
+  repository.rentRule = { amountMinor: 0n, currency: 'GEL' }
+  const march: FinanceCycleRecord = {
+    id: 'cycle-2026-03',
+    period: '2026-03',
+    currency: 'GEL',
+    closedAt: instantFromIso('2026-04-01T00:00:00Z')
+  }
+  const april: FinanceCycleRecord = { id: 'cycle-2026-04', period: '2026-04', currency: 'GEL' }
+  repository.cycles = [march, april]
+  repository.openCycleRecord = april
+  repository.cycleByPeriodRecord = april
+  repository.latestCycleRecord = april
+  repository.utilityBills = [
+    {
+      id: 'march-gas',
+      cycleId: march.id,
+      billName: 'Gas',
+      amountMinor: 30000n,
+      currency: 'GEL',
+      createdByMemberId: 'alice',
+      createdAt: instantFromIso('2026-03-01T00:00:00Z')
+    }
+  ]
+  const members = ['alice', 'bob', 'carol']
+  repository.paymentRecords = members.map((memberId) => ({
+    id: `march-${memberId}`,
+    cycleId: march.id,
+    cyclePeriod: march.period,
+    memberId,
+    kind: 'utilities' as const,
+    amountMinor: 10000n,
+    currency: 'GEL' as const,
+    recordedAt: instantFromIso('2026-03-04T00:00:00Z')
+  }))
+  repository.utilityBillingPlans = [
+    {
+      cycleId: march.id,
+      version: 1,
+      status: 'settled',
+      dueDate: '2026-03-04',
+      currency: 'GEL',
+      maxCategoriesPerMemberApplied: 3,
+      updatedFromPlanId: null,
+      reason: null,
+      payload: {
+        categories: [],
+        purchaseIds: [],
+        memberSummaries: members.map((memberId) => ({
+          memberId,
+          fairShareMinor: '10000',
+          vendorPaidMinor: '0',
+          assignedThisCycleMinor: '10000',
+          projectedDeltaAfterPlanMinor: '0'
+        })),
+        fairShareByMember: members.map((memberId) => ({ memberId, amountMinor: '10000' })),
+        preferredUtilityPayerMemberId: null
+      }
+    }
+  ]
+  repository.settlementSnapshots.set(march.id, {
+    cycleId: march.id,
+    inputHash: 'march',
+    totalDueMinor: 30000n,
+    currency: 'GEL',
+    metadata: {},
+    lines: members.map((memberId) => ({
+      memberId,
+      rentShareMinor: 0n,
+      utilityShareMinor: 10000n,
+      purchaseOffsetMinor: 0n,
+      netDueMinor: 10000n,
+      explanations: []
+    }))
+  })
+  const offsets = async () =>
+    Object.fromEntries(
+      (await createService(repository).generateDashboard('2026-04'))!.members.map((member) => [
+        member.memberId,
+        member.purchaseOffset.amountMinor
+      ])
+    )
+
+  repository.memberStatuses.set('carol', 'away')
+  expect(await offsets()).toEqual({ alice: 0n, bob: 0n, carol: 0n })
+  repository.memberStatuses.set('carol', 'left')
+  expect(await offsets()).toEqual({ alice: 0n, bob: 0n })
 })

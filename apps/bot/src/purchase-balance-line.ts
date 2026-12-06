@@ -22,7 +22,7 @@ const PURCHASE_TAIL_MIN_MINOR = 100n
  * their utility share plus what they owe on purchases (or minus what they are
  * owed). The line spells that sum out, so the amount beside the name reads as
  * arithmetic instead of a separate debt. It is read from the plan, not the live
- * balance, because the live balance moves every time someone else pays.
+ * balance: the live balance also counts purchases made after the plan locked.
  *
  * Wording stays in the third person: the line is read by the whole household.
  */
@@ -79,7 +79,7 @@ export function purchaseBalanceLine(input: {
     }
     const covered = copy.shareCoveredByPurchases(money(shareMinor))
     // Before anyone pays, the live balance is still the plan's input, so the
-    // remainder is exact. Afterwards payments are clearing it piece by piece.
+    // remainder is exact. Afterwards a purchase may have come in after the plan locked.
     const nothingPaidYet = (input.memberSummaries ?? []).every(
       (summary) => summary.vendorPaid.amountMinor === 0n
     )

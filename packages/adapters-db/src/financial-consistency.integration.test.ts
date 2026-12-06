@@ -303,11 +303,12 @@ integration(
         messageSentAt: nowInstant()
       }
       await confirmations.submit(message)
+      // Money paid this month settles purchase debt once the month is over.
       expect(
         (await f.service.generateDashboard(f.period))!.members.find(
           (m) => m.memberId === f.ids.ion
         )!.purchaseOffset.amountMinor
-      ).toBe(500n)
+      ).toBe(1000n)
       await confirmations.submit({
         ...message,
         telegramMessageId: '421',
@@ -317,7 +318,7 @@ integration(
         (await f.service.generateDashboard(f.period))!.members.find(
           (m) => m.memberId === f.ids.ion
         )!.purchaseOffset.amountMinor
-      ).toBe(200n)
+      ).toBe(1000n)
       const allocations = await f.finance.repository.listPaymentPurchaseAllocations()
       expect(
         allocations.filter((a) => a.memberId === f.ids.ion).reduce((n, a) => n + a.amountMinor, 0n)
@@ -360,7 +361,7 @@ integration(
         (await f.service.generateDashboard(f.period))!.members.find(
           (m) => m.memberId === f.ids.ion
         )!.purchaseOffset.amountMinor
-      ).toBe(200n)
+      ).toBe(1000n)
       await f.service.deletePayment(first.id)
       expect(
         (await f.service.generateDashboard(f.period))!.members.find(
@@ -465,11 +466,12 @@ integration(
       }
       await f.confirmations.submit(message)
       await f.service.addUtilityBill('Internet', '80.00', f.ids.stas, 'GEL', f.period)
+      // Money paid this month settles purchase debt once the month is over.
       expect(
         (await f.service.generateDashboard(f.period))!.members.find(
           (m) => m.memberId === f.ids.ion
         )!.purchaseOffset.amountMinor
-      ).toBe(500n)
+      ).toBe(1000n)
       await f.confirmations.submit({
         ...message,
         telegramMessageId: '441',
@@ -480,7 +482,7 @@ integration(
         (await f.service.generateDashboard(f.period))!.members.find(
           (m) => m.memberId === f.ids.ion
         )!.purchaseOffset.amountMinor
-      ).toBe(500n)
+      ).toBe(1000n)
       const records = await f.finance.repository.listPaymentRecordsForCycle(cycle.id)
       const first = records.find((p) => p.amountMinor === 2500n)!
       const lastFact = (
@@ -494,13 +496,13 @@ integration(
         (await f.service.generateDashboard(f.period))!.members.find(
           (m) => m.memberId === f.ids.ion
         )!.purchaseOffset.amountMinor
-      ).toBe(600n)
+      ).toBe(1000n)
       await f.service.deleteUtilityVendorPaymentFact(lastFact.id)
       expect(
         (await f.service.generateDashboard(f.period))!.members.find(
           (m) => m.memberId === f.ids.ion
         )!.purchaseOffset.amountMinor
-      ).toBe(600n)
+      ).toBe(1000n)
       await f.service.deletePayment(first.id)
       expect(
         (await f.service.generateDashboard(f.period))!.members.find(
@@ -563,11 +565,12 @@ integration(
         (await f.finance.repository.listPaymentRecordsForCycle(cycle.id)).map((p) => p.amountMinor)
       ).toEqual([2500n])
       expect(await f.finance.repository.listPendingPaymentReconciliations(cycle.id)).toEqual([])
+      // Money paid this month settles purchase debt once the month is over.
       expect(
         (await f.service.generateDashboard(f.period))!.members.find(
           (m) => m.memberId === f.ids.ion
         )!.purchaseOffset.amountMinor
-      ).toBe(500n)
+      ).toBe(1000n)
     } finally {
       await f.cleanup()
     }
@@ -1092,10 +1095,11 @@ integration(
       expect(injected).toBe(true)
       expect(allocations.find((a) => a.purchaseId === first.purchaseId)!.amountMinor).toBe(500n)
       expect(allocations.find((a) => a.purchaseId === second.purchaseId)!.amountMinor).toBe(1000n)
+      // Money paid this month settles purchase debt once the month is over.
       expect(
         (await service.generateDashboard(f.period))!.members.find((m) => m.memberId === f.ids.ion)!
           .purchaseOffset.amountMinor
-      ).toBe(0n)
+      ).toBe(1500n)
     } finally {
       await f.cleanup()
     }
@@ -1396,8 +1400,8 @@ integration(
       const before = await f.service.generateDashboard('2026-12')
       expect((await f.finance.repository.getCycleByPeriod('2026-11'))!.closedAt).not.toBeNull()
       expect(suggested(before, '2026-11', f.ids.alisa)).toBe('60.00')
-      // The unpaid November plan and the December plan both charge her the same 10.
-      expect(suggested(before, '2026-12', f.ids.alisa)).toBe('60.00')
+      // November still asks her for its 60, debt included, so December does not ask again.
+      expect(suggested(before, '2026-12', f.ids.alisa)).toBe('50.00')
 
       const result = await f.service.closePaymentPeriod({
         periodArg: '2026-11',
@@ -1411,8 +1415,9 @@ integration(
       const after = await f.service.generateDashboard('2026-12')
       expect(suggested(after, '2026-11', f.ids.alisa)).toBeNull()
       expect(suggested(after, '2026-12', f.ids.alisa)).toBe('50.00')
-      // Her late payment used up 10 of the credit Stas spent on November's plan.
-      expect(suggested(after, '2026-12', f.ids.stas)).toBe('30.00')
+      // November's plan already spent all 30 of Stas's credit (20 instead of 50); the
+      // others' unpaid shares of it are still collected as November's, not again here.
+      expect(suggested(after, '2026-12', f.ids.stas)).toBe('50.00')
       expect(
         after!.members
           .find((m) => m.memberId === f.ids.alisa)!

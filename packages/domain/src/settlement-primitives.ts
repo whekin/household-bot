@@ -35,6 +35,15 @@ export interface SettlementInput {
   utilitySplitMode: UtilitySplitMode
   members: readonly SettlementMemberInput[]
   purchases: readonly SettlementPurchaseInput[]
+  /**
+   * What each member is owed (positive) or owes (negative) from everything before
+   * this settlement: purchases, transfers and past over- or under-payments. It lowers
+   * (or raises) the member's purchase offset one for one.
+   */
+  balancesCarriedIn?: readonly {
+    memberId: MemberId
+    amount: Money
+  }[]
 }
 
 export interface SettlementMemberLine {

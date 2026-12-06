@@ -197,10 +197,11 @@ integration(
           if (includesPurchase) {
             const allocations = await finance.repository.listPaymentPurchaseAllocations()
             expect(allocations.reduce((sum, row) => sum + row.amountMinor, 0n)).toBe(1000n)
+            // Money paid this month settles purchase debt once the month is over.
             expect(
               settled!.members.find((member) => member.memberId === ionId)!.purchaseOffset
                 .amountMinor
-            ).toBe(0n)
+            ).toBe(1000n)
           }
         } finally {
           await client.db

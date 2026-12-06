@@ -15,6 +15,7 @@ interface ComputationMember {
   utilityShare: Money
   purchaseSharedCost: Money
   purchasePaid: Money
+  carriedIn: Money
 }
 
 function createMemberState(
@@ -26,7 +27,8 @@ function createMemberState(
     rentShare: Money.zero(currency),
     utilityShare: Money.zero(currency),
     purchaseSharedCost: Money.zero(currency),
-    purchasePaid: Money.zero(currency)
+    purchasePaid: Money.zero(currency),
+    carriedIn: Money.zero(currency)
   }
 }
 
@@ -308,6 +310,13 @@ export function calculateMonthlySettlement(input: SettlementInput): SettlementRe
     }
   }
 
+  for (const carried of input.balancesCarriedIn ?? []) {
+    const state = membersById.get(carried.memberId.toString())
+    if (state) {
+      state.carriedIn = state.carriedIn.add(carried.amount)
+    }
+  }
+
   const lines: SettlementMemberLine[] = activeMembers.map((member) => {
     const state = membersById.get(member.memberId.toString())
     if (!state) {
@@ -317,7 +326,9 @@ export function calculateMonthlySettlement(input: SettlementInput): SettlementRe
       )
     }
 
-    const purchaseOffset = state.purchaseSharedCost.subtract(state.purchasePaid)
+    const purchaseOffset = state.purchaseSharedCost
+      .subtract(state.purchasePaid)
+      .subtract(state.carriedIn)
     const netDue = state.rentShare.add(state.utilityShare).add(purchaseOffset)
 
     return {

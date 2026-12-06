@@ -15,6 +15,7 @@ import type {
   FinanceMemberOverduePaymentRecord,
   FinancePaymentKind,
   FinancePaymentRecord,
+  FinanceSettlementSnapshotLineRecord,
   FinanceParsedPurchaseRecord,
   FinanceRentRuleRangeRecord,
   FinanceRentRuleRecord,
@@ -38,7 +39,6 @@ import {
   DOMAIN_ERROR_CODE,
   MemberId,
   Money,
-  PurchaseEntryId,
   Temporal,
   convertMoney,
   nowInstant,
@@ -1232,6 +1232,16 @@ function batchPerCycleReads(
     )
   )
 
+  const loadSnapshotLines = createBatchQueue(
+    async (cycleIds) =>
+      new Map(
+        (await repository.listSettlementSnapshotsForCycles(cycleIds)).map((snapshot) => [
+          snapshot.cycleId,
+          [...snapshot.lines]
+        ])
+      )
+  )
+
   // Rent rules are few and cover period ranges, so one read answers every period the
   // operation asks about.
   const overrides: Partial<FinanceRepository> = {
@@ -1239,6 +1249,7 @@ function batchPerCycleReads(
     listPaymentRecordsForCycle: (cycleId) => loadPaymentRecords(cycleId),
     listUtilityBillingPlansForCycle: (cycleId) => loadBillingPlans(cycleId),
     listUtilityVendorPaymentFactsForCycle: (cycleId) => loadVendorFacts(cycleId),
+    getSettlementSnapshotLines: (cycleId) => loadSnapshotLines(cycleId),
     async getRentRuleForPeriod(period) {
       const entries = operationCache.entries()
       const key = 'finance:rentRuleRanges'
@@ -2724,6 +2735,176 @@ async function buildCycleBaseMemberLines(input: {
   }))
 }
 
+/**
+ * How much more (positive) or less (negative) each member has put into the months
+ * before `currentCycle` than their own rent and utility shares.
+ *
+ * This is where purchase debt is really settled: a member who owes for purchases pays
+ * a bigger utilities target, and the member who is owed pays a smaller one. Counting
+ * the money itself, instead of per-purchase "settled" marks, keeps the books exact.
+ *
+ * Whatever a past month still asks for (its unpaid remaining) is counted as if paid,
+ * because the overdue reminders collect it separately; counting it here as well would
+ * charge it twice. Once paid, the real amount takes its place.
+ */
+/**
+ * A closed month's shares as they were when it closed. Recomputing them uses today's
+ * members: someone who has since left, gone away or joined would re-split every past
+ * month, and money that was settled would turn back into debt. The frozen shares are
+ * used while they still add up to the month's bills; a month whose bills changed after
+ * closing falls back to the recomputed shares.
+ */
+async function frozenCycleBaseLines(input: {
+  dependencies: FinanceCommandServiceDependencies
+  settings: HouseholdBillingSettingsRecord
+  cycle: FinanceCycleRecord
+  recomputedLines: readonly CycleBaseMemberLine[]
+  snapshotLines: readonly FinanceSettlementSnapshotLineRecord[]
+  paymentRecords: readonly FinancePaymentRecord[]
+}): Promise<readonly CycleBaseMemberLine[]> {
+  const sum = (amounts: readonly bigint[]) => amounts.reduce((total, amount) => total + amount, 0n)
+  const usable =
+    Boolean(input.cycle.closedAt) &&
+    input.snapshotLines.length > 0 &&
+    sum(input.snapshotLines.map((line) => line.utilityShareMinor)) ===
+      sum(input.recomputedLines.map((line) => line.utilityShare.amountMinor))
+  if (!usable) return input.recomputedLines
+
+  const currency = input.cycle.currency
+  const paidByMemberId = new Map<string, { rent: bigint; utilities: bigint }>()
+  for (const payment of input.paymentRecords) {
+    const converted = await convertPaymentRecordAmount(
+      input.dependencies,
+      input.cycle,
+      input.settings,
+      payment
+    )
+    const paid = paidByMemberId.get(payment.memberId) ?? { rent: 0n, utilities: 0n }
+    paid[payment.kind] += converted.settlementAmount.amountMinor
+    paidByMemberId.set(payment.memberId, paid)
+  }
+
+  return input.snapshotLines.map((line) => ({
+    memberId: line.memberId,
+    rentShare: Money.fromMinor(line.rentShareMinor, currency),
+    utilityShare: Money.fromMinor(line.utilityShareMinor, currency),
+    purchaseOffset: Money.zero(currency),
+    rentPaid: Money.fromMinor(paidByMemberId.get(line.memberId)?.rent ?? 0n, currency),
+    utilityPaid: Money.fromMinor(paidByMemberId.get(line.memberId)?.utilities ?? 0n, currency)
+  }))
+}
+
+async function pastCycleSurplusByMemberId(input: {
+  dependencies: FinanceCommandServiceDependencies
+  currentCycle: FinanceCycleRecord
+  members: readonly HouseholdMemberRecord[]
+  memberPresenceDays: readonly HouseholdMemberPresenceDaysRecord[]
+  settings: HouseholdBillingSettingsRecord
+}): Promise<ReadonlyMap<string, bigint>> {
+  const cycles = (await input.dependencies.repository.listCycles()).filter(
+    (cycle) => cycle.period.localeCompare(input.currentCycle.period) < 0
+  )
+  const cycleReads = await Promise.all(
+    cycles.map(async (cycle) => {
+      const [recomputedLines, utilityPlans, vendorFacts, snapshotLines, paymentRecords] =
+        await Promise.all([
+          buildCycleBaseMemberLines({
+            dependencies: input.dependencies,
+            cycle,
+            members: input.members,
+            memberPresenceDays: input.memberPresenceDays,
+            settings: input.settings
+          }),
+          input.dependencies.repository.listUtilityBillingPlansForCycle(cycle.id),
+          input.dependencies.repository.listUtilityVendorPaymentFactsForCycle(cycle.id),
+          input.dependencies.repository.getSettlementSnapshotLines(cycle.id),
+          input.dependencies.repository.listPaymentRecordsForCycle(cycle.id)
+        ])
+      return {
+        baseLines: await frozenCycleBaseLines({
+          dependencies: input.dependencies,
+          settings: input.settings,
+          cycle,
+          recomputedLines,
+          snapshotLines,
+          paymentRecords
+        }),
+        utilityPlans,
+        vendorFacts
+      }
+    })
+  )
+
+  const policy = resolvedPaymentBalanceAdjustmentPolicy(input.settings)
+  const surplusByMemberId = new Map<string, bigint>()
+  for (const { baseLines, utilityPlans, vendorFacts } of cycleReads) {
+    const plan = currentUtilityBillingPlanRecord(utilityPlans)
+    const computedPlan = plan ? materializeUtilityBillingPlanRecord(plan) : null
+    const plannedSummaries =
+      plan && computedPlan && utilityPlanHasPaymentTargets(computedPlan)
+        ? new Map(computedPlan.memberSummaries.map((summary) => [summary.memberId, summary]))
+        : null
+    const matchedFactsByMemberId = new Map<string, bigint>()
+    if (plan) {
+      for (const fact of vendorFacts) {
+        if (!utilityFactMatchesPlan(fact, plan)) continue
+        matchedFactsByMemberId.set(
+          fact.payerMemberId,
+          (matchedFactsByMemberId.get(fact.payerMemberId) ?? 0n) + fact.amountMinor
+        )
+      }
+    }
+
+    for (const line of baseLines) {
+      const rentDueMinor = actionablePaymentDueMinor({
+        kind: 'rent',
+        baseMinor: line.rentShare.amountMinor,
+        purchaseOffsetMinor: 0n,
+        settings: input.settings
+      })
+      const rentPaidMinor = line.rentPaid.amountMinor
+      const rentRemainingMinor = effectiveRemainingMinor(rentDueMinor, rentPaidMinor)
+
+      // Real money only: a settled plan reports the target as "paid", which it is not.
+      const recordedUtilityPaidMinor = line.utilityPaid.amountMinor
+      const planned = plannedSummaries?.get(line.memberId) ?? null
+      let utilityPaidMinor = recordedUtilityPaidMinor
+      let utilityRemainingMinor: bigint
+      if (plan && planned) {
+        const factPaidMinor =
+          planned.vendorPaid.amountMinor + (matchedFactsByMemberId.get(line.memberId) ?? 0n)
+        if (factPaidMinor > utilityPaidMinor) utilityPaidMinor = factPaidMinor
+        const plannedDueMinor =
+          planned.vendorPaid.amountMinor + planned.assignedThisCycle.amountMinor
+        utilityRemainingMinor =
+          plan.status === 'settled' || plannedDueMinor <= utilityPaidMinor
+            ? 0n
+            : plannedDueMinor - utilityPaidMinor
+      } else {
+        utilityRemainingMinor = effectiveRemainingMinor(
+          line.utilityShare.amountMinor,
+          utilityPaidMinor
+        )
+      }
+
+      // Only the kind that carries purchase balances counts. The other one is paid
+      // as is, and its rounding (rent is rounded to whole lari) is nobody's debt.
+      const surplusMinor =
+        policy === 'rent'
+          ? rentPaidMinor + rentRemainingMinor - line.rentShare.amountMinor
+          : policy === 'utilities'
+            ? utilityPaidMinor + utilityRemainingMinor - line.utilityShare.amountMinor
+            : 0n
+      surplusByMemberId.set(
+        line.memberId,
+        (surplusByMemberId.get(line.memberId) ?? 0n) + surplusMinor
+      )
+    }
+  }
+
+  return surplusByMemberId
+}
+
 async function computeMemberOverduePayments(input: {
   dependencies: FinanceCommandServiceDependencies
   currentCycle: FinanceCycleRecord
@@ -3463,6 +3644,43 @@ async function buildFinanceDashboardOnce(
     )
   }
 
+  // Each member's balance is counted from money, not from per-purchase "settled"
+  // marks: what they bought for others minus their own shares, plus what they paid
+  // into past months beyond their own rent and utilities. Marks drift (a payment that
+  // clears the payer's debts gross never nets what the payer was owed), money does not.
+  const balanceCarriedInByMemberId = new Map<string, bigint>(
+    await pastCycleSurplusByMemberId({
+      dependencies,
+      currentCycle: cycle,
+      members,
+      memberPresenceDays,
+      settings
+    })
+  )
+  const carry = (memberId: string, amountMinor: bigint) =>
+    balanceCarriedInByMemberId.set(
+      memberId,
+      (balanceCarriedInByMemberId.get(memberId) ?? 0n) + amountMinor
+    )
+  const payerByPurchaseId = new Map<string, string>()
+  for (const { purchase, shareByMemberId } of purchaseHistory) {
+    payerByPurchaseId.set(purchase.id, purchase.payerMemberId)
+    for (const [memberId, share] of shareByMemberId) {
+      if (memberId === purchase.payerMemberId) continue
+      carry(memberId, -share.amountMinor)
+      carry(purchase.payerMemberId, share.amountMinor)
+    }
+  }
+  // A manual resolution is money that changed hands outside the bot.
+  for (const allocation of paymentPurchaseAllocations) {
+    if (allocation.resolutionMethod !== 'manual') continue
+    if (Temporal.Instant.compare(allocation.recordedAt, end) >= 0) continue
+    const payerMemberId = payerByPurchaseId.get(allocation.purchaseId)
+    if (!payerMemberId || payerMemberId === allocation.memberId) continue
+    carry(allocation.memberId, allocation.amountMinor)
+    carry(payerMemberId, -allocation.amountMinor)
+  }
+
   const utilities = convertedUtilityBills.reduce(
     (sum, current) => sum.add(current.converted.settlementAmount),
     Money.zero(cycle.currency)
@@ -3487,67 +3705,12 @@ async function buildFinanceDashboardOnce(
         utilityDays: Math.max(participation?.daysPresent ?? 0, 1)
       }
     }),
-    // Purchases feed settlement as what is still owed, never as the gross amount.
-    // Net offset is identical either way while nothing is allocated (the payer's own
-    // share cancels on both sides), but only the outstanding form reacts to a partial
-    // allocation. Gross form was all-or-nothing: paying 100 of a 150 share moved the
-    // offset by zero until the purchase happened to resolve completely.
-    purchases: purchaseHistory
-      .filter(({ outstandingTotal }) => outstandingTotal.amountMinor > 0n)
-      .map(({ purchase, outstandingByMemberId, outstandingTotal }) => ({
-        purchaseId: PurchaseEntryId.from(purchase.id),
-        payerId: MemberId.from(purchase.payerMemberId),
-        amount: outstandingTotal,
-        splitMode: 'custom_amounts' as const,
-        participants: [...outstandingByMemberId.entries()]
-          .filter(([memberId]) => memberId !== purchase.payerMemberId)
-          .map(([memberId, shareAmount]) => ({
-            memberId: MemberId.from(memberId),
-            shareAmount
-          }))
-      }))
+    purchases: [],
+    balancesCarriedIn: [...balanceCarriedInByMemberId].map(([memberId, amountMinor]) => ({
+      memberId: MemberId.from(memberId),
+      amount: Money.fromMinor(amountMinor, cycle.currency)
+    }))
   })
-
-  // A payment can clear purchase debt by changing who paid the utility vendors.
-  // That adjustment remains part of this cycle's bill pricing after the debt itself
-  // is resolved; otherwise a late bill refunds the adjustment through a new split.
-  const settledUtilityPurchaseOffsets = new Map<string, bigint>()
-  for (const history of purchaseHistory) {
-    const purchase = history.purchase
-    const shares =
-      purchase.sourceKind === 'transfer'
-        ? new Map([[purchase.participants![0]!.memberId, history.converted.settlementAmount]])
-        : buildPurchaseShareMap({
-            purchase,
-            amount: history.converted.settlementAmount,
-            activePurchaseParticipantIds
-          })
-    const unallocatedByMember = new Map([...shares].map(([id, amount]) => [id, amount.amountMinor]))
-    const allocations = (allocationsByPurchaseId.get(purchase.id) ?? []).toSorted(
-      (a, b) => Temporal.Instant.compare(a.recordedAt, b.recordedAt) || a.id.localeCompare(b.id)
-    )
-    for (const allocation of allocations) {
-      const capacity = unallocatedByMember.get(allocation.memberId) ?? 0n
-      const funded = allocation.amountMinor < capacity ? allocation.amountMinor : capacity
-      if (funded <= 0n || allocation.memberId === purchase.payerMemberId) continue
-      unallocatedByMember.set(allocation.memberId, capacity - funded)
-      if (
-        allocation.resolutionCycleId !== cycle.id ||
-        allocation.resolutionMethod !== 'utilities_plan'
-      )
-        continue
-      settledUtilityPurchaseOffsets.set(
-        allocation.memberId,
-        (settledUtilityPurchaseOffsets.get(allocation.memberId) ?? 0n) + funded
-      )
-      settledUtilityPurchaseOffsets.set(
-        purchase.payerMemberId,
-        (settledUtilityPurchaseOffsets.get(purchase.payerMemberId) ?? 0n) - funded
-      )
-    }
-  }
-  const settledPurchaseAdjustment = (memberId: string) =>
-    Money.fromMinor(settledUtilityPurchaseOffsets.get(memberId) ?? 0n, cycle.currency)
 
   const settlementSnapshotBase: SettlementSnapshotRecord = {
     cycleId: cycle.id,
@@ -3561,9 +3724,9 @@ async function buildFinanceDashboardOnce(
         currency: converted.settlementAmount.currency
       })),
       memberCount: members.length,
-      settledUtilityPurchaseOffsets: [...settledUtilityPurchaseOffsets].map(
-        ([memberId, amountMinor]) => [memberId, amountMinor.toString()]
-      )
+      balancesCarriedIn: [...balanceCarriedInByMemberId]
+        .toSorted(([a], [b]) => a.localeCompare(b))
+        .map(([memberId, amountMinor]) => [memberId, amountMinor.toString()])
     }),
     totalDueMinor: settlement.totalDue.amountMinor,
     currency: cycle.currency,
@@ -3574,7 +3737,7 @@ async function buildFinanceDashboardOnce(
       rentSourceCurrency: convertedRent.originalAmount.currency,
       rentFxRateMicros: convertedRent.fxRateMicros?.toString() ?? null,
       rentFxEffectiveDate: convertedRent.fxEffectiveDate,
-      settledUtilityPurchaseAdjustments: [...settledUtilityPurchaseOffsets]
+      balancesCarriedIn: [...balanceCarriedInByMemberId]
         .toSorted(([a], [b]) => a.localeCompare(b))
         .map(([memberId, amountMinor]) => ({
           memberId,
@@ -3587,7 +3750,7 @@ async function buildFinanceDashboardOnce(
       rentShareMinor: line.rentShare.amountMinor,
       utilityShareMinor: line.utilityShare.amountMinor,
       purchaseOffsetMinor: line.purchaseOffset.amountMinor,
-      netDueMinor: line.netDue.add(settledPurchaseAdjustment(line.memberId.toString())).amountMinor,
+      netDueMinor: line.netDue.amountMinor,
       explanations: line.explanations
     }))
   }
@@ -3609,7 +3772,7 @@ async function buildFinanceDashboardOnce(
     settings,
     settlementLines: settlement.lines.map((line) => ({
       memberId: line.memberId.toString(),
-      utilityShare: line.utilityShare.add(settledPurchaseAdjustment(line.memberId.toString())),
+      utilityShare: line.utilityShare,
       purchaseOffset: line.purchaseOffset
     })),
     convertedUtilityBills,
@@ -3664,9 +3827,9 @@ async function buildFinanceDashboardOnce(
       rentShare: line.rentShare,
       utilityShare: line.utilityShare,
       purchaseOffset: line.purchaseOffset,
-      netDue: line.netDue.add(settledPurchaseAdjustment(memberId)),
+      netDue: line.netDue,
       paid,
-      remaining: line.netDue.add(settledPurchaseAdjustment(memberId)).subtract(paid),
+      remaining: line.netDue.subtract(paid),
       overduePayments:
         overduePaymentsByMemberId.get(memberId)?.map((overdue) => ({
           kind: overdue.kind,
@@ -4975,11 +5138,24 @@ export function createFinanceCommandService(
       },
       async credit(memberId) {
         await ensureExpectedCycle()
-        const dashboard = await buildFinanceDashboard(rawDependencies)
-        const offset =
-          dashboard?.members.find((member) => member.memberId === memberId)?.purchaseOffset
-            .amountMinor ?? 0n
-        return offset < 0n ? -offset : 0n
+        const [dashboard, settings] = await Promise.all([
+          buildFinanceDashboard(rawDependencies),
+          householdConfigurationRepository.getHouseholdBillingSettings(dependencies.householdId)
+        ])
+        const member = dashboard?.members.find((entry) => entry.memberId === memberId)
+        const offset = member?.purchaseOffset.amountMinor ?? 0n
+        if (!member || offset >= 0n) return 0n
+        // This month's bill already pays out the credit by asking the member for less,
+        // down to zero. Only what that cannot absorb is left to ask for directly.
+        const policy = resolvedPaymentBalanceAdjustmentPolicy(settings)
+        const absorbedMinor =
+          policy === 'utilities'
+            ? member.utilityShare.amountMinor
+            : policy === 'rent'
+              ? member.rentShare.amountMinor
+              : 0n
+        const leftMinor = -offset - absorbedMinor
+        return leftMinor > 0n ? leftMinor : 0n
       }
     }),
     getMemberByTelegramUserId(telegramUserId) {
