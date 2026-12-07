@@ -201,13 +201,8 @@ describe('live photo cards', () => {
     expect(photos[1]!.caption).toBe(photos[0]!.caption)
     expect(photos[1]!.caption).toContain('Счета можно внести ответом на это сообщение')
 
-    // /bill keeps its switch row after the redraw; the reminder never had one.
-    const billRows = photos[0]!.replyMarkup!.inline_keyboard
-    const reminderRows = photos[1]!.replyMarkup!.inline_keyboard
-    expect(billRows.slice(0, -1)).toEqual(reminderRows)
-    expect(billRows.at(-1)).toEqual([
-      { text: 'Мой счёт', callback_data: 'bill:view:mine' },
-      { text: 'Подробнее', callback_data: 'bill:view:full' }
-    ])
+    // The picture is the detailed view: neither card gets the text views' switch row.
+    expect(photos[0]!.replyMarkup).toEqual(photos[1]!.replyMarkup)
+    expect(JSON.stringify(photos[0]!.replyMarkup)).not.toContain('bill:view:')
   }, 30_000)
 })

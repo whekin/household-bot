@@ -1862,11 +1862,7 @@ describe('createFinanceCommandsService', () => {
     expect(text).not.toContain('приложени')
     expect(payload?.reply_markup?.inline_keyboard).toEqual([
       [{ text: '✅ Отметить оплату', callback_data: 'pr:p:utilities:2026-04' }],
-      [{ text: '📱 Приложение', url: 'https://t.me/household_test_bot?start=dashboard' }],
-      [
-        { text: 'Мой счёт', callback_data: 'bill:view:mine' },
-        { text: 'Подробнее', callback_data: 'bill:view:full' }
-      ]
+      [{ text: '📱 Приложение', url: 'https://t.me/household_test_bot?start=dashboard' }]
     ])
     expect(registeredCards).toMatchObject([
       {

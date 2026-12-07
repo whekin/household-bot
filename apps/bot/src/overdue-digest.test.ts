@@ -209,7 +209,9 @@ describe('overdue digest', () => {
     await first.service.tick()
     expect(first.sent).toHaveLength(1)
     expect(first.sent[0]!.kind).toBe('photo')
-    expect(first.sent[0]!.caption).toContain('Алиса — коммуналка за ноябрь, 116.21 ₾')
+    // The picture lists who owes what; the caption under it only sums up.
+    expect(first.sent[0]!.caption).toContain('Всего 116.21 ₾')
+    expect(first.sent[0]!.caption).not.toContain('Алиса —')
 
     const restarted = setup({ repository: first.repository })
     at('2026-12-06T12:00:00Z')

@@ -1650,15 +1650,12 @@ export function createFinanceCommandsService(options: {
           ...(options.miniAppUrl ? { miniAppUrl: options.miniAppUrl } : {})
         })
         if (photo) {
+          // The picture already is the detailed view, and a personal view posted from the
+          // shared card would land in the group: no switch row under it.
           const sentPhoto = await input.ctx.replyWithPhoto(new InputFile(photo.photo, 'bill.png'), {
             caption: photo.caption,
             parse_mode: photo.parseMode,
-            reply_markup: {
-              inline_keyboard: [
-                ...(photo.replyMarkup?.inline_keyboard ?? []),
-                billViewRow(locale, view)
-              ]
-            }
+            ...(photo.replyMarkup ? { reply_markup: photo.replyMarkup } : {})
           })
           if (options.livePaymentCardService && input.ctx.chat) {
             await options.livePaymentCardService.register({

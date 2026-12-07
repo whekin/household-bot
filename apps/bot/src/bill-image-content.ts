@@ -6,9 +6,12 @@ import { billImageCopy } from './i18n/bill-image'
 import { purchaseBalanceLine } from './purchase-balance-line'
 
 // Past this many the picture grows too tall to read in a chat; the rest is counted.
-const MAX_PURCHASE_ROWS = 20
+// Few enough rows that the picture stays short: Telegram shrinks a tall one, and its
+// text with it. The full list is in the mini app's statement.
+const MAX_PURCHASE_ROWS = 8
 
 export interface BillImageMember {
+  memberId: string
   name: string
   shareMinor: bigint
   /** What this bill's purchases add (+) or take off (−); null when purchases go elsewhere. */
@@ -42,6 +45,8 @@ export interface BillImageView {
   purchases: {
     count: number
     totalMinor: bigint
+    /** Who paid for this bill's purchases, biggest spender first. */
+    payers: readonly { name: string; amountMinor: bigint }[]
     equal: readonly BillImagePurchase[]
     other: readonly BillImagePurchase[]
     hidden: { count: number; totalMinor: bigint } | null
@@ -148,6 +153,7 @@ export function buildBillImageView(input: {
             liveOffset: member.purchaseOffset
           })
     return {
+      memberId: summary.memberId,
       name: summary.displayName,
       shareMinor,
       purchasesMinor,
@@ -165,8 +171,26 @@ export function buildBillImageView(input: {
 
   const totalMinor = members.reduce((sum, member) => sum + member.amountMinor, 0n)
   const dueDate = plan.dueDate ? formatDayDisplay(plan.dueDate, locale) : null
-  const shown = purchases.slice(0, MAX_PURCHASE_ROWS)
-  const hidden = purchases.slice(MAX_PURCHASE_ROWS)
+  // The biggest purchases, kept in the order they were made.
+  const biggest = new Set(
+    purchases
+      .toSorted((left, right) =>
+        left.amountMinor === right.amountMinor ? 0 : left.amountMinor > right.amountMinor ? -1 : 1
+      )
+      .slice(0, MAX_PURCHASE_ROWS)
+  )
+  const shown = purchases.filter((purchase) => biggest.has(purchase))
+  const hidden = purchases.filter((purchase) => !biggest.has(purchase))
+  const paidBy = new Map<string, bigint>()
+  for (const purchase of purchases) {
+    const name = purchase.payerName ?? '—'
+    paidBy.set(name, (paidBy.get(name) ?? 0n) + purchase.amountMinor)
+  }
+  const payers = [...paidBy]
+    .map(([name, amountMinor]) => ({ name, amountMinor }))
+    .toSorted((left, right) =>
+      left.amountMinor === right.amountMinor ? 0 : left.amountMinor > right.amountMinor ? -1 : 1
+    )
   const sum = (list: readonly BillImagePurchase[]) =>
     list.reduce((total, purchase) => total + purchase.amountMinor, 0n)
 
@@ -186,6 +210,7 @@ export function buildBillImageView(input: {
         : {
             count: purchases.length,
             totalMinor: sum(purchases),
+            payers,
             equal: shown.filter((purchase) => purchase.eachMinor !== null),
             other: shown.filter((purchase) => purchase.eachMinor === null),
             hidden: hidden.length > 0 ? { count: hidden.length, totalMinor: sum(hidden) } : null

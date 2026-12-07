@@ -1,0 +1,48 @@
+import { formatMoneyDisplay } from '@household/domain'
+
+import type { BotLocale } from './i18n'
+
+// How a utilities amount comes about, as one equation: share, then this bill's
+// purchases, then what carries over. The /bill picture and the unpaid digest both say
+// it in these words, so the same number reads the same everywhere.
+
+const words = {
+  ru: {
+    share: 'Доля',
+    utilitiesShare: 'Коммуналка: доля',
+    purchases: 'покупки',
+    carry: 'перенос',
+    paid: 'оплачено'
+  },
+  en: {
+    share: 'Share',
+    utilitiesShare: 'Utilities: share',
+    purchases: 'purchases',
+    carry: 'carried',
+    paid: 'paid'
+  }
+} satisfies Record<BotLocale, Record<string, string>>
+
+export function formatAmountBreakdown(input: {
+  locale: BotLocale
+  currency: Parameters<typeof formatMoneyDisplay>[1]
+  shareMinor: bigint
+  purchasesMinor: bigint
+  carryMinor: bigint
+  /** Already paid toward the amount; left out when zero. */
+  paidMinor?: bigint
+  /** Names the bill, for when the line sits next to other kinds of payment. */
+  named?: boolean
+}): string {
+  const t = words[input.locale]
+  const money = (minor: bigint) => formatMoneyDisplay(minor, input.currency, input.locale)
+  const term = (label: string, minor: bigint) =>
+    minor === 0n ? [] : [`${minor < 0n ? '−' : '+'} ${label} ${money(minor < 0n ? -minor : minor)}`]
+  const equation = [
+    `${input.named ? t.utilitiesShare : t.share} ${money(input.shareMinor)}`,
+    ...term(t.purchases, input.purchasesMinor),
+    ...term(t.carry, input.carryMinor)
+  ].join(' ')
+  const paid = input.paidMinor ?? 0n
+  return paid > 0n ? `${equation} · ${t.paid} ${money(paid)}` : equation
+}

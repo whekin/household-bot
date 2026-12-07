@@ -10,6 +10,8 @@ import {
 import type { FinancePaymentKind } from '@household/ports'
 import type { InlineKeyboardMarkup } from 'grammy/types'
 
+import { formatAmountBreakdown } from './amount-breakdown'
+import { buildBillImageView } from './bill-image-content'
 import { escapeHtml } from './html'
 import type { BotLocale } from './i18n'
 import { overdueDigestCopy } from './i18n/overdue-digest'
@@ -40,11 +42,23 @@ export interface OverdueDigestMember {
   totals: readonly Money[]
 }
 
+/** How a member's amount for the open utilities bill came about, as /bill shows it. */
+export interface UtilityBreakdown {
+  period: string
+  currency: Money['currency']
+  shareMinor: bigint
+  purchasesMinor: bigint
+  carryMinor: bigint
+  amountMinor: bigint
+}
+
 export interface OverdueDigest {
   localDate: string
   parts: readonly OverduePart[]
   members: readonly OverdueDigestMember[]
   totals: readonly Money[]
+  /** By member id; only where the columns add up to the amount. */
+  utilityBreakdowns: ReadonlyMap<string, UtilityBreakdown>
 }
 
 export interface OverdueDigestImageView {
@@ -57,12 +71,17 @@ export interface OverdueDigestImageView {
     total: string
     chips: readonly { kind: FinancePaymentKind; label: string; amount: string }[]
     moreChips: number
+    /** "Коммуналка: доля … · покупки … · перенос …", so a changed amount explains itself. */
+    detail: string | null
   }[]
   moreMembers: number
 }
 
 export interface OverdueDigestMessage {
+  /** Everything in words, for when the picture could not be drawn. */
   caption: string
+  /** Under the picture, which already lists who owes what. */
+  photoCaption: string
   replyMarkup: InlineKeyboardMarkup
   imageView: OverdueDigestImageView
 }
@@ -126,6 +145,27 @@ function sumByCurrency(amounts: readonly Money[]): Money[] {
   return [...totals.values()]
 }
 
+function utilityBreakdowns(dashboard: FinanceDashboard): Map<string, UtilityBreakdown> {
+  const breakdowns = new Map<string, UtilityBreakdown>()
+  // The numbers do not depend on the locale.
+  const view = buildBillImageView({ dashboard, locale: 'en' })
+  if (!view) return breakdowns
+  for (const member of view.members) {
+    if (member.purchasesMinor === null || member.carryMinor === null || member.note !== null) {
+      continue
+    }
+    breakdowns.set(member.memberId, {
+      period: dashboard.period,
+      currency: dashboard.currency,
+      shareMinor: member.shareMinor,
+      purchasesMinor: member.purchasesMinor,
+      carryMinor: member.carryMinor,
+      amountMinor: member.amountMinor
+    })
+  }
+  return breakdowns
+}
+
 export function buildOverdueDigest(
   dashboard: FinanceDashboard,
   today: Temporal.PlainDate
@@ -138,6 +178,7 @@ export function buildOverdueDigest(
   }
   return {
     localDate: today.toString(),
+    utilityBreakdowns: utilityBreakdowns(dashboard),
     parts,
     members: [...byMember.values()].map((memberParts) => ({
       memberId: memberParts[0]!.memberId,
@@ -171,6 +212,27 @@ function shortName(name: string): string {
 function imageSafeName(name: string): string {
   const cleaned = name.replace(/[\p{Extended_Pictographic}\u{FE0F}\u{200D}]/gu, '').trim()
   return cleaned || name
+}
+
+function breakdownDetail(
+  member: OverdueDigestMember,
+  breakdown: UtilityBreakdown | undefined,
+  locale: BotLocale
+): string | null {
+  if (!breakdown) return null
+  const part = member.parts.find(
+    (entry) => entry.kind === 'utilities' && entry.period === breakdown.period
+  )
+  if (!part || part.amount.currency !== breakdown.currency) return null
+  return formatAmountBreakdown({
+    locale,
+    currency: breakdown.currency,
+    shareMinor: breakdown.shareMinor,
+    purchasesMinor: breakdown.purchasesMinor,
+    carryMinor: breakdown.carryMinor,
+    paidMinor: breakdown.amountMinor - part.amount.amountMinor,
+    named: member.parts.length > 1
+  })
 }
 
 export function buildOverdueDigestMessage(
@@ -207,6 +269,7 @@ export function buildOverdueDigestMessage(
     ...(omittedButtons > 0 ? [escapeHtml(t.moreButtons(omittedButtons))] : [])
   ].join('\n')
   const compose = (body: string) => `${head}\n\n${body}\n\n${tail}`
+  const photoCaption = `${head}\n\n${tail}`
 
   // Full blocks, then one line per member, then as many members as still fit.
   let caption = compose(digest.members.map(fullBlock).join('\n\n'))
@@ -253,10 +316,11 @@ export function buildOverdueDigestMessage(
         label: `${t.imageKind(part.kind)} · ${monthLabel(part.period, digest.localDate, locale)}`,
         amount: money(part.amount, locale)
       })),
-      moreChips: Math.max(0, member.parts.length - MAX_IMAGE_CHIPS)
+      moreChips: Math.max(0, member.parts.length - MAX_IMAGE_CHIPS),
+      detail: breakdownDetail(member, digest.utilityBreakdowns.get(member.memberId), locale)
     })),
     moreMembers: Math.max(0, digest.members.length - MAX_IMAGE_MEMBERS)
   }
 
-  return { caption, replyMarkup, imageView }
+  return { caption, photoCaption, replyMarkup, imageView }
 }

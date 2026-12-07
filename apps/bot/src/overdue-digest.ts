@@ -180,7 +180,7 @@ export function createOverdueDigestService(options: {
         ? await options.transport.sendPhoto({
             ...destination,
             photo: image,
-            caption: message.caption,
+            caption: message.photoCaption,
             replyMarkup: message.replyMarkup
           })
         : await options.transport.sendMessage({

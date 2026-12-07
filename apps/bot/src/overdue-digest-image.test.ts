@@ -16,7 +16,8 @@ const member = (name: string) => ({
     { kind: 'utilities' as const, label: 'коммуналка · ноябрь', amount: '116.21 ₾' },
     { kind: 'rent' as const, label: 'аренда · декабрь', amount: '454 ₾' }
   ],
-  moreChips: 0
+  moreChips: 0,
+  detail: 'Коммуналка: доля 100.91 ₾ + покупки 54.25 ₾ − перенос 21.22 ₾'
 })
 
 test('renders Cyrillic, the lari sign and middle dots without missing glyphs', async () => {

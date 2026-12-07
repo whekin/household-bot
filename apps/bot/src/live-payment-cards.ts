@@ -97,13 +97,14 @@ export function createLivePaymentCardService(options: {
         }
         return photo
       }
-      // /bill cards carry the switch row under the content. Only the household view is
-      // registered as a live card, so the row is always its [mine, details] variant.
+      // Text /bill cards carry the switch row under the content. Only the household view is
+      // registered as a live card, so the row is always its [mine, details] variant. The
+      // picture card has none: it already is the detailed view.
       const withBillViewRow = (
         card: (typeof cards)[number],
         replyMarkup: InlineKeyboardMarkup | undefined
       ): InlineKeyboardMarkup | undefined =>
-        card.surface === 'bill' || card.surface === 'bill-photo'
+        card.surface === 'bill'
           ? {
               inline_keyboard: [
                 ...(replyMarkup?.inline_keyboard ?? []),

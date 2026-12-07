@@ -16,7 +16,8 @@ const sample = {
         { kind: 'utilities' as const, label: 'коммуналка · ноябрь', amount: '116.21 ₾' },
         { kind: 'utilities' as const, label: 'коммуналка · декабрь', amount: '120 ₾' }
       ],
-      moreChips: 0
+      moreChips: 0,
+      detail: 'Коммуналка: доля 100.91 ₾ + покупки 54.25 ₾ − перенос 35.16 ₾'
     },
     {
       name: 'Дима',
@@ -25,7 +26,8 @@ const sample = {
         { kind: 'rent' as const, label: 'аренда · ноябрь', amount: '454 ₾' },
         { kind: 'utilities' as const, label: 'коммуналка · декабрь', amount: '116.21 ₾' }
       ],
-      moreChips: 0
+      moreChips: 0,
+      detail: null
     }
   ],
   moreMembers: 0

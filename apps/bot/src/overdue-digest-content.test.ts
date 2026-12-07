@@ -10,6 +10,7 @@ import {
   MAX_BUTTONS,
   selectOverdueParts
 } from './overdue-digest-content'
+import { utilitiesDashboard } from './utilities-dashboard.test-fixture'
 
 const gel = (minor: bigint) => Money.fromMinor(minor, 'GEL')
 const ALISA = '6a318dd6-c150-4c33-b9b4-ca94635c019c'
@@ -60,7 +61,7 @@ function dashboard(overrides: Partial<FinanceDashboard> = {}): FinanceDashboard 
     rentDueDay: 20,
     utilitiesDueDay: 5,
     billingStage: 'utilities',
-    utilityBillingPlan: { id: 'plan' },
+    utilityBillingPlan: { id: 'plan', memberSummaries: [] },
     paymentPeriods: [
       period('2026-12', true, [
         { kind: 'utilities', members: [owed(ALISA, 'Алиса', 12000n)] },
@@ -122,6 +123,56 @@ describe('selectOverdueParts', () => {
 })
 
 describe('buildOverdueDigestMessage', () => {
+  test('explains the open bill the way /bill does, and keeps the list out of the caption', () => {
+    const source = { ...utilitiesDashboard(), utilitiesDueDay: 5, rentDueDay: 20 }
+    const message = buildOverdueDigestMessage(
+      buildOverdueDigest(source as FinanceDashboard, day('2026-12-06')),
+      'ru'
+    )
+
+    expect(message.imageView.members.map((member) => [member.name, member.detail])).toEqual([
+      ['Алиса', 'Доля 100 ₾ + покупки 4 ₾ − перенос 1 ₾'],
+      ['Борис', 'Доля 100 ₾ + покупки 20 ₾']
+    ])
+    expect(message.photoCaption).toBe(
+      [
+        '<b>Не оплачено на 6 декабря</b>',
+        '',
+        'Всего 223 ₾',
+        'Уже оплатили? Нажмите свою кнопку — платёж запишется.'
+      ].join('\n')
+    )
+    expect(message.caption).toContain('Алиса — коммуналка за декабрь, 103 ₾')
+  })
+
+  test('a partly paid bill says what is already paid', () => {
+    const source = utilitiesDashboard()
+    const [current] = source.paymentPeriods!
+    const [utilities] = current!.kinds
+    const [alisa] = utilities!.unresolvedMembers
+    const partly = {
+      ...source,
+      utilitiesDueDay: 5,
+      rentDueDay: 20,
+      paymentPeriods: [
+        {
+          ...current!,
+          kinds: [
+            { ...utilities!, unresolvedMembers: [{ ...alisa!, suggestedAmount: gel(5000n) }] }
+          ]
+        }
+      ]
+    }
+    const message = buildOverdueDigestMessage(
+      buildOverdueDigest(partly as unknown as FinanceDashboard, day('2026-12-06')),
+      'ru'
+    )
+
+    expect(message.imageView.members[0]!.detail).toBe(
+      'Доля 100 ₾ + покупки 4 ₾ − перенос 1 ₾ · оплачено 53 ₾'
+    )
+  })
+
   test('writes one block per member, a total, and a button per part naming its payer', () => {
     const digest = buildOverdueDigest(dashboard(), day('2026-12-06'))
     const message = buildOverdueDigestMessage(digest, 'ru')

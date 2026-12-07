@@ -26,7 +26,9 @@ const ru = {
   price: 'Цена',
   each: 'С каждого',
   parts: (list: string) => `Доли: ${list}`,
-  more: (count: number, total: string) => `и ещё ${count} на ${total} — в приложении`,
+  payers: (list: string) => `Платили: ${list}`,
+  more: (count: number, total: string) =>
+    `И ещё ${count} на ${total}. Весь список — в выписке в приложении`,
   untitledPurchase: 'Без названия'
 }
 
@@ -50,7 +52,8 @@ const en: typeof ru = {
   price: 'Price',
   each: 'Each',
   parts: (list) => `Shares: ${list}`,
-  more: (count, total) => `and ${count} more for ${total} — in the app`,
+  payers: (list) => `Paid by ${list}`,
+  more: (count, total) => `And ${count} more for ${total}. The full list is in the app's statement`,
   untitledPurchase: 'Untitled'
 }
 
