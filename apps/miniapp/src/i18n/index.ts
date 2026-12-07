@@ -1,6 +1,7 @@
 import * as activity from './activity'
 import * as buys from './buys'
 import * as common from './common'
+import * as contribution from './contribution'
 import * as forms from './forms'
 import * as history from './history'
 import * as home from './home'
@@ -25,7 +26,8 @@ const en = {
   ...house.en,
   ...forms.en,
   ...buys.en,
-  ...statement.en
+  ...statement.en,
+  ...contribution.en
 }
 
 const ru: typeof en = {
@@ -40,7 +42,8 @@ const ru: typeof en = {
   ...house.ru,
   ...forms.ru,
   ...buys.ru,
-  ...statement.ru
+  ...statement.ru,
+  ...contribution.ru
 }
 
 export const dictionary: Record<Locale, typeof en> = { en, ru }

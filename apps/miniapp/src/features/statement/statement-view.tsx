@@ -8,6 +8,7 @@ import { Amount, formatMoney } from '@/components/money'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
+import type { Copy } from '@/i18n'
 import { useI18n } from '@/i18n/context'
 import { cn } from '@/lib/cn'
 import { formatCyclePeriod, formatFriendlyDate } from '@/lib/dates'
@@ -144,6 +145,7 @@ export function StatementView({
               <MonthCard
                 key={`${member.memberId}:${month.period}`}
                 month={month}
+                viewerId={meId}
                 currency={statement.currency}
                 showBillSplit={statement.policy === 'utilities'}
                 focus={route.period === month.period}
@@ -211,11 +213,13 @@ function Row({
 
 function MonthCard({
   month,
+  viewerId,
   currency,
   showBillSplit,
   focus
 }: {
   month: StatementMonthView
+  viewerId: string
   currency: Currency
   showBillSplit: boolean
   focus: boolean
@@ -260,7 +264,9 @@ function MonthCard({
               </span>
               <SignedMoney value={month.purchasesMajor} currency={currency} />
             </button>
-            {open ? <ItemList items={month.purchases} currency={currency} /> : null}
+            {open ? (
+              <ItemList items={month.purchases} viewerId={viewerId} currency={currency} />
+            ) : null}
           </div>
         ) : (
           <Row label={copy.statementPurchases} value={month.purchasesMajor} currency={currency} />
@@ -269,7 +275,7 @@ function MonthCard({
         {month.transfersMajor ? (
           <div>
             <Row label={copy.statementTransfers} value={month.transfersMajor} currency={currency} />
-            <ItemList items={month.transfers} currency={currency} />
+            <ItemList items={month.transfers} viewerId={viewerId} currency={currency} />
           </div>
         ) : null}
 
@@ -280,7 +286,18 @@ function MonthCard({
               value={month.settledOutsideMajor}
               currency={currency}
             />
-            <ItemList items={month.settledOutside} currency={currency} />
+            <ItemList items={month.settledOutside} viewerId={viewerId} currency={currency} />
+          </div>
+        ) : null}
+
+        {month.contributionsMajor ? (
+          <div>
+            <Row
+              label={copy.statementContributions}
+              value={month.contributionsMajor}
+              currency={currency}
+            />
+            <ItemList items={month.contributions} viewerId={viewerId} currency={currency} />
           </div>
         ) : null}
 
@@ -316,7 +333,13 @@ function MonthCard({
 
         {month.bill && showBillSplit ? (
           <p className="text-xs text-faint">
-            {copy.statementBillSplit
+            {(month.bill.contributionsMajor
+              ? copy.statementBillSplitContributions.replace(
+                  '{contributions}',
+                  formatSignedMoney(month.bill.contributionsMajor, currency)
+                )
+              : copy.statementBillSplit
+            )
               .replace('{purchases}', formatSignedMoney(month.bill.purchasesMajor, currency))
               .replace('{carry}', formatSignedMoney(month.bill.carryMajor, currency))}
           </p>
@@ -326,7 +349,22 @@ function MonthCard({
   )
 }
 
-function ItemList({ items, currency }: { items: StatementItemView[]; currency: Currency }) {
+/** Who made a contribution, as the viewer reads it on anyone's statement. */
+function contributorLabel(item: StatementItemView, viewerId: string, copy: Copy): string | null {
+  if (item.payerMemberId === viewerId) return copy.contributionYours
+  if (item.own) return copy.contributionOwn
+  return item.payerDisplayName ? copy.contributionBy.replace('{name}', item.payerDisplayName) : null
+}
+
+function ItemList({
+  items,
+  viewerId,
+  currency
+}: {
+  items: StatementItemView[]
+  viewerId: string
+  currency: Currency
+}) {
   const { copy, locale } = useI18n()
   if (items.length === 0) return null
 
@@ -334,22 +372,26 @@ function ItemList({ items, currency }: { items: StatementItemView[]; currency: C
     <ul className="mt-2 divide-y divide-border rounded-2xl bg-elevated px-3">
       {items.map((item) => {
         const title =
-          item.title ??
-          (item.kind === 'purchase'
-            ? copy.statementUntitled
-            : item.kind === 'transfer'
-              ? copy.statementTransferItem
-              : copy.statementOutsideItem)
+          item.kind === 'contribution'
+            ? [copy.statementContributionItem, item.title].filter(Boolean).join(' · ')
+            : (item.title ??
+              (item.kind === 'purchase'
+                ? copy.statementUntitled
+                : item.kind === 'transfer'
+                  ? copy.statementTransferItem
+                  : copy.statementOutsideItem))
         const sub = [
           item.kind === 'purchase'
             ? item.own
               ? copy.statementOwnPurchase
               : item.payerDisplayName
-            : item.kind === 'settled_outside' && item.title
-              ? copy.statementOutsideItem
-              : null,
+            : item.kind === 'contribution'
+              ? contributorLabel(item, viewerId, copy)
+              : item.kind === 'settled_outside' && item.title
+                ? copy.statementOutsideItem
+                : null,
           item.occurredAt ? formatFriendlyDate(item.occurredAt, locale) : null,
-          item.purchaseAmountMajor
+          item.purchaseAmountMajor && !(item.kind === 'contribution' && item.own)
             ? copy.statementPrice.replace(
                 '{amount}',
                 formatMoney(item.purchaseAmountMajor, currency)
@@ -370,7 +412,7 @@ function ItemList({ items, currency }: { items: StatementItemView[]; currency: C
                 currency={currency}
                 className="block text-[13px] font-semibold"
               />
-              {item.kind === 'purchase' ? (
+              {item.kind === 'purchase' || (item.kind === 'contribution' && !item.own) ? (
                 <span className="block text-xs text-faint">
                   {item.own ? copy.statementOthersShares : copy.statementShare}
                 </span>

@@ -23,6 +23,7 @@ function month(
     purchasesMajor: '0.00',
     transfersMajor: '0.00',
     settledOutsideMajor: '0.00',
+    contributionsMajor: '0.00',
     settled: null,
     items: [],
     ...input
@@ -131,8 +132,52 @@ describe('statementMonths', () => {
   })
 
   test('splits the open bill the way /bill does: Purchases + Carried = end balance', () => {
-    expect(months[0]!.bill).toEqual({ purchasesMajor: '-31.54', carryMajor: '22.04' })
+    expect(months[0]!.bill).toEqual({
+      purchasesMajor: '-31.54',
+      contributionsMajor: null,
+      carryMajor: '22.04'
+    })
     expect(months[1]!.bill).toBeNull()
+  })
+
+  test('keeps contributions on their own line and out of the carried amount', () => {
+    const withGas = statement()
+    const current = withGas.members[0]!.months[1]!
+    const gas = {
+      kind: 'contribution' as const,
+      sourceId: 'c-1',
+      title: 'gas',
+      amountMajor: '-10.00',
+      purchaseAmountMajor: '30.00',
+      payerMemberId: 'me',
+      payerDisplayName: 'Me',
+      occurredAt: '2026-12-05T10:00:00.000Z'
+    }
+    const el = {
+      ...withGas.members[0]!,
+      months: [
+        withGas.members[0]!.months[0]!,
+        {
+          ...current,
+          contributionsMajor: '-10.00',
+          closingMajor: '-19.50',
+          items: [...current.items, gas]
+        }
+      ]
+    }
+    const [open] = statementMonths(withGas, el)
+    expect(open!.contributionsMajor).toBe('-10.00')
+    expect(open!.contributions.map((item) => [item.key, item.own, item.payerMemberId])).toEqual([
+      ['contribution:c-1', false, 'me']
+    ])
+    expect(open!.purchases).toHaveLength(1)
+    expect(open!.bill).toEqual({
+      purchasesMajor: '-31.54',
+      contributionsMajor: '-10.00',
+      carryMajor: '22.04'
+    })
+    expect(monthAddsUp(el.months[1]!)).toBe(true)
+    expect(monthSummary(el.months[1]!).contributionsMajor).toBe('-10.00')
   })
 
   test('drops zero lines and sorts items by kind', () => {
@@ -163,12 +208,14 @@ describe('monthSummary', () => {
     expect(monthSummary({ ...closed!, settledOutsideMajor: '1.47' })).toEqual({
       purchasesMajor: '102.00',
       directMajor: '-30.00',
+      contributionsMajor: null,
       settledMajor: '-48.49',
       closingMajor: '22.04'
     })
     expect(monthSummary(current!)).toEqual({
       purchasesMajor: '-31.54',
       directMajor: null,
+      contributionsMajor: null,
       settledMajor: null,
       closingMajor: '-9.50'
     })
@@ -197,5 +244,16 @@ describe('monthAddsUp', () => {
         expect(paid.every((settled) => !settled.paidMajor.startsWith('-'))).toBe(true)
       }
     }
+  })
+
+  test('counts the demo contribution: + for the contributor, − for the rest, zero overall', () => {
+    const { statement: demo } = getDemoScenarioState('utilities-due', { periodOverride: '2026-12' })
+    const november = demo.members.map((member) =>
+      member.months.find((entry) => entry.period === '2026-11')!
+    )
+    expect(november.map((entry) => entry.contributionsMajor)).toEqual(['-15.00', '30.00', '-15.00'])
+    expect(
+      november.every((entry) => entry.items.some((item) => item.kind === 'contribution'))
+    ).toBe(true)
   })
 })

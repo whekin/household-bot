@@ -118,6 +118,7 @@ export function PastMonthSheet({
                           {[
                             part(copy.statementLinePurchases, summary.purchasesMajor),
                             part(copy.statementLineDirect, summary.directMajor),
+                            part(copy.statementLineContributions, summary.contributionsMajor),
                             part(copy.statementLineSettled, summary.settledMajor),
                             part(copy.statementLineBalance, summary.closingMajor)
                           ]

@@ -3,6 +3,7 @@ import {
   ChevronRight,
   CircleCheck,
   HandCoins,
+  HandHeart,
   KeyRound,
   Plus,
   RefreshCw,
@@ -20,6 +21,7 @@ import { useToast } from '@/components/toast'
 import { Button } from '@/components/ui/button'
 import { Sheet } from '@/components/ui/dialog'
 import { Skeleton } from '@/components/ui/skeleton'
+import { ContributionSheet } from '@/features/contribution/contribution-sheet'
 import { PaymentEditor, type PaymentPrefill } from '@/features/forms/payment-form'
 import { RentEditor } from '@/features/forms/rent-form'
 import { UtilityEditor } from '@/features/forms/bill-form'
@@ -58,6 +60,7 @@ export function MonthView() {
   const [redrawOpen, setRedrawOpen] = useState(false)
   const [rentOpen, setRentOpen] = useState(false)
   const [payment, setPayment] = useState<PaymentPrefill | 'blank' | null>(null)
+  const [contributionOpen, setContributionOpen] = useState(false)
 
   const model = useMemo(() => {
     if (!dashboard) return null
@@ -227,6 +230,16 @@ export function MonthView() {
           currency={currency}
           onSelect={(row) => openMember('utilities', utilities, row)}
         />
+
+        <Button
+          size="sm"
+          variant="secondary"
+          className="mt-3"
+          onClick={() => setContributionOpen(true)}
+        >
+          <HandHeart className="size-3.5" />
+          {copy.contributionOpen}
+        </Button>
       </KindCard>
 
       <KindCard
@@ -379,6 +392,7 @@ export function MonthView() {
         onApplied={() => void refresh()}
       />
       <RentEditor open={rentOpen} onOpenChange={setRentOpen} />
+      <ContributionSheet open={contributionOpen} onOpenChange={setContributionOpen} />
       {payment ? (
         <PaymentEditor
           open

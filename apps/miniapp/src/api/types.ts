@@ -305,12 +305,15 @@ export interface MiniAppDashboard {
 
 /** Amounts are signed major strings: plus raises what the member pays, minus lowers it. */
 export interface MiniAppBalanceStatementItem {
-  kind: 'purchase' | 'transfer' | 'settled_outside'
+  kind: 'purchase' | 'transfer' | 'settled_outside' | 'contribution'
   sourceId: string | null
+  /** A contribution's note, when it has one. */
   title: string | null
+  /** Signed effect on this member; a contribution is + for the contributor, − for the rest. */
   amountMajor: string
-  /** The whole purchase and who paid it, when the ledger still lists it. */
+  /** The whole purchase (or contribution) and who paid it, when the ledger still lists it. */
   purchaseAmountMajor: string | null
+  /** The buyer, or the contributor. */
   payerMemberId: string | null
   payerDisplayName: string | null
   occurredAt: string | null
@@ -324,6 +327,8 @@ export interface MiniAppBalanceStatementMonth {
   purchasesMajor: string
   transfersMajor: string
   settledOutsideMajor: string
+  /** Utilities contributions: + for the member's own, − for others' shares in them. */
+  contributionsMajor: string
   /** Closed months only: what the member paid against their own base share. */
   settled: {
     kind: 'utilities' | 'rent'
@@ -338,7 +343,7 @@ export interface MiniAppBalanceStatementMonth {
 
 /**
  * Each member's purchase balance month by month. Per month, opening + purchases +
- * transfers + settledOutside + settled.amount = closing; the last month is the open
+ * transfers + settledOutside + contributions + settled.amount = closing; the last month is the open
  * bill and its closing is the member's balance.
  */
 export interface MiniAppBalanceStatement {
@@ -390,4 +395,33 @@ export interface MiniAppAdminCycleState {
     createdByMemberId: string | null
     createdAt: string
   }[]
+}
+
+/**
+ * Money a member puts into a utilities bill on top of their own share, with no refund:
+ * their amount for that bill goes up by it, everyone else's goes down by `shares`.
+ */
+export interface MiniAppContribution {
+  id: string
+  memberId: string
+  displayName: string
+  amountMinor: string
+  currency: 'USD' | 'GEL'
+  /** The bill it goes into, YYYY-MM. */
+  period: string
+  note: string | null
+  createdAt: string
+  canDelete: boolean
+  /** How much each other member's amount goes down, as the server split it. */
+  shares: readonly {
+    memberId: string
+    displayName: string
+    amountMinor: string
+  }[]
+}
+
+export interface MiniAppContributions {
+  contributions: readonly MiniAppContribution[]
+  /** Bills a new contribution may go into: the open one first, then the next. */
+  periods: readonly string[]
 }

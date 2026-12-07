@@ -1,8 +1,11 @@
 import { majorStringToMinor, minorToMajorString } from '@/lib/money'
 import type {
+  ContributionCommand,
   MiniAppAdminCycleState,
   MiniAppAdminSettingsPayload,
   MiniAppBalanceStatement,
+  MiniAppContribution,
+  MiniAppContributions,
   MiniAppDashboard,
   MiniAppPendingMember,
   MiniAppSession
@@ -175,6 +178,28 @@ type ScenarioFacts = {
   rentPaid: Partial<Record<MemberId, number>>
   /** Unpaid utilities from last month, per member. */
   overdueUtilities?: Partial<Record<MemberId, number>>
+  /** Utilities contributions that went into last month's bill. */
+  previousContributions?: ContributionFact[]
+}
+
+/** Paid into a bill on top of one's own share: the others' amounts go down by `shares`. */
+type ContributionFact = {
+  id: string
+  member: MemberId
+  amount: number
+  day: number
+  note: string | null
+  shares: Partial<Record<MemberId, number>>
+}
+
+/** Chorbanaut left the gas heater on and put 30.00 into last month's bill. */
+const GAS_CONTRIBUTION: ContributionFact = {
+  id: 'contribution-gas',
+  member: 'member-chorb',
+  amount: 3000,
+  day: 14,
+  note: 'Gas left on',
+  shares: { 'demo-member': 1500, 'member-el': 1500 }
 }
 
 const PARTY_GROCERIES: PurchaseFact = {
@@ -253,7 +278,8 @@ const scenarioFacts: Record<DemoScenarioId, ScenarioFacts> = {
     purchases: [CLEANING, HEATER, FILTERS],
     plan: UTILITY_PLAN,
     utilitiesPaid: { 'member-chorb': 8333 },
-    rentPaid: {}
+    rentPaid: {},
+    previousContributions: [GAS_CONTRIBUTION]
   },
   'rent-due': {
     today: 17,
@@ -352,6 +378,11 @@ function contribution(purchase: Pick<PurchaseFact, 'payer' | 'shares'>, memberId
   )
 }
 
+/** What a contribution moves a member's balance by: + for the contributor, − for the rest. */
+function contributionEffect(fact: ContributionFact, memberId: MemberId) {
+  return memberId === fact.member ? fact.amount : -(fact.shares[memberId] ?? 0)
+}
+
 /*
  * Three months per member: two closed ones settled through utilities, then the open
  * bill. The open bill ends on the dashboard's purchase balance; each closed month ends
@@ -391,6 +422,8 @@ function buildStatement(period: string, facts: ScenarioFacts): MiniAppBalanceSta
             : id === PREVIOUS_TRANSFER.to
               ? PREVIOUS_TRANSFER.amount
               : 0
+      const contributed = (monthPeriod: string) =>
+        monthPeriod !== previous ? [] : (facts.previousContributions ?? [])
       const bought = (list: readonly Pick<PurchaseFact, 'payer' | 'shares'>[]) =>
         list.reduce((sum, purchase) => sum + contribution(purchase, id), 0)
       const currentOpening = offsets[id] - bought(months[2]!.purchases)
@@ -404,8 +437,13 @@ function buildStatement(period: string, facts: ScenarioFacts): MiniAppBalanceSta
         months: months.map((month, index) => {
           const purchases = bought(month.purchases)
           const transfers = transfer(month.period)
+          const contributions = contributed(month.period)
+          const contributionsTotal = contributions.reduce(
+            (sum, fact) => sum + contributionEffect(fact, id),
+            0
+          )
           const closing = closings[index]!
-          const settledAmount = closing - opening - purchases - transfers
+          const settledAmount = closing - opening - purchases - transfers - contributionsTotal
           const share = month.utilityTotal === null ? 0 : pastUtilityShare(month.utilityTotal)
           const remaining = month.period === previous ? (facts.overdueUtilities?.[id] ?? 0) : 0
           const items: MiniAppBalanceStatement['members'][number]['months'][number]['items'] = [
@@ -432,7 +470,17 @@ function buildStatement(period: string, facts: ScenarioFacts): MiniAppBalanceSta
                     payerDisplayName: null,
                     occurredAt: day(month.period, PREVIOUS_TRANSFER.day, '21:00')
                   }
-                ])
+                ]),
+            ...contributions.map((fact) => ({
+              kind: 'contribution' as const,
+              sourceId: fact.id,
+              title: fact.note,
+              amountMajor: money(contributionEffect(fact, id)),
+              purchaseAmountMajor: money(fact.amount),
+              payerMemberId: fact.member,
+              payerDisplayName: NAMES[fact.member],
+              occurredAt: day(month.period, fact.day, '09:40')
+            }))
           ].sort((left, right) => (left.occurredAt ?? '').localeCompare(right.occurredAt ?? ''))
           const result = {
             period: month.period,
@@ -441,6 +489,7 @@ function buildStatement(period: string, facts: ScenarioFacts): MiniAppBalanceSta
             purchasesMajor: money(purchases),
             transfersMajor: money(transfers),
             settledOutsideMajor: '0.00',
+            contributionsMajor: money(contributionsTotal),
             settled:
               month.utilityTotal === null
                 ? null
@@ -1010,4 +1059,67 @@ export function getDemoScenarioState(
     adminSettings: buildAdminSettings(),
     cycleState: buildCycleState(period)
   }
+}
+
+/* ── Utilities contributions ─────────────────────────── */
+
+/* One in-memory list per scenario, so what is added survives switching tabs. */
+const demoContributionStore = new Map<DemoScenarioId, MiniAppContribution[]>()
+
+/** An equal split of the rest of the house; the first members take the leftover tetri. */
+function splitAmong(amount: number, members: readonly MemberId[]): Record<string, number> {
+  const base = Math.floor(amount / members.length)
+  const extra = amount - base * members.length
+  return Object.fromEntries(members.map((id, index) => [id, base + (index < extra ? 1 : 0)]))
+}
+
+/**
+ * The /api/miniapp/contributions endpoint for the demo household: list, add and delete
+ * against an in-memory list. The demo dashboard stays as it is; the bot would recount it.
+ */
+export function demoContributionCommand(
+  scenario: DemoScenarioId,
+  command: ContributionCommand,
+  options: { viewerId: string; period?: string | null }
+): MiniAppContributions {
+  const period = options.period?.trim() || currentPeriod()
+  const periods = [period]
+  const viewer = MEMBER_IDS.find((id) => id === options.viewerId) ?? 'demo-member'
+  // Starts empty: the scenario's own contribution went into last month's bill, which is closed.
+  let list = demoContributionStore.get(scenario) ?? []
+
+  if (command.action === 'add' && !list.some((entry) => entry.id === command.id)) {
+    if (!periods.includes(command.period)) throw new Error('This bill is closed')
+    const amount = Number(majorStringToMinor(command.amountMajor))
+    if (amount <= 0) throw new Error('Amount must be positive')
+    const shares = splitAmong(
+      amount,
+      MEMBER_IDS.filter((id) => id !== viewer)
+    )
+    list = [
+      ...list,
+      {
+        id: command.id,
+        memberId: viewer,
+        displayName: NAMES[viewer],
+        amountMinor: String(amount),
+        currency: 'GEL',
+        period: command.period,
+        note: command.note,
+        createdAt: new Date().toISOString(),
+        canDelete: true,
+        shares: Object.entries(shares).map(([id, share]) => ({
+          memberId: id,
+          displayName: NAMES[id as MemberId],
+          amountMinor: String(share)
+        }))
+      }
+    ]
+  }
+  if (command.action === 'delete') {
+    list = list.filter((entry) => entry.id !== command.id || !entry.canDelete)
+  }
+
+  demoContributionStore.set(scenario, list)
+  return { contributions: structuredClone(list), periods }
 }

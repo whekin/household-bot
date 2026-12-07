@@ -1,0 +1,71 @@
+/** Copy for utilities contributions: paying into a bill above one's own share, with no refund. */
+export const en = {
+  contributionOpen: 'Contribute to utilities',
+  contributionTitle: 'Utilities contribution',
+  contributionHint:
+    'Pay more than your share, with no refund. Your amount goes up, everyone else’s goes down by an equal part.',
+  contributionBill: 'Into the bill for',
+  contributionNote: 'Note (optional)',
+  contributionNotePlaceholder: 'e.g. gas',
+  contributionPreview: 'Your amount +{amount}, everyone else −{each} each',
+  contributionRecount: 'The bot recalculates the bill and posts the new amounts in the chat.',
+  contributionNoOthers: 'Nobody else shares the bills now.',
+  contributionSubmit: 'Contribute',
+  contributionListTitle: 'Contributions',
+  contributionEmpty: 'No contributions to this bill yet.',
+  contributionYours: 'your contribution',
+  contributionOwn: 'own contribution',
+  contributionBy: 'from {name}',
+  contributionInto: 'into {month}',
+  contributionDelete: 'Delete',
+  contributionDeleteConfirm: 'Delete?',
+  contributionSaved: 'Contribution saved. The bot will post the new amounts.',
+  contributionDeleted: 'Contribution deleted',
+  contributionFailed: "Couldn't save. Try again.",
+  contributionTooBig: 'That is more than the others pay in this bill.',
+  contributionNoBillYet: 'This bill has no utilities to pay yet.',
+  contributionUnavailable:
+    'Contributions go only into the open utilities bill, and there is none now.',
+  contributionLoadFailed: "Couldn't load contributions.",
+  contributionRetry: 'Try again',
+  statementContributions: 'Contributions',
+  statementContributionItem: 'Utilities contribution',
+  statementLineContributions: 'contributions {amount}',
+  statementBillSplitContributions:
+    'On /bill: Purchases {purchases}, Contributions {contributions}, Carried {carry}'
+}
+
+export const ru: typeof en = {
+  contributionOpen: 'Взнос на коммуналку',
+  contributionTitle: 'Взнос на коммуналку',
+  contributionHint:
+    'Доплата сверх своей доли, без возврата. Ваша сумма вырастет, у остальных — уменьшится поровну.',
+  contributionBill: 'В счёт за',
+  contributionNote: 'Комментарий (необязательно)',
+  contributionNotePlaceholder: 'например, газ',
+  contributionPreview: 'Ваша сумма +{amount}, остальным −{each} каждому',
+  contributionRecount: 'Бот пересчитает счёт и напишет новые суммы в чат.',
+  contributionNoOthers: 'Сейчас счета не с кем делить.',
+  contributionSubmit: 'Внести взнос',
+  contributionListTitle: 'Взносы',
+  contributionEmpty: 'В этот счёт взносов пока не было.',
+  contributionYours: 'ваш взнос',
+  contributionOwn: 'свой взнос',
+  contributionBy: 'от {name}',
+  contributionInto: 'в счёт за {month}',
+  contributionDelete: 'Удалить',
+  contributionDeleteConfirm: 'Удалить?',
+  contributionSaved: 'Взнос сохранён. Бот напишет новые суммы в чат.',
+  contributionDeleted: 'Взнос удалён',
+  contributionFailed: 'Не получилось сохранить. Попробуйте ещё раз.',
+  contributionTooBig: 'Это больше, чем остальные платят в этом счёте.',
+  contributionNoBillYet: 'В этом счёте пока нет коммуналки.',
+  contributionUnavailable: 'Взнос идёт только в открытый счёт за коммуналку, а его сейчас нет.',
+  contributionLoadFailed: 'Не получилось загрузить взносы.',
+  contributionRetry: 'Повторить',
+  statementContributions: 'Взносы',
+  statementContributionItem: 'Взнос на коммуналку',
+  statementLineContributions: 'взносы {amount}',
+  statementBillSplitContributions:
+    'В /bill: Покупки {purchases}, Взносы {contributions}, Перенос {carry}'
+}
