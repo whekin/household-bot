@@ -3,6 +3,7 @@
 import { describe, expect, test } from 'bun:test'
 
 import {
+  computePaymentPrefill,
   canEditLedgerEntry,
   percentageStringToBasisPoints,
   purchaseDraftForEntry,
@@ -11,6 +12,7 @@ import {
   type PurchaseDraft
 } from './ledger-helpers'
 import type { MiniAppDashboard } from '../api'
+import { dashboard, period } from '../test/dashboard-fixtures'
 
 function purchaseLedgerEntry(
   input: Partial<MiniAppDashboard['ledger'][number]> = {}
@@ -215,5 +217,17 @@ describe('custom purchase draft split validation', () => {
       error: 'Included shares must be positive',
       remainingMinor: 0n
     })
+  })
+})
+
+describe('computePaymentPrefill', () => {
+  test('suggests what is left, rent ahead included, and never a 0.00 to erase', () => {
+    const due = dashboard({ paymentPeriods: [period('2026-10', { utilities: '55.33' })] })
+    expect(computePaymentPrefill(due, 'me', 'utilities', '2026-10')).toBe('55.33')
+    expect(computePaymentPrefill(due, 'me', 'rent', '2026-10')).toBe('800.00')
+    expect(computePaymentPrefill(due, 'me', 'rent', '2026-09')).toBe('')
+
+    due.rentBillingState.memberSummaries[0]!.remainingMajor = '0.00'
+    expect(computePaymentPrefill(due, 'me', 'rent', '2026-10')).toBe('')
   })
 })

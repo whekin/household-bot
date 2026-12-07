@@ -41,6 +41,7 @@ export const en = {
   homeLateOneDay: '1 day late',
   homeFromMonth: 'left from {month}',
   homePayAction: 'Pay',
+  homePayAhead: 'Pay rent ahead · {amount}',
 
   paySheetTitle: 'What to pay',
   payBillsDirectly: 'Pay these bills directly',
@@ -63,6 +64,8 @@ export const en = {
   payFailedPast: "This month can't be marked here. Ask an admin to record it in Month.",
   payAlreadyDone: 'Already marked as paid',
   payRentFx: '{source} at {rate}',
+  payAheadTitle: 'Rent ahead',
+  payAheadFx: 'The rate is fixed on {date}. Pay the whole amount now and you will not owe more.',
 
   buysOwedTitle: 'Owed to you',
   buysOweTitle: 'You owe',
@@ -144,6 +147,7 @@ export const ru: typeof en = {
   homeLateOneDay: 'просрочено на 1 день',
   homeFromMonth: 'долг за {month}',
   homePayAction: 'Оплатить',
+  homePayAhead: 'Оплатить аренду заранее · {amount}',
 
   paySheetTitle: 'Что оплатить',
   payBillsDirectly: 'Оплатите эти счета напрямую',
@@ -166,6 +170,8 @@ export const ru: typeof en = {
   payFailedPast: 'Этот месяц здесь отметить нельзя. Попросите админа записать платёж в «Месяце».',
   payAlreadyDone: 'Уже отмечено как оплачено',
   payRentFx: '{source} по курсу {rate}',
+  payAheadTitle: 'Аренда заранее',
+  payAheadFx: 'Курс зафиксируют {date}. Оплатите всю сумму сейчас, и доплачивать не придётся.',
 
   buysOwedTitle: 'Вам должны',
   buysOweTitle: 'Вы должны',

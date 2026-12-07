@@ -88,6 +88,48 @@ describe('buildHomeModel', () => {
     })
   })
 
+  test("offers this month's rent ahead before its window, with the day the rate is fixed", () => {
+    const model = buildHomeModel({
+      dashboard: dashboard({ rentSourceCurrency: 'USD' }),
+      memberId: 'me',
+      today: today(7)
+    })
+
+    expect(model.rentAhead).toEqual(
+      expect.objectContaining({
+        key: '2026-10:rent:ahead',
+        kind: 'rent',
+        amountMajor: '800.00',
+        dueDate: '2026-10-20',
+        ahead: true,
+        rateFixedOn: '2026-10-15'
+      })
+    )
+    expect(model.status).toBe('clear')
+  })
+
+  test('rent paid ahead leaves nothing to offer and drops its window from "next"', () => {
+    const paid = dashboard()
+    paid.rentBillingState.memberSummaries[0]!.paidMajor = '800.00'
+    paid.rentBillingState.memberSummaries[0]!.remainingMajor = '0.00'
+    const model = buildHomeModel({ dashboard: paid, memberId: 'me', today: today(7) })
+
+    expect(model.rentAhead).toBeNull()
+    expect(model.paidThisPeriod).toEqual([{ kind: 'rent', amountMajor: '800.00' }])
+    expect(model.next?.kind).toBe('utilities')
+  })
+
+  test('once the rent window opens, rent is owed, not offered ahead', () => {
+    const model = buildHomeModel({
+      dashboard: dashboard({ paymentPeriods: [period('2026-10', { rent: '800.00' })] }),
+      memberId: 'me',
+      today: today(16)
+    })
+
+    expect(model.rentAhead).toBeNull()
+    expect(model.obligations.map((entry) => entry.key)).toEqual(['2026-10:rent'])
+  })
+
   test('lists only my unpaid plan bills, with provider details matched by name', () => {
     const model = buildHomeModel({
       dashboard: dashboard({

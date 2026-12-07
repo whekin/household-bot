@@ -30,11 +30,13 @@ export function dueText(obligation: Obligation, copy: Copy, locale: 'en' | 'ru')
 export function HeroCard({
   model,
   currency,
-  onPay
+  onPay,
+  onPayAhead
 }: {
   model: HomeModel
   currency: MiniAppDashboard['currency']
   onPay: () => void
+  onPayAhead: () => void
 }) {
   const { copy, locale } = useI18n()
   const lead = model.obligations[0] ?? null
@@ -105,6 +107,23 @@ export function HeroCard({
           </button>
         </>
       )}
+
+      {model.rentAhead ? (
+        <button
+          type="button"
+          onClick={() => {
+            haptics.impact('light')
+            onPayAhead()
+          }}
+          className="mt-4 flex h-11 w-full items-center justify-center gap-2 rounded-2xl bg-hero-line text-sm font-semibold text-hero-foreground transition-transform active:scale-[0.98]"
+        >
+          <KindDot kind="rent" className="size-2" />
+          {copy.homePayAhead.replace(
+            '{amount}',
+            formatMoney(model.rentAhead.amountMajor, currency)
+          )}
+        </button>
+      ) : null}
 
       <MonthStrip model={model} />
     </section>

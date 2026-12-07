@@ -25,6 +25,8 @@ export type Obligation = {
   daysLeft: number
   overdue: boolean
   isCurrentPeriod: boolean
+  /** Rent paid before its window opens. */
+  ahead?: boolean
 }
 
 export type MyUtilityBill = {
@@ -56,6 +58,8 @@ export type HomeModel = {
   /** Kinds already paid in full this period, for the "all clear" state. */
   paidThisPeriod: { kind: MoneyKind; amountMajor: string }[]
   next: (PaymentWindow & { estimateMajor: string | null }) | null
+  /** This month's rent, offered before its window opens; null once paid or open. */
+  rentAhead: (Obligation & { rateFixedOn: string | null }) | null
   /** Windows that overlap the current period month, for the month strip. */
   windows: PaymentWindow[]
   myBills: MyUtilityBill[]
@@ -159,6 +163,12 @@ export function buysSummary(dashboard: MiniAppDashboard, memberId: string): Buys
   }
 }
 
+/** Rent is paid in whole lari, as the server records it. */
+function wholeUnits(minor: bigint): bigint {
+  if (minor <= 0n) return 0n
+  return (minor / 100n + (minor % 100n >= 50n ? 1n : 0n)) * 100n
+}
+
 function sameName(left: string, right: string) {
   return left.trim().toLowerCase() === right.trim().toLowerCase()
 }
@@ -231,8 +241,17 @@ export function buildHomeModel(input: {
 
   /* Next window that has not opened yet */
   const windows = paymentWindows(dashboard, period)
+  const rentLeftMinor = wholeUnits(
+    majorStringToMinor(
+      dashboard.rentBillingState.memberSummaries.find((row) => row.memberId === memberId)
+        ?.remainingMajor ?? '0.00'
+    )
+  )
+  // This month's rent paid ahead is done: its window has nothing left to show.
+  const settledAhead = (window: PaymentWindow) =>
+    window.kind === 'rent' && window.startDate.startsWith(period) && rentLeftMinor === 0n
   const upcoming = [...windows, ...paymentWindows(dashboard, shiftPeriod(period, 1))]
-    .filter((window) => window.startDate > today)
+    .filter((window) => window.startDate > today && !settledAhead(window))
     .sort((left, right) => left.startDate.localeCompare(right.startDate))
   const nextWindow = upcoming.find((window) => !owesKind(window.kind)) ?? null
   const next = nextWindow
@@ -240,10 +259,30 @@ export function buildHomeModel(input: {
         ...nextWindow,
         estimateMajor:
           nextWindow.kind === 'rent' && nextWindow.startDate.startsWith(period)
-            ? (me?.rentShareMajor ?? null)
+            ? minorToMajorString(rentLeftMinor)
             : null
       }
     : null
+
+  /* Rent before its window: the server takes it now and keeps it paid */
+  const rentWindow = windows.find((window) => window.kind === 'rent')
+  const rentDueDate = dueDateFor(dashboard, period, 'rent')
+  const rentAhead =
+    me && rentWindow && today < rentWindow.startDate && rentLeftMinor > 0n && !owesKind('rent')
+      ? {
+          key: `${period}:rent:ahead`,
+          period,
+          kind: 'rent' as const,
+          amountMajor: minorToMajorString(rentLeftMinor),
+          dueDate: rentDueDate,
+          daysLeft: daysBetween(today, rentDueDate),
+          overdue: false,
+          isCurrentPeriod: true,
+          ahead: true,
+          rateFixedOn:
+            dashboard.rentSourceCurrency !== dashboard.currency ? rentWindow.startDate : null
+        }
+      : null
 
   /* Bills I pay directly this period */
   const plan = dashboard.utilityBillingPlan
@@ -301,6 +340,7 @@ export function buildHomeModel(input: {
     totalDueMajor: minorToMajorString(totalDueMinor),
     paidThisPeriod,
     next,
+    rentAhead,
     windows,
     myBills,
     utilityBreakdown,

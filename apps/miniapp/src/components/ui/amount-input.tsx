@@ -43,6 +43,12 @@ export function AmountInput({
           disabled={disabled}
           value={value}
           onChange={(event) => onChange(sanitizeMoneyInput(event.target.value))}
+          // A suggested amount is replaced by typing, not erased digit by digit.
+          // Deferred: WebKit moves the caret after focus and drops an early selection.
+          onFocus={(event) => {
+            const input = event.currentTarget
+            setTimeout(() => input.setSelectionRange(0, input.value.length), 0)
+          }}
           // Sized to its text (WebKit has no field-sizing yet) so the symbol hugs the digits.
           style={{ width: `${value ? Math.min(10, value.length) + 0.5 : 4.5}ch` }}
           className={cn(

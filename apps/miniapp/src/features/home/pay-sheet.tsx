@@ -11,6 +11,7 @@ import { Button } from '@/components/ui/button'
 import { Sheet } from '@/components/ui/dialog'
 import { useI18n } from '@/i18n/context'
 import { cn } from '@/lib/cn'
+import { formatFriendlyDate } from '@/lib/dates'
 import { fxRateFromMicros } from '@/lib/fx'
 import { majorStringToMinor, minorToMajorString } from '@/lib/money'
 import { getTelegramWebApp, haptics } from '@/telegram/webapp'
@@ -56,36 +57,40 @@ function openExternal(url: string) {
 export function PaySheet({
   open,
   onOpenChange,
-  model
+  model,
+  ahead = false
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   model: HomeModel
+  /** This month's rent before its window opens, instead of what is owed now. */
+  ahead?: boolean
 }) {
   const { copy } = useI18n()
   const { dashboard } = useDashboard()
   if (!dashboard) return null
+  const obligations = ahead ? (model.rentAhead ? [model.rentAhead] : []) : model.obligations
 
   return (
     <Sheet
       open={open}
       onOpenChange={onOpenChange}
-      title={copy.paySheetTitle}
+      title={ahead ? copy.payAheadTitle : copy.paySheetTitle}
       description={
-        model.obligations.length > 1
+        obligations.length > 1
           ? `${copy.payWhyTotal}: ${formatMoney(model.totalDueMajor, dashboard.currency)}`
           : undefined
       }
     >
       <div className="space-y-4">
-        {model.obligations.map((obligation) => (
+        {obligations.map((obligation) => (
           <ObligationBlock
             key={obligation.key}
             obligation={obligation}
             model={model}
             dashboard={dashboard}
             onDone={() => {
-              if (model.obligations.length <= 1) onOpenChange(false)
+              if (obligations.length <= 1) onOpenChange(false)
             }}
           />
         ))}
@@ -174,6 +179,15 @@ function ObligationBlock({
 
       {obligation.kind === 'rent' && obligation.isCurrentPeriod ? (
         <RentDetails dashboard={dashboard} />
+      ) : null}
+
+      {model.rentAhead?.rateFixedOn && obligation.ahead ? (
+        <p className="mt-2 rounded-2xl bg-rent-soft px-3 py-2.5 text-[13px] text-rent-ink">
+          {copy.payAheadFx.replace(
+            '{date}',
+            formatFriendlyDate(model.rentAhead.rateFixedOn, locale)
+          )}
+        </p>
       ) : null}
 
       {showRent ? (

@@ -370,7 +370,16 @@ export function computePaymentPrefill(
   const kindSummary = periodSummary?.kinds.find((entry) => entry.kind === kind)
   const memberSummary = kindSummary?.unresolvedMembers.find((entry) => entry.memberId === memberId)
   if (!memberSummary) {
-    return '0.00'
+    // Rent stays out of the list until its window opens; it can still be paid ahead.
+    const rentLeft =
+      kind === 'rent' && period === dashboard.period
+        ? majorStringToMinor(
+            dashboard.rentBillingState.memberSummaries.find((entry) => entry.memberId === memberId)
+              ?.remainingMajor ?? '0.00'
+          )
+        : 0n
+    // An empty field beats a 0.00 that has to be erased first.
+    return rentLeft > 0n ? minorToMajorString(rentLeft) : ''
   }
 
   return minorToMajorString(majorStringToMinor(memberSummary.suggestedAmountMajor))

@@ -22,7 +22,7 @@ export function HomeView() {
   const { dashboard, loading, effectiveTodayOverride } = useDashboard()
   const { navigate, openBuys } = useAppNav()
   const { locale } = useI18n()
-  const [payOpen, setPayOpen] = useState(false)
+  const [payOpen, setPayOpen] = useState<'due' | 'ahead' | null>(null)
 
   const model = useMemo(() => {
     if (!dashboard) return null
@@ -54,7 +54,12 @@ export function HomeView() {
         </p>
       ) : null}
 
-      <HeroCard model={model} currency={dashboard.currency} onPay={() => setPayOpen(true)} />
+      <HeroCard
+        model={model}
+        currency={dashboard.currency}
+        onPay={() => setPayOpen('due')}
+        onPayAhead={() => setPayOpen('ahead')}
+      />
 
       <div className="grid animate-rise grid-cols-2 gap-3 [animation-delay:60ms]">
         <BuysTile model={model} currency={dashboard.currency} onClick={() => openBuys()} />
@@ -65,7 +70,14 @@ export function HomeView() {
 
       <RecentCard ledger={dashboard.ledger} onSeeAll={() => navigate('history')} />
 
-      <PaySheet open={payOpen} onOpenChange={setPayOpen} model={model} />
+      <PaySheet
+        open={payOpen !== null}
+        onOpenChange={(open) => {
+          if (!open) setPayOpen(null)
+        }}
+        model={model}
+        ahead={payOpen === 'ahead'}
+      />
     </div>
   )
 }
