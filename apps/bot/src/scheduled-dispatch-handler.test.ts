@@ -956,6 +956,7 @@ describe('createScheduledDispatchHandler', () => {
         financeServiceForHousehold: () => ({ generateDashboard: async () => dashboard }) as never,
         auditNotificationService: audit.service,
         livePaymentCardService: {
+          freeze: async () => {},
           register: async (input) => {
             registered.push(input)
           },
@@ -1002,7 +1003,8 @@ describe('createScheduledDispatchHandler', () => {
           locale: 'ru',
           telegramChatId: 'chat-1',
           telegramThreadId: '501',
-          telegramMessageId: 'photo-1'
+          telegramMessageId: 'photo-1',
+          dashboard: expect.anything()
         }
       ])
       expect(h.markedDispatches).toEqual(['dispatch-utilities'])

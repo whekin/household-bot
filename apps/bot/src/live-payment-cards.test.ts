@@ -6,6 +6,7 @@ import type { TelegramPaymentCardRecord, TelegramPaymentCardRepository } from '@
 import type { InlineKeyboardMarkup } from 'grammy/types'
 
 import { createLivePaymentCardService } from './live-payment-cards'
+import { utilitiesDashboard } from './utilities-dashboard.test-fixture'
 
 function paidRentDashboard(): FinanceDashboard {
   const amount = Money.fromMajor('527.00', 'GEL')
@@ -156,5 +157,182 @@ describe('live payment cards', () => {
       { text: 'Мой счёт', callback_data: 'bill:view:mine' },
       { text: 'Подробнее', callback_data: 'bill:view:full' }
     ])
+  })
+})
+
+describe('replaced plan cards', () => {
+  function repositoryOf(cards: TelegramPaymentCardRecord[]): TelegramPaymentCardRepository {
+    return {
+      findPaymentCard: async () => null,
+      async upsertPaymentCard(input) {
+        cards.push({ ...input, createdAt: nowInstant() })
+      },
+      async listPaymentCards(input) {
+        return cards.filter(
+          (card) =>
+            card.householdId === input.householdId &&
+            card.kind === input.kind &&
+            card.period === input.period
+        )
+      },
+      async deletePaymentCard(input) {
+        const index = cards.findIndex(
+          (card) =>
+            card.telegramChatId === input.telegramChatId &&
+            card.telegramMessageId === input.telegramMessageId
+        )
+        if (index >= 0) cards.splice(index, 1)
+      }
+    }
+  }
+
+  test('a new plan card in a topic shrinks the earlier ones there and stops redrawing them', async () => {
+    const dashboard = utilitiesDashboard()
+    const card = (
+      telegramMessageId: string,
+      surface: TelegramPaymentCardRecord['surface'],
+      telegramThreadId = '10'
+    ): TelegramPaymentCardRecord => ({
+      householdId: 'h',
+      kind: 'utilities',
+      period: dashboard.period,
+      surface,
+      locale: 'ru',
+      telegramChatId: '-1001234567890',
+      telegramThreadId,
+      telegramMessageId,
+      createdAt: nowInstant(),
+      updatedAt: nowInstant()
+    })
+    const cards = [
+      card('101', 'bill-photo'),
+      card('102', 'bill'),
+      card('103', 'bill-photo', '20'),
+      card('104', 'instruction')
+    ]
+    const texts: { messageId: string; text: string; replyMarkup?: InlineKeyboardMarkup }[] = []
+    const photos: { messageId: string; caption: string; replyMarkup?: InlineKeyboardMarkup }[] = []
+    const service = createLivePaymentCardService({
+      repository: repositoryOf(cards),
+      financeServiceForHousehold: () => {
+        throw new Error('the dashboard was given')
+      },
+      editMessage: async (input) => {
+        texts.push(input)
+      },
+      editPhoto: async (input) => {
+        photos.push(input)
+      }
+    })
+
+    await service.register({
+      householdId: 'h',
+      kind: 'utilities',
+      period: dashboard.period,
+      surface: 'reminder-photo',
+      locale: 'ru',
+      telegramChatId: '-1001234567890',
+      telegramThreadId: '10',
+      telegramMessageId: '105',
+      dashboard
+    })
+
+    // Another topic and the payment instruction stay live.
+    expect(cards.map((entry) => entry.telegramMessageId).toSorted()).toEqual(['103', '104', '105'])
+    const link = '<a href="https://t.me/c/1234567890/10/105">Актуальный план →</a>'
+    expect(photos).toHaveLength(1)
+    expect(photos[0]!.messageId).toBe('101')
+    expect(photos[0]!.caption).toBe(`<i>Прежний план: с тех пор суммы изменились.</i>\n${link}`)
+    expect(photos[0]!.replyMarkup).toEqual({ inline_keyboard: [] })
+    expect(texts).toHaveLength(1)
+    expect(texts[0]!.messageId).toBe('102')
+    expect(texts[0]!.replyMarkup).toEqual({ inline_keyboard: [] })
+    const lines = texts[0]!.text.split('\n')
+    expect(lines[0]).toBe('<b>Коммуналка за декабрь · прежний план</b>')
+    expect(lines.slice(1, 4).map((line) => line.split(' — ')[0])).toEqual([
+      'Алиса',
+      'Борис',
+      'Вера'
+    ])
+    // Which bill each was to pay: someone may have paid it by the old plan.
+    expect(lines[1]).toBe('Алиса — 103 ₾: Gas 223 ₾')
+    expect(lines[3]).toEndWith('(оплачено)')
+    expect(lines.at(-1)).toBe(link)
+  })
+
+  test('a card the bot can no longer edit still stops being redrawn', async () => {
+    const dashboard = utilitiesDashboard()
+    const cards: TelegramPaymentCardRecord[] = [
+      {
+        householdId: 'h',
+        kind: 'utilities',
+        period: dashboard.period,
+        surface: 'bill',
+        locale: 'en',
+        telegramChatId: '-55',
+        telegramThreadId: null,
+        telegramMessageId: '1',
+        createdAt: nowInstant(),
+        updatedAt: nowInstant()
+      }
+    ]
+    const texts: string[] = []
+    const service = createLivePaymentCardService({
+      repository: repositoryOf(cards),
+      financeServiceForHousehold: () =>
+        ({ generateDashboard: async () => dashboard }) as unknown as FinanceCommandService,
+      editMessage: async (input) => {
+        texts.push(input.text)
+        throw new Error("Bad Request: message can't be edited")
+      }
+    })
+
+    await service.register({
+      householdId: 'h',
+      kind: 'utilities',
+      period: dashboard.period,
+      surface: 'bill',
+      locale: 'en',
+      telegramChatId: '-55',
+      telegramThreadId: null,
+      telegramMessageId: '2'
+    })
+
+    expect(cards.map((entry) => entry.telegramMessageId)).toEqual(['2'])
+    // A basic group has no message links.
+    expect(texts[0]).toEndWith('Current plan — /bill')
+  })
+
+  test('a rate-limited edit keeps the card live, and an old card never freezes a newer one', async () => {
+    const dashboard = utilitiesDashboard()
+    const card = (telegramMessageId: string): TelegramPaymentCardRecord => ({
+      householdId: 'h',
+      kind: 'utilities',
+      period: dashboard.period,
+      surface: 'bill',
+      locale: 'en',
+      telegramChatId: '-1001234567890',
+      telegramThreadId: '10',
+      telegramMessageId,
+      createdAt: nowInstant(),
+      updatedAt: nowInstant()
+    })
+    const cards = [card('50'), card('70')]
+    const edited: string[] = []
+    const service = createLivePaymentCardService({
+      repository: repositoryOf(cards),
+      financeServiceForHousehold: () =>
+        ({ generateDashboard: async () => dashboard }) as unknown as FinanceCommandService,
+      editMessage: async (input) => {
+        edited.push(input.messageId)
+        throw new Error('Too Many Requests: retry after 3')
+      }
+    })
+
+    // Card 60 is registered again (a view switch): only 50 is older.
+    await service.register({ ...card('60'), dashboard })
+
+    expect(edited).toEqual(['50'])
+    expect(cards.map((entry) => entry.telegramMessageId).toSorted()).toEqual(['50', '60', '70'])
   })
 })

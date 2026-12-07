@@ -500,7 +500,8 @@ export function createScheduledDispatchHandler(options: {
             locale: chat.defaultLocale,
             telegramChatId: deliveredMessage.chatId,
             telegramThreadId: deliveredMessage.threadId,
-            telegramMessageId: deliveredMessage.messageId
+            telegramMessageId: deliveredMessage.messageId,
+            dashboard
           })
         } catch (error) {
           options.logger?.error(

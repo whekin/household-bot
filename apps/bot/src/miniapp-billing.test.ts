@@ -195,6 +195,7 @@ function createLivePaymentCardServiceStub() {
   const refreshes: Array<Parameters<LivePaymentCardService['refresh']>[0]> = []
   const service: LivePaymentCardService = {
     register: async () => {},
+    freeze: async () => {},
     refresh: async (input) => {
       refreshes.push(input)
       return []
@@ -1653,6 +1654,7 @@ describe('utility billing action handlers', () => {
       adHocNotificationService,
       livePaymentCardService: {
         register: async () => {},
+        freeze: async () => {},
         refresh: async (input) => {
           refreshCalls.push(input)
           return []

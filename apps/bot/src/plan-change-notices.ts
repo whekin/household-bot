@@ -9,10 +9,11 @@ import type {
   TelegramPaymentCardRepository
 } from '@household/ports'
 
+import { frozenPlanFromRecord } from './frozen-plan-card'
 import { escapeHtml } from './html'
 import type { BotLocale } from './i18n'
 import { planChangeNoticeCopy } from './i18n/plan-change-notice'
-import type { LivePaymentCardService } from './live-payment-cards'
+import { isPlanCard, type LivePaymentCardService } from './live-payment-cards'
 
 // A redraw is announced once it has been quiet for this long, so a burst of edits
 // (three people leaving a purchase one after another) becomes one message.
@@ -26,6 +27,14 @@ export interface PlanChangeNoticeTransport {
     text: string
     replyToMessageId: string | null
   }): Promise<void>
+  /** Draws the month's plan card and posts it; null when there is no picture to draw. */
+  sendBillCard?(input: {
+    chatId: string
+    threadId: string
+    locale: BotLocale
+    period: string
+    dashboard: FinanceDashboard
+  }): Promise<{ messageId: string } | null>
 }
 
 type Plan = FinanceUtilityBillingPlanRecord
@@ -51,8 +60,13 @@ const isStanding = (plan: Plan) => plan.status === 'active' || plan.status === '
  * A change only drops the plan (marks it superseded); the next dashboard build draws
  * the new one. This tick does that build itself once things have been quiet for a
  * couple of minutes, so a change no one looks at still reaches the card. It then
- * claims the new version in the database (once, across processes), refreshes the
- * live cards and posts what moved for whom.
+ * claims the new version in the database (once, across processes) and posts what
+ * moved for whom.
+ *
+ * When amounts moved, the cards already in the chat keep the amounts they asked for,
+ * shrunk to a short reference (someone may have paid by them and not marked it yet),
+ * and a new card goes to the payments topic with the notice under it. Otherwise the
+ * cards are simply redrawn.
  *
  * Nothing is announced before the month's amounts were shown anywhere (no live
  * card): until then each version is quietly taken as the baseline.
@@ -71,7 +85,7 @@ export function createPlanChangeNoticeService(options: {
   financeServiceForHousehold: (
     householdId: string
   ) => Pick<FinanceCommandService, 'getOpenCycle' | 'generateDashboard'>
-  livePaymentCardService: Pick<LivePaymentCardService, 'refresh'> | null
+  livePaymentCardService: Pick<LivePaymentCardService, 'refresh' | 'register' | 'freeze'> | null
   paymentCardRepository: Pick<TelegramPaymentCardRepository, 'listPaymentCards'> | null
   transport: PlanChangeNoticeTransport
   now?: () => Temporal.Instant
@@ -137,8 +151,55 @@ export function createPlanChangeNoticeService(options: {
     // Claim before telling anyone: a message that may have gone out is never repeated.
     if (!(await finance.markUtilityBillingPlanAnnounced(current.id, now()))) return
 
+    // Baseline: the first version this month, or nothing was shown yet.
+    const shown = announced !== null && cards.length > 0 && isStanding(current)
+    const before = announced ? monthAmountMinor(announced) : new Map<string, bigint>()
+    const after = monthAmountMinor(current)
+    const moved = shown
+      ? [...new Set([...before.keys(), ...after.keys()])].filter(
+          (id) => (before.get(id) ?? 0n) !== (after.get(id) ?? 0n)
+        )
+      : []
+    const topic =
+      moved.length > 0
+        ? await options.householdConfigurationRepository.getHouseholdTopicBinding(
+            target.householdId,
+            'payments'
+          )
+        : null
+    const nameOf = (memberId: string) =>
+      dashboard.members.find((member) => member.memberId === memberId)?.displayName ?? '—'
+
+    // Plan cards sent before this version was drawn asked for the old amounts. A card
+    // sent since (a /bill while the change settled) already shows the new ones: when
+    // one is in the payments topic, it takes the notice and nothing new is posted.
+    const outdated = cards.filter(
+      (entry) =>
+        isPlanCard(entry) && Temporal.Instant.compare(entry.createdAt, current.createdAt) < 0
+    )
+    const freshInTopic = cards.some(
+      (entry) =>
+        isPlanCard(entry) &&
+        !outdated.includes(entry) &&
+        entry.telegramChatId === target.telegramChatId &&
+        entry.telegramThreadId === topic?.telegramThreadId
+    )
+    const replacement =
+      topic && announced && outdated.length > 0 && !freshInTopic
+        ? await postReplacement({
+            target,
+            threadId: topic.telegramThreadId,
+            period: cycle.period,
+            dashboard,
+            cards: outdated,
+            frozen: frozenPlanFromRecord({ plan: announced, period: cycle.period, nameOf })
+          })
+        : null
+
+    // The rest (payment instructions, cards sent since) are still redrawn.
     const refreshed =
-      cards.length > 0 && options.livePaymentCardService
+      (replacement ? cards.some((entry) => !outdated.includes(entry)) : cards.length > 0) &&
+      options.livePaymentCardService
         ? await options.livePaymentCardService
             .refresh({
               householdId: target.householdId,
@@ -159,23 +220,10 @@ export function createPlanChangeNoticeService(options: {
             })
         : []
 
-    // Baseline: the first version this month, or nothing was shown yet.
-    if (!announced || cards.length === 0 || !isStanding(current)) return
-
-    const before = monthAmountMinor(announced)
-    const after = monthAmountMinor(current)
-    const moved = [...new Set([...before.keys(), ...after.keys()])].filter(
-      (id) => (before.get(id) ?? 0n) !== (after.get(id) ?? 0n)
-    )
-    if (moved.length === 0) return
-
-    const topic = await options.householdConfigurationRepository.getHouseholdTopicBinding(
-      target.householdId,
-      'payments'
-    )
-    if (!topic) return
+    if (!topic || !announced) return
 
     const card =
+      replacement ??
       cards
         .filter(
           (entry) =>
@@ -183,7 +231,8 @@ export function createPlanChangeNoticeService(options: {
             entry.telegramThreadId === topic.telegramThreadId &&
             refreshed.includes(entry.telegramMessageId)
         )
-        .toSorted((left, right) => Temporal.Instant.compare(right.updatedAt, left.updatedAt))[0] ??
+        .toSorted((left, right) => Temporal.Instant.compare(right.updatedAt, left.updatedAt))[0]
+        ?.telegramMessageId ??
       null
 
     await options.transport.sendMessage({
@@ -201,8 +250,90 @@ export function createPlanChangeNoticeService(options: {
         dashboard,
         cardUpdated: card !== null
       }),
-      replyToMessageId: card?.telegramMessageId ?? null
+      replyToMessageId: card
     })
+  }
+
+  /**
+   * Sends the new plan card to the payments topic, then shrinks the cards already out
+   * to the amounts they asked for. Null when no card went out: the caller then
+   * redraws the old cards instead.
+   */
+  async function postReplacement(input: {
+    target: { householdId: string; telegramChatId: string; locale: BotLocale }
+    threadId: string
+    period: string
+    dashboard: FinanceDashboard
+    cards: Parameters<LivePaymentCardService['freeze']>[0]['cards']
+    frozen: Parameters<LivePaymentCardService['freeze']>[0]['plan']
+  }): Promise<string | null> {
+    const cardService = options.livePaymentCardService
+    const sendBillCard = options.transport.sendBillCard
+    if (!cardService || !sendBillCard) return null
+    const replacement = (messageId: string) => ({
+      chatId: input.target.telegramChatId,
+      threadId: input.threadId,
+      messageId
+    })
+    let messageId: string
+    try {
+      const sent = await sendBillCard({
+        chatId: input.target.telegramChatId,
+        threadId: input.threadId,
+        locale: input.target.locale,
+        period: input.period,
+        dashboard: input.dashboard
+      })
+      if (!sent) return null
+      messageId = sent.messageId
+    } catch (error) {
+      options.logger?.warn(
+        {
+          event: 'plan_change_notice.replacement_failed',
+          householdId: input.target.householdId,
+          error
+        },
+        'Could not post the new utilities card after a plan change'
+      )
+      return null
+    }
+    // The card is out: from here a failure is logged, and the notice still replies to it.
+    try {
+      // The old cards first: registering the new one would freeze them with the new amounts.
+      await cardService.freeze({
+        cards: input.cards,
+        plan: input.frozen,
+        replacement: replacement(messageId)
+      })
+    } catch (error) {
+      options.logger?.warn(
+        { event: 'plan_change_notice.freeze_failed', householdId: input.target.householdId, error },
+        'Could not shrink the old utilities cards after a plan change'
+      )
+    }
+    try {
+      await cardService.register({
+        householdId: input.target.householdId,
+        kind: 'utilities',
+        period: input.period,
+        surface: 'bill-photo',
+        locale: input.target.locale,
+        telegramChatId: input.target.telegramChatId,
+        telegramThreadId: input.threadId,
+        telegramMessageId: messageId,
+        dashboard: input.dashboard
+      })
+    } catch (error) {
+      options.logger?.warn(
+        {
+          event: 'plan_change_notice.register_failed',
+          householdId: input.target.householdId,
+          error
+        },
+        'The new utilities card went out, but will not be redrawn'
+      )
+    }
+    return messageId
   }
 
   async function run() {

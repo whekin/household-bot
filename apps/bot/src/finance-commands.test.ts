@@ -1801,6 +1801,7 @@ describe('createFinanceCommandsService', () => {
     }
     const registeredCards: Parameters<LivePaymentCardService['register']>[0][] = []
     const livePaymentCardService: LivePaymentCardService = {
+      freeze: async () => {},
       register: async (input) => {
         registeredCards.push(input)
       },

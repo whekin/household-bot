@@ -1680,7 +1680,8 @@ export function createFinanceCommandsService(options: {
                 sentPhoto.message_thread_id !== undefined
                   ? sentPhoto.message_thread_id.toString()
                   : null,
-              telegramMessageId: sentPhoto.message_id.toString()
+              telegramMessageId: sentPhoto.message_id.toString(),
+              dashboard
             })
           }
           return
@@ -1723,7 +1724,8 @@ export function createFinanceCommandsService(options: {
               'message_thread_id' in sentBill && sentBill.message_thread_id !== undefined
                 ? sentBill.message_thread_id.toString()
                 : null,
-            telegramMessageId: sentBill.message_id.toString()
+            telegramMessageId: sentBill.message_id.toString(),
+            dashboard
           })
         }
         return

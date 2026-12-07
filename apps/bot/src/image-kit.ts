@@ -174,10 +174,13 @@ export function memberRow(
     chips?: readonly SatoriNode[]
     detail?: string | null
     note?: string | null
+    /** Greyed out: a figure kept for reference, no longer current. */
+    muted?: boolean
   },
   first = false
 ): SatoriNode {
-  const statusColor = input.status ? toneColors[input.status.tone].solid : palette.text
+  const ink = input.muted ? palette.muted : palette.text
+  const statusColor = input.status ? toneColors[input.status.tone].solid : ink
   return div(
     {
       flexDirection: 'column',
@@ -188,7 +191,7 @@ export function memberRow(
     },
     [
       div({ alignItems: 'baseline' }, [
-        grow(input.name, type.amount - 1, { fontWeight: 600, paddingRight: 8 }),
+        grow(input.name, type.amount - 1, { fontWeight: 600, paddingRight: 8, color: ink }),
         ...(input.status
           ? [
               text(input.status.label, type.detail, {
@@ -201,7 +204,7 @@ export function memberRow(
         text(input.amount, type.amount, {
           fontWeight: 600,
           flexShrink: 0,
-          color: input.status?.tone === 'buys' ? statusColor : palette.text
+          color: input.status?.tone === 'buys' ? statusColor : ink
         })
       ]),
       ...(input.chips && input.chips.length > 0

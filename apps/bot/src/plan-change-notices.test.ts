@@ -55,10 +55,17 @@ function setup(
     dashboardFails?: boolean
     failFirstBuilds?: number
     onBuild?: () => void
+    /** The transport can post a new plan card. */
+    repost?: boolean
+    /** A /bill card sent after the newest plan was drawn. */
+    freshCard?: boolean
+    registerFails?: boolean
   } = {}
 ) {
   const sent: { text: string; replyToMessageId: string | null }[] = []
   const refreshed: string[] = []
+  const frozen: { messageIds: string[]; amounts: string[]; replacement: string | null }[] = []
+  const registered: string[] = []
   let builds = 0
   const service = createPlanChangeNoticeService({
     householdConfigurationRepository: {
@@ -118,6 +125,17 @@ function setup(
       }
     }),
     livePaymentCardService: {
+      async freeze(input) {
+        frozen.push({
+          messageIds: input.cards.map((card) => card.telegramMessageId),
+          amounts: input.plan.members.map((member) => `${member.name} ${member.amountMinor}`),
+          replacement: input.replacement?.messageId ?? null
+        })
+      },
+      async register(input) {
+        if (options.registerFails) throw new Error('db down')
+        registered.push(input.telegramMessageId)
+      },
       refresh: async (input) => {
         refreshed.push(input.period)
         if (options.refreshFails) throw new Error('telegram down')
@@ -130,21 +148,44 @@ function setup(
           ? []
           : ([
               {
+                surface: 'bill-photo',
                 telegramChatId: '-100',
                 telegramThreadId: '136',
                 telegramMessageId: '777',
+                createdAt: Temporal.Instant.from('2026-12-06T10:00:00Z'),
                 updatedAt: Temporal.Instant.from('2026-12-06T10:00:00Z')
+              },
+              ...(options.freshCard
+                ? [
+                    {
+                      surface: 'bill-photo',
+                      telegramChatId: '-100',
+                      telegramThreadId: '136',
+                      telegramMessageId: '800',
+                      createdAt: Temporal.Instant.from('2026-12-07T09:30:00Z'),
+                      updatedAt: Temporal.Instant.from('2026-12-07T09:30:00Z')
+                    }
+                  ]
+                : []),
+              {
+                surface: 'instruction',
+                telegramChatId: '-100',
+                telegramThreadId: '136',
+                telegramMessageId: '700',
+                createdAt: Temporal.Instant.from('2026-12-06T09:00:00Z'),
+                updatedAt: Temporal.Instant.from('2026-12-06T09:00:00Z')
               }
             ] as never)
     },
     transport: {
       async sendMessage(input) {
         sent.push({ text: input.text, replyToMessageId: input.replyToMessageId })
-      }
+      },
+      ...(options.repost ? { sendBillCard: async () => ({ messageId: '888' }) } : {})
     },
     now: () => clock.now
   })
-  return { service, sent, refreshed, builds: () => builds }
+  return { service, sent, refreshed, frozen, registered, builds: () => builds }
 }
 
 describe('plan change notices', () => {
@@ -187,6 +228,64 @@ describe('plan change notices', () => {
       ].join('\n')
     )
     expect(f.refreshed).toEqual(['2026-12'])
+  })
+
+  test('when amounts moved, old cards keep the old amounts and a new card takes the notice', async () => {
+    const plans = [
+      plan(3, { alisa: 12296n, dima: 14439n, stas: 236n }, { announcedAt: '2026-12-06T22:40:00Z' }),
+      plan(4, { alisa: 11871n, dima: 13164n, stas: 236n }, { purchaseIds: ['food'] })
+    ]
+    const f = setup(plans, { repost: true })
+    await f.service.tick()
+    expect(f.frozen).toEqual([
+      {
+        messageIds: ['777'],
+        amounts: ['Алиса 12296', 'Дима 14439', 'Стас 236'],
+        replacement: '888'
+      }
+    ])
+    expect(f.registered).toEqual(['888'])
+    // The payment instruction is no plan card: it is still redrawn.
+    expect(f.refreshed).toEqual(['2026-12'])
+    expect(f.sent).toHaveLength(1)
+    expect(f.sent[0]!.replyToMessageId).toBe('888')
+  })
+
+  test('a card sent since the change already shows it: it takes the notice, nothing is posted', async () => {
+    const plans = [
+      plan(3, { alisa: 12296n }, { announcedAt: '2026-12-06T22:40:00Z' }),
+      plan(4, { alisa: 11871n }, { purchaseIds: ['food'] })
+    ]
+    const f = setup(plans, { repost: true, freshCard: true })
+    await f.service.tick()
+    expect(f.frozen).toEqual([])
+    expect(f.registered).toEqual([])
+    expect(f.refreshed).toEqual(['2026-12'])
+    expect(f.sent).toHaveLength(1)
+  })
+
+  test('a new card that went out still takes the notice when registering it fails', async () => {
+    const plans = [
+      plan(3, { alisa: 12296n }, { announcedAt: '2026-12-06T22:40:00Z' }),
+      plan(4, { alisa: 11871n }, { purchaseIds: ['food'] })
+    ]
+    const f = setup(plans, { repost: true, registerFails: true })
+    await f.service.tick()
+    expect(f.frozen.map((entry) => entry.messageIds)).toEqual([['777']])
+    expect(f.sent.map((entry) => entry.replyToMessageId)).toEqual(['888'])
+  })
+
+  test('a redraw that moves nobody keeps the cards live even when it could post one', async () => {
+    const plans = [
+      plan(3, { alisa: 12296n }, { announcedAt: '2026-12-06T22:40:00Z' }),
+      plan(4, { alisa: 12296n }, { purchaseIds: ['food'] })
+    ]
+    const f = setup(plans, { repost: true })
+    await f.service.tick()
+    expect(f.frozen).toEqual([])
+    expect(f.registered).toEqual([])
+    expect(f.refreshed).toEqual(['2026-12'])
+    expect(f.sent).toEqual([])
   })
 
   test('a contribution is named as one, not counted as a purchase', async () => {

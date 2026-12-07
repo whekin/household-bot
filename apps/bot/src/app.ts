@@ -103,6 +103,7 @@ import { createLivePaymentCardService } from './live-payment-cards'
 import { createBotWebhookServer } from './server'
 import { createOpsAlerter } from './ops-alerts'
 import { createOverdueDigestService } from './overdue-digest'
+import { buildBillPhotoContent } from './bill-photo'
 import { createPlanChangeNoticeService } from './plan-change-notices'
 import { renderOverdueDigestImage } from './overdue-digest-image'
 import { createTelegramTransport } from './runtime/telegram-transport'
@@ -470,6 +471,27 @@ export async function createBotRuntimeApp(): Promise<BotRuntimeApp> {
                     }
                   : {})
               })
+            },
+            async sendBillCard(input) {
+              const photo = await buildBillPhotoContent({
+                locale: input.locale,
+                period: input.period,
+                dashboard: input.dashboard,
+                ...(runtime.miniAppUrl ? { miniAppUrl: runtime.miniAppUrl } : {}),
+                ...(bot.botInfo?.username ? { botUsername: bot.botInfo.username } : {})
+              })
+              if (!photo) return null
+              const sent = await bot.api.sendPhoto(
+                input.chatId,
+                new InputFile(photo.photo, 'bill.png'),
+                {
+                  caption: photo.caption,
+                  parse_mode: photo.parseMode,
+                  message_thread_id: Number(input.threadId),
+                  ...(photo.replyMarkup ? { reply_markup: photo.replyMarkup } : {})
+                }
+              )
+              return { messageId: sent.message_id.toString() }
             }
           },
           logger: getLogger('plan-change-notice')
