@@ -64,7 +64,7 @@ Boundary rules:
 - After push: record branch/commit and validation status in OMX state/notepad or the relevant PR
 - After merge to `main`: mark the OMX goal complete unless the user says otherwise
 - Treat removal of fresh legacy code and config as normal pre-1.0 cleanup, not as a risky exception
-- Run Codex review before merge (`codex review --base origin/main`)
+- Before merge, review the change with the sol loop (`review-loop` skill), not `codex review`
 
 ## Commit conventions
 
