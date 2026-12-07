@@ -99,7 +99,21 @@ function setup(
           ledger: [
             { id: 'food', kind: 'purchase', title: 'Корм для обезьяны', actorDisplayName: 'Дима' },
             { id: 'cash', kind: 'transfer', title: 'Перевод', actorDisplayName: 'Ион' }
-          ]
+          ],
+          balanceMovements: [
+            ['stas', 3000n],
+            ['alisa', -1500n],
+            ['dima', -1500n]
+          ].map(([memberId, amountMinor]) => ({
+            memberId,
+            period: '2026-12',
+            kind: 'contribution',
+            sourceId: 'gift',
+            title: 'газ',
+            byMemberId: 'stas',
+            sourceAmountMinor: 3000n,
+            amountMinor
+          }))
         } as never
       }
     }),
@@ -173,6 +187,39 @@ describe('plan change notices', () => {
       ].join('\n')
     )
     expect(f.refreshed).toEqual(['2026-12'])
+  })
+
+  test('a contribution is named as one, not counted as a purchase', async () => {
+    const plans = [
+      plan(3, { alisa: 12296n, dima: 14439n, stas: 236n }, { announcedAt: '2026-12-06T22:40:00Z' }),
+      plan(
+        4,
+        { alisa: 10796n, dima: 12939n, stas: 3236n },
+        { purchaseIds: ['contribution:gift'], createdAt: '2026-12-07T09:00:00Z' }
+      )
+    ]
+    clock.now = Temporal.Instant.from('2026-12-07T10:00:00Z')
+    const f = setup(plans)
+    await f.service.tick()
+    expect(f.sent[0]!.text.split('\n').slice(0, 2)).toEqual([
+      '<b>🔄 Коммуналка за декабрь пересчитана</b>',
+      'Стас — взнос 30 ₾ (газ), у остальных сумма меньше'
+    ])
+  })
+
+  test('a contribution taken back is said so, not counted as a removed purchase', async () => {
+    const plans = [
+      plan(
+        4,
+        { alisa: 10796n, dima: 12939n, stas: 3236n },
+        { purchaseIds: ['contribution:old'], announcedAt: '2026-12-06T22:40:00Z' }
+      ),
+      plan(5, { alisa: 12296n, dima: 14439n, stas: 236n }, { createdAt: '2026-12-07T09:00:00Z' })
+    ]
+    clock.now = Temporal.Instant.from('2026-12-07T10:00:00Z')
+    const f = setup(plans)
+    await f.service.tick()
+    expect(f.sent[0]!.text.split('\n')[1]).toBe('Взнос отменён')
   })
 
   test('a redraw that moves nobody refreshes the card but says nothing', async () => {

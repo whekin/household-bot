@@ -130,7 +130,12 @@ describe('buildOverdueDigestMessage', () => {
       'ru'
     )
 
-    expect(message.imageView.members.map((member) => [member.name, member.detail])).toEqual([
+    expect(
+      message.imageView.members.map((member) => [
+        member.name,
+        member.detail?.replace(/\u00a0/g, ' ')
+      ])
+    ).toEqual([
       ['Алиса', 'Доля 100 ₾ + покупки 4 ₾ − перенос 1 ₾'],
       ['Борис', 'Доля 100 ₾ + покупки 20 ₾']
     ])
@@ -168,7 +173,7 @@ describe('buildOverdueDigestMessage', () => {
       'ru'
     )
 
-    expect(message.imageView.members[0]!.detail).toBe(
+    expect(message.imageView.members[0]!.detail?.replace(/\u00a0/g, ' ')).toBe(
       'Доля 100 ₾ + покупки 4 ₾ − перенос 1 ₾ · оплачено 53 ₾'
     )
   })

@@ -15,7 +15,7 @@ describe('bill picture', () => {
   test('adds every member up: share, this bill’s purchases and the carry give the amount', () => {
     const view = buildBillImageView({ dashboard: utilitiesDashboard(), locale: 'ru' })!
 
-    expect(view.columns).toEqual({ purchases: true, carry: true })
+    expect(view.columns).toEqual({ purchases: true, carry: true, contribution: false })
     expect(
       view.members.map((member) => [member.name, member.purchasesMinor, member.carryMinor])
     ).toEqual([
@@ -79,13 +79,50 @@ describe('bill picture', () => {
     expect(view.members[1]!.note).toBeNull()
   })
 
+  test('shows a contribution to this bill apart from what carries over', () => {
+    const source = utilitiesDashboard()
+    const contribution = (memberId: string, amountMinor: bigint) => ({
+      memberId,
+      period: '2026-12',
+      kind: 'contribution' as const,
+      sourceId: 'gas-gift',
+      title: 'газ',
+      amountMinor
+    })
+    const view = buildBillImageView({
+      dashboard: {
+        ...source,
+        balanceMovements: [
+          contribution('b', 600n),
+          contribution('a', -300n),
+          contribution('c', -300n)
+        ]
+      },
+      locale: 'ru'
+    })!
+
+    expect(view.columns.contribution).toBe(true)
+    expect(
+      view.members.map((member) => [
+        member.name,
+        member.contributionMinor,
+        member.carryMinor,
+        member.note
+      ])
+    ).toEqual([
+      ['Алиса', -300n, 200n, null],
+      ['Борис', 600n, -600n, null],
+      ['Вера', -300n, 400n, null]
+    ])
+  })
+
   test('leaves purchases out when they settle outside utilities', () => {
     const view = buildBillImageView({
       dashboard: utilitiesDashboard({ policy: 'separate' }),
       locale: 'ru'
     })!
 
-    expect(view.columns).toEqual({ purchases: false, carry: false })
+    expect(view.columns).toEqual({ purchases: false, carry: false, contribution: false })
     expect(view.purchases).toBeNull()
   })
 

@@ -1,13 +1,16 @@
 import type { FinanceBalanceMovement, FinanceDashboard } from './finance-command-service'
 
-/** One purchase, transfer or outside repayment as it moved one member's balance. */
+/** One purchase, transfer, outside repayment or contribution as it moved one member's balance. */
 export interface FinanceBalanceStatementItem {
-  kind: 'purchase' | 'transfer' | 'settled_outside'
+  kind: 'purchase' | 'transfer' | 'settled_outside' | 'contribution'
   sourceId: string | null
   title: string | null
   /** Plus raises what the member pays, minus lowers it. */
   amountMinor: bigint
-  /** The whole purchase, and who paid it, when the ledger still lists it. */
+  /**
+   * The whole purchase and who paid it, when the ledger still lists it; for a
+   * contribution, the whole contribution and who made it.
+   */
   purchaseAmountMinor: bigint | null
   payerMemberId: string | null
   payerDisplayName: string | null
@@ -23,6 +26,7 @@ export interface FinanceBalanceStatementMonth {
   purchasesMinor: bigint
   transfersMinor: bigint
   settledOutsideMinor: bigint
+  contributionsMinor: bigint
   /** The closed month's payment against the member's own base share. */
   settled: {
     kind: NonNullable<FinanceBalanceMovement['month']>['kind']
@@ -100,13 +104,15 @@ export function buildBalanceStatement(dashboard: FinanceDashboard): FinanceBalan
           .filter((movement) => movement.amountMinor !== 0n)
           .map((movement): FinanceBalanceStatementItem => {
             const entry = movement.sourceId ? ledgerById.get(movement.sourceId) : undefined
-            const payerMemberId = entry?.payerMemberId ?? entry?.memberId ?? null
+            const payerMemberId =
+              movement.byMemberId ?? entry?.payerMemberId ?? entry?.memberId ?? null
             return {
               kind: movement.kind,
               sourceId: movement.sourceId,
               title: movement.title,
               amountMinor: movement.amountMinor,
-              purchaseAmountMinor: entry?.displayAmount.amountMinor ?? null,
+              purchaseAmountMinor:
+                movement.sourceAmountMinor ?? entry?.displayAmount.amountMinor ?? null,
               payerMemberId,
               payerDisplayName: payerMemberId
                 ? (nameById.get(payerMemberId) ?? entry?.actorDisplayName ?? null)
@@ -126,6 +132,7 @@ export function buildBalanceStatement(dashboard: FinanceDashboard): FinanceBalan
           purchasesMinor: total('purchase'),
           transfersMinor: total('transfer'),
           settledOutsideMinor: total('settled_outside'),
+          contributionsMinor: total('contribution'),
           settled: settledMovement?.month
             ? { ...settledMovement.month, amountMinor: settledMovement.amountMinor }
             : null

@@ -1,3 +1,4 @@
+import type { ContributionRepository } from './contributions'
 import type { RepaymentRepository } from './repayments'
 import type { CurrencyCode, Instant, PaymentFundingContext } from '@household/domain'
 
@@ -313,7 +314,7 @@ export interface SettlementSnapshotRecord {
   lines: readonly SettlementSnapshotLineRecord[]
 }
 
-export interface FinanceRepository extends RepaymentRepository {
+export interface FinanceRepository extends RepaymentRepository, ContributionRepository {
   getMemberByTelegramUserId(telegramUserId: string): Promise<FinanceMemberRecord | null>
   listMembers(): Promise<readonly FinanceMemberRecord[]>
   listCycles(): Promise<readonly FinanceCycleRecord[]>

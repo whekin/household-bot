@@ -968,6 +968,38 @@ export const memberRepayments = pgTable(
   })
 )
 
+export const utilityContributions = pgTable(
+  'utility_contributions',
+  {
+    id: uuid('id').primaryKey(),
+    householdId: uuid('household_id')
+      .notNull()
+      .references(() => households.id, { onDelete: 'cascade' }),
+    memberId: uuid('member_id')
+      .notNull()
+      .references(() => members.id, { onDelete: 'restrict' }),
+    amountMinor: bigint('amount_minor', { mode: 'bigint' }).notNull(),
+    currency: text('currency').notNull(),
+    period: text('period').notNull(),
+    note: text('note'),
+    /** [{ memberId, amountMinor }]: how much each other member's amount goes down. */
+    shares: jsonb('shares').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull()
+  },
+  (table) => ({
+    householdIdx: index('utility_contributions_household_idx').on(
+      table.householdId,
+      table.createdAt
+    ),
+    amountCheck: check('utility_contributions_positive_amount', sql`${table.amountMinor} > 0`),
+    currencyCheck: check(
+      'utility_contributions_currency',
+      sql`${table.currency} in ('GEL', 'USD')`
+    ),
+    periodCheck: check('utility_contributions_period', sql`${table.period} ~ '^[0-9]{4}-[0-9]{2}$'`)
+  })
+)
+
 export const paymentPurchaseAllocations = pgTable(
   'payment_purchase_allocations',
   {

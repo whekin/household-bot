@@ -25,7 +25,7 @@ const column = { price: 44, each: 76 }
 
 function membersCard(view: BillImageView): SatoriNode {
   const t = billImageCopy[view.locale]
-  const explained = view.columns.purchases || view.columns.carry
+  const explained = view.columns.purchases || view.columns.carry || view.columns.contribution
   return card([
     ...view.members.map((member, index) =>
       memberRow(
@@ -44,6 +44,7 @@ function membersCard(view: BillImageView): SatoriNode {
                 currency: view.currency,
                 shareMinor: member.shareMinor,
                 purchasesMinor: member.purchasesMinor ?? 0n,
+                contributionMinor: member.contributionMinor,
                 carryMinor: member.carryMinor ?? 0n
               })
             : null,

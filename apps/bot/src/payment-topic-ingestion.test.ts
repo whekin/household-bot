@@ -158,6 +158,7 @@ function createFinanceService(): FinanceCommandService {
     capturePaymentFundingContext: async () => undefined,
     reconcilePaymentPurchaseAllocations: async () => {},
     repayments: { execute: async () => [] },
+    contributions: { execute: async () => ({ contributions: [], periods: [] }) },
     getMemberByTelegramUserId: async (telegramUserId) =>
       telegramUserId === '20002'
         ? {

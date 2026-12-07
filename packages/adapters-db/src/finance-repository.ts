@@ -22,6 +22,7 @@ import {
   parsePaymentFundingContext,
   type CurrencyCode
 } from '@household/domain'
+import { createContributionRepository } from './contribution-repository'
 import { createRepaymentRepository } from './repayment-repository'
 import { createUtilityBillImportRepository } from './utility-bill-import-repository'
 import { randomUUID } from 'node:crypto'
@@ -555,6 +556,7 @@ export function createDbFinanceRepository(
 
   const repository: FinanceRepository = {
     ...createRepaymentRepository(db, householdId),
+    ...createContributionRepository(db, householdId),
     async getMemberByTelegramUserId(telegramUserId) {
       const rows = await db
         .select({

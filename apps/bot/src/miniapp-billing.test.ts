@@ -15,6 +15,7 @@ import type {
 
 import {
   createMiniAppAddPaymentHandler,
+  createMiniAppContributionsHandler,
   createMiniAppRepaymentsHandler,
   createMiniAppAddPurchaseHandler,
   createMiniAppAddUtilityBillHandler,
@@ -378,6 +379,7 @@ function createFinanceServiceStub(): FinanceCommandService & {
     capturePaymentFundingContext: async () => undefined,
     reconcilePaymentPurchaseAllocations: async () => {},
     repayments: { execute: async () => [] },
+    contributions: { execute: async () => ({ contributions: [], periods: [] }) },
     getMemberByTelegramUserId: async () => null,
     listMembers: async () => [],
     listCycleHistory: async () => [],
@@ -2213,6 +2215,108 @@ describe('utility billing action handlers', () => {
     expect(response.status).toBe(200)
     expect(await response.json()).toMatchObject({ ok: true, applied: true })
     expect(calls).toEqual(['apply'])
+  })
+})
+
+describe('mini app contributions', () => {
+  test('adds as the signed-in member and names everyone in the reply', async () => {
+    const calls: unknown[] = []
+    const handler = createMiniAppContributionsHandler({
+      allowedOrigins: ['http://localhost:5173'],
+      botToken: 'test-bot-token',
+      onboardingService: createHouseholdOnboardingService({ repository: onboardingRepository() }),
+      financeServiceForHousehold: () => ({
+        ...createFinanceServiceStub(),
+        listMembers: async () =>
+          [
+            { id: 'member-123456', displayName: 'Стас' },
+            { id: 'member-2', displayName: 'Алиса' }
+          ] as never,
+        contributions: {
+          execute: async (actor, command) => {
+            calls.push({ actor, command })
+            return {
+              periods: ['2026-12', '2027-01'],
+              contributions: [
+                {
+                  id: '00000000-0000-4000-8000-0000000000c1',
+                  memberId: 'member-123456',
+                  amountMinor: 3000n,
+                  currency: 'GEL',
+                  period: '2026-12',
+                  note: 'газ',
+                  shares: [{ memberId: 'member-2', amountMinor: 3000n }],
+                  createdAt: '2026-12-07T12:00:00.000Z',
+                  canDelete: true
+                }
+              ]
+            }
+          }
+        }
+      })
+    })
+    const response = await handler.handler(
+      new Request('http://localhost/api/miniapp/contributions', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          initData: initData(),
+          action: 'add',
+          id: '00000000-0000-4000-8000-0000000000c1',
+          memberId: 'someone-else',
+          amountMajor: '30',
+          period: '2026-12',
+          note: 'газ'
+        })
+      })
+    )
+
+    expect(response.status).toBe(200)
+    expect(calls).toEqual([
+      {
+        actor: 'member-123456',
+        command: {
+          action: 'add',
+          id: '00000000-0000-4000-8000-0000000000c1',
+          amountMajor: '30',
+          period: '2026-12',
+          note: 'газ'
+        }
+      }
+    ])
+    expect(await response.json()).toMatchObject({
+      ok: true,
+      periods: ['2026-12', '2027-01'],
+      contributions: [
+        {
+          displayName: 'Стас',
+          amountMinor: '3000',
+          shares: [{ memberId: 'member-2', displayName: 'Алиса', amountMinor: '3000' }]
+        }
+      ]
+    })
+  })
+
+  test('refuses a malformed command before touching finance', async () => {
+    let executed = false
+    const handler = createMiniAppContributionsHandler({
+      allowedOrigins: [],
+      botToken: 'test-bot-token',
+      onboardingService: createHouseholdOnboardingService({ repository: onboardingRepository() }),
+      financeServiceForHousehold: () => {
+        executed = true
+        return createFinanceServiceStub()
+      }
+    })
+    const response = await handler.handler(
+      new Request('http://localhost/api/miniapp/contributions', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ initData: initData(), action: 'add', id: 'x', amountMajor: 30 })
+      })
+    )
+    expect(response.status).toBe(400)
+    expect(executed).toBe(false)
   })
 })
 

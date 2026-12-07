@@ -8,6 +8,7 @@ import type { BotLocale } from './i18n'
 
 const words = {
   ru: {
+    contribution: 'взнос',
     share: 'Доля',
     utilitiesShare: 'Коммуналка: доля',
     purchases: 'покупки',
@@ -15,6 +16,7 @@ const words = {
     paid: 'оплачено'
   },
   en: {
+    contribution: 'contribution',
     share: 'Share',
     utilitiesShare: 'Utilities: share',
     purchases: 'purchases',
@@ -28,6 +30,8 @@ export function formatAmountBreakdown(input: {
   currency: Parameters<typeof formatMoneyDisplay>[1]
   shareMinor: bigint
   purchasesMinor: bigint
+  /** One's own contribution (+) or the others' part of someone else's (−). */
+  contributionMinor?: bigint
   carryMinor: bigint
   /** Already paid toward the amount; left out when zero. */
   paidMinor?: bigint
@@ -35,12 +39,17 @@ export function formatAmountBreakdown(input: {
   named?: boolean
 }): string {
   const t = words[input.locale]
-  const money = (minor: bigint) => formatMoneyDisplay(minor, input.currency, input.locale)
+  const money = (minor: bigint) =>
+    formatMoneyDisplay(minor, input.currency, input.locale).replaceAll(' ', '\u00a0')
+  // Non-breaking inside a term, so a wrapped line never ends on a bare sign.
   const term = (label: string, minor: bigint) =>
-    minor === 0n ? [] : [`${minor < 0n ? '−' : '+'} ${label} ${money(minor < 0n ? -minor : minor)}`]
+    minor === 0n
+      ? []
+      : [`${minor < 0n ? '−' : '+'}\u00a0${label}\u00a0${money(minor < 0n ? -minor : minor)}`]
   const equation = [
     `${input.named ? t.utilitiesShare : t.share} ${money(input.shareMinor)}`,
     ...term(t.purchases, input.purchasesMinor),
+    ...term(t.contribution, input.contributionMinor ?? 0n),
     ...term(t.carry, input.carryMinor)
   ].join(' ')
   const paid = input.paidMinor ?? 0n

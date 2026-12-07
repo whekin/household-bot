@@ -36,6 +36,7 @@ export function serializeBalanceStatement(statement: FinanceBalanceStatement) {
         purchasesMajor: major(month.purchasesMinor),
         transfersMajor: major(month.transfersMinor),
         settledOutsideMajor: major(month.settledOutsideMinor),
+        contributionsMajor: major(month.contributionsMinor),
         settled: month.settled
           ? {
               kind: month.settled.kind,

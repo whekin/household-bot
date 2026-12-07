@@ -1,4 +1,9 @@
-import { RepaymentError, type RepaymentCommand } from '@household/application'
+import {
+  ContributionError,
+  RepaymentError,
+  type ContributionCommand,
+  type RepaymentCommand
+} from '@household/application'
 import type {
   AdHocNotificationService,
   FinanceCommandService,
@@ -2948,6 +2953,99 @@ export function createMiniAppRepaymentsHandler(options: {
       } catch (error) {
         if (
           error instanceof RepaymentError ||
+          error instanceof RangeError ||
+          error instanceof SyntaxError
+        )
+          return miniAppJsonResponse({ ok: false, error: error.message }, 400, origin)
+        const validation = toMiniAppClientValidationError(error)
+        if (validation) return miniAppJsonResponse({ ok: false, error: validation }, 400, origin)
+        return miniAppErrorResponse(error, origin)
+      }
+    }
+  }
+}
+
+/**
+ * Contributions: paying more of a bill by choice. Any active member lists them and
+ * adds their own; only the maker takes one back while its bill is open.
+ */
+export function createMiniAppContributionsHandler(options: {
+  allowedOrigins: readonly string[]
+  botToken: string
+  onboardingService: HouseholdOnboardingService
+  financeServiceForHousehold: (householdId: string) => FinanceCommandService
+}): { handler: (request: Request) => Promise<Response> } {
+  const sessionService = createMiniAppSessionService(options)
+  return {
+    handler: async (request) => {
+      const origin = allowedMiniAppOrigin(request, options.allowedOrigins)
+      if (request.method === 'OPTIONS') return miniAppJsonResponse({ ok: true }, 204, origin)
+      if (request.method !== 'POST')
+        return miniAppJsonResponse({ ok: false, error: 'Method Not Allowed' }, 405, origin)
+      try {
+        const auth = await authenticateMemberSession(
+          request.clone() as Request,
+          sessionService,
+          origin
+        )
+        if (auth instanceof Response) return auth
+        const body: unknown = await request.json()
+        if (!body || typeof body !== 'object' || Array.isArray(body))
+          throw new ContributionError('Invalid contribution command')
+        const payload = body as Record<string, unknown>
+        let command: ContributionCommand
+        if (payload.action === 'list') command = { action: 'list' }
+        else if (payload.action === 'delete' && typeof payload.id === 'string')
+          command = { action: 'delete', id: payload.id }
+        else if (
+          payload.action === 'add' &&
+          typeof payload.id === 'string' &&
+          typeof payload.amountMajor === 'string' &&
+          typeof payload.period === 'string' &&
+          (payload.note === undefined || payload.note === null || typeof payload.note === 'string')
+        )
+          command = {
+            action: 'add',
+            id: payload.id,
+            amountMajor: payload.amountMajor,
+            period: payload.period,
+            note: typeof payload.note === 'string' ? payload.note : null
+          }
+        else throw new ContributionError('Invalid contribution command')
+
+        const service = options.financeServiceForHousehold(auth.member.householdId)
+        const list = await service.contributions.execute(auth.member.id, command)
+        const members = await service.listMembers()
+        const nameOf = (memberId: string) =>
+          members.find((member) => member.id === memberId)?.displayName ?? '—'
+        return miniAppJsonResponse(
+          {
+            ok: true,
+            authorized: true,
+            periods: list.periods,
+            contributions: list.contributions.map((record) => ({
+              id: record.id,
+              memberId: record.memberId,
+              displayName: nameOf(record.memberId),
+              amountMinor: record.amountMinor.toString(),
+              currency: record.currency,
+              period: record.period,
+              note: record.note,
+              createdAt: record.createdAt,
+              canDelete: record.canDelete,
+              shares: record.shares.map((share) => ({
+                memberId: share.memberId,
+                displayName: nameOf(share.memberId),
+                amountMinor: share.amountMinor.toString()
+              }))
+            }))
+          },
+          200,
+          origin
+        )
+      } catch (error) {
+        if (
+          error instanceof ContributionError ||
           error instanceof RangeError ||
           error instanceof SyntaxError
         )

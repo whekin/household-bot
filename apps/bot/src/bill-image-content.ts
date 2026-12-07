@@ -16,6 +16,8 @@ export interface BillImageMember {
   shareMinor: bigint
   /** What this bill's purchases add (+) or take off (−); null when purchases go elsewhere. */
   purchasesMinor: bigint | null
+  /** Contributions to this bill: one's own (+) or the others' part of someone else's (−). */
+  contributionMinor: bigint
   /** The rest of the purchase balance, from before this bill; null when purchases go elsewhere. */
   carryMinor: bigint | null
   /** What the member pays toward this month's bills, paid or not. */
@@ -41,7 +43,7 @@ export interface BillImageView {
   title: string
   subtitle: string
   members: readonly BillImageMember[]
-  columns: { purchases: boolean; carry: boolean }
+  columns: { purchases: boolean; carry: boolean; contribution: boolean }
   purchases: {
     count: number
     totalMinor: bigint
@@ -130,14 +132,26 @@ export function buildBillImageView(input: {
     }
   })
 
+  const contributionById = new Map<string, bigint>()
+  for (const movement of dashboard.balanceMovements ?? []) {
+    if (movement.kind !== 'contribution' || movement.period !== dashboard.period) continue
+    contributionById.set(
+      movement.memberId,
+      (contributionById.get(movement.memberId) ?? 0n) + movement.amountMinor
+    )
+  }
+
   const members = plan.memberSummaries.map((summary): BillImageMember => {
     const member = memberById.get(summary.memberId)
     const shareMinor = member?.utilityShare.amountMinor ?? summary.fairShare.amountMinor
     const amountMinor = summary.vendorPaid.amountMinor + summary.assignedThisCycle.amountMinor
     const offsetMinor = member?.purchaseOffset.amountMinor ?? 0n
     const purchasesMinor = withPurchases ? (netById.get(summary.memberId) ?? 0n) : null
-    const carryMinor = purchasesMinor === null ? null : offsetMinor - purchasesMinor
-    const adds = shareMinor + (purchasesMinor ?? 0n) + (carryMinor ?? 0n) === amountMinor
+    const contributionMinor = withPurchases ? (contributionById.get(summary.memberId) ?? 0n) : 0n
+    const carryMinor =
+      purchasesMinor === null ? null : offsetMinor - purchasesMinor - contributionMinor
+    const adds =
+      shareMinor + (purchasesMinor ?? 0n) + contributionMinor + (carryMinor ?? 0n) === amountMinor
     // The plan routes whole bills and clamps at zero, and it may be locked before a
     // late change: then the row needs the same words the text card uses.
     const explanation =
@@ -157,6 +171,7 @@ export function buildBillImageView(input: {
       name: summary.displayName,
       shareMinor,
       purchasesMinor,
+      contributionMinor,
       carryMinor,
       amountMinor,
       status:
@@ -202,7 +217,8 @@ export function buildBillImageView(input: {
     members,
     columns: {
       purchases: members.some((member) => (member.purchasesMinor ?? 0n) !== 0n),
-      carry: members.some((member) => (member.carryMinor ?? 0n) !== 0n)
+      carry: members.some((member) => (member.carryMinor ?? 0n) !== 0n),
+      contribution: members.some((member) => member.contributionMinor !== 0n)
     },
     purchases:
       purchases.length === 0

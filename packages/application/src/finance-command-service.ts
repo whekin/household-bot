@@ -3,6 +3,7 @@ import {
   localDateInTimezone,
   resolveCycleExchangeRate
 } from './cycle-exchange-rate'
+import { CONTRIBUTION_PLAN_ID, createContributionService } from './contribution-service'
 import { createRepaymentService } from './repayment-service'
 import { netRepaymentObligations } from '@household/domain'
 import { createHash } from 'node:crypto'
@@ -443,12 +444,16 @@ export interface FinanceBalanceMovement {
    * purchase / transfer: a share in someone else's purchase (+) or what others owe
    * the payer (−). settled_outside: a purchase share paid back outside the bot.
    * month_settled: a closed month's payment against the member's own base share.
+   * contribution: paying more of a bill by choice (+), or the others' part of it (−).
    */
-  kind: 'purchase' | 'transfer' | 'settled_outside' | 'month_settled'
+  kind: 'purchase' | 'transfer' | 'settled_outside' | 'month_settled' | 'contribution'
   sourceId: string | null
   title: string | null
   /** When it happened, if not the purchase's own date (an outside repayment). */
   occurredAt?: string
+  /** A contribution's contributor and whole amount; purchases take these from the ledger. */
+  byMemberId?: string
+  sourceAmountMinor?: bigint
   amountMinor: bigint
   month?: {
     kind: FinancePaymentKind
@@ -3511,12 +3516,18 @@ async function buildFinanceDashboardOnce(
     presenceDays: memberPresenceDays,
     period: cycle.period
   })
-  const [purchases, utilityBills, paymentPurchaseAllocations, repayments] = await Promise.all([
-    dependencies.repository.listParsedPurchases(),
-    dependencies.repository.listUtilityBillsForCycle(cycle.id),
-    dependencies.repository.listPaymentPurchaseAllocations(),
-    dependencies.repository.listRepayments()
-  ])
+  const [purchases, utilityBills, paymentPurchaseAllocations, repayments, allContributions] =
+    await Promise.all([
+      dependencies.repository.listParsedPurchases(),
+      dependencies.repository.listUtilityBillsForCycle(cycle.id),
+      dependencies.repository.listPaymentPurchaseAllocations(),
+      dependencies.repository.listRepayments(),
+      dependencies.repository.listContributions()
+    ])
+  // A contribution to a later bill waits for that bill, like a purchase does.
+  const contributions = allContributions.filter(
+    (contribution) => contribution.period <= cycle.period
+  )
   // A direct transfer creates an equal reverse obligation. Net it against existing
   // shares below, before any future billing payment can allocate those shares.
   const allPurchases: SettlementReceivable[] = [
@@ -3807,6 +3818,23 @@ async function buildFinanceDashboardOnce(
     move({ ...common, memberId, amountMinor: -amountMinor })
     move({ ...common, memberId: payerMemberId, amountMinor })
   }
+  // A contribution raises the contributor's bill and lowers the others' by the split
+  // saved with it, so a later change in who lives here does not rewrite it.
+  for (const contribution of contributions) {
+    const common = {
+      period: contribution.period,
+      kind: 'contribution',
+      sourceId: contribution.id,
+      title: contribution.note,
+      occurredAt: contribution.createdAt,
+      byMemberId: contribution.memberId,
+      sourceAmountMinor: contribution.amountMinor
+    } as const
+    move({ ...common, memberId: contribution.memberId, amountMinor: contribution.amountMinor })
+    for (const share of contribution.shares) {
+      move({ ...common, memberId: share.memberId, amountMinor: -share.amountMinor })
+    }
+  }
 
   // Each member's balance is counted from money, not from per-purchase "settled"
   // marks: their shares in others' purchases minus what they bought for others, less
@@ -3916,12 +3944,14 @@ async function buildFinanceDashboardOnce(
       purchaseOffset: line.purchaseOffset
     })),
     convertedUtilityBills,
+    // Transfers and contributions ride along, so adding or removing one redraws the plan.
     purchaseIds: [
       ...new Set([
         ...currentCyclePurchaseIds,
         ...allPurchases
           .filter((purchase) => purchase.sourceKind === 'transfer')
-          .map((purchase) => purchase.id)
+          .map((purchase) => purchase.id),
+        ...contributions.map((contribution) => `${CONTRIBUTION_PLAN_ID}${contribution.id}`)
       ])
     ],
     ...(options.forcePlanRefresh && isOpenCycle ? { forceRecompute: true } : {}),
@@ -4418,6 +4448,7 @@ export interface FinanceCommandService {
   ): Promise<PaymentFundingContext | undefined>
   reconcilePaymentPurchaseAllocations(paymentId: string): Promise<void>
   repayments: ReturnType<typeof createRepaymentService>
+  contributions: ReturnType<typeof createContributionService>
   getMemberByTelegramUserId(telegramUserId: string): Promise<FinanceMemberRecord | null>
   listMembers(): Promise<readonly FinanceMemberRecord[]>
   listCycleHistory(): Promise<readonly FinanceCycleHistoryEntry[]>
@@ -5285,6 +5316,43 @@ export function createFinanceCommandService(
   const service: FinanceCommandService = {
     capturePaymentFundingContext,
     reconcilePaymentPurchaseAllocations,
+    contributions: createContributionService({
+      repository: rawDependencies.repository,
+      async context() {
+        operationCache.reset()
+        const [settings, members] = await Promise.all([
+          householdConfigurationRepository.getHouseholdBillingSettings(dependencies.householdId),
+          householdConfigurationRepository.listHouseholdMembers(dependencies.householdId)
+        ])
+        const cycle = await getDefaultOpenCycle(dependencies)
+        return {
+          currency: cycle?.currency ?? settings.settlementCurrency,
+          openPeriod: cycle?.period ?? null,
+          policy: settings.paymentBalanceAdjustmentPolicy ?? 'utilities',
+          members,
+          async openAmounts() {
+            if (!cycle) return null
+            const plan = (await buildFinanceDashboard(dependencies, cycle.period))
+              ?.utilityBillingPlan
+            if (!plan || plan.memberSummaries.length === 0) return null
+            return new Map(
+              plan.memberSummaries.map((summary) => [
+                summary.memberId,
+                summary.vendorPaid.amountMinor + summary.assignedThisCycle.amountMinor
+              ])
+            )
+          }
+        }
+      },
+      // Contributions only move amounts, so a locked or settled plan would keep the
+      // old ones: redraw it, counting what was already paid against it.
+      async changed() {
+        operationCache.reset()
+        const cycle = await getDefaultOpenCycle(dependencies)
+        if (cycle)
+          await buildFinanceDashboard(dependencies, cycle.period, { forcePlanRefresh: true })
+      }
+    }),
     repayments: createRepaymentService({
       repository: rawDependencies.repository,
       async context() {

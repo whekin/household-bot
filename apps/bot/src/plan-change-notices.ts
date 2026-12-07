@@ -1,3 +1,4 @@
+import { CONTRIBUTION_PLAN_ID } from '@household/application'
 import type { FinanceCommandService, FinanceDashboard } from '@household/application'
 import { formatMoneyDisplay, formatMonthDisplay, Temporal } from '@household/domain'
 import type { Logger } from '@household/observability'
@@ -250,6 +251,16 @@ function noticeText(input: {
     dashboard.ledger.find((entry) => entry.id === id && entry.kind === 'purchase') ?? null
   const isTransfer = (id: string) =>
     dashboard.ledger.some((entry) => entry.id === id && entry.kind === 'transfer')
+  // Contributions are not in the ledger: their ids carry a mark, and their movements
+  // carry who and how much.
+  const isContribution = (id: string) => id.startsWith(CONTRIBUTION_PLAN_ID)
+  const contributionOf = (id: string) =>
+    dashboard.balanceMovements?.find(
+      (movement) =>
+        movement.kind === 'contribution' &&
+        `${CONTRIBUTION_PLAN_ID}${movement.sourceId}` === id &&
+        movement.memberId === movement.byMemberId
+    ) ?? null
   const named = (ids: readonly string[]) => {
     const names = ids.flatMap((id) => {
       const entry = purchaseEntry(id)
@@ -265,9 +276,16 @@ function noticeText(input: {
 
   const beforeIds = new Set(input.announced.payload.purchaseIds)
   const afterIds = new Set(input.current.payload.purchaseIds)
-  const added = [...afterIds].filter((id) => !beforeIds.has(id) && !isTransfer(id))
+  const newIds = [...afterIds].filter((id) => !beforeIds.has(id) && !isTransfer(id))
+  const contributions = newIds.flatMap((id) => {
+    const movement = isContribution(id) ? contributionOf(id) : null
+    return movement ? [movement] : []
+  })
+  const added = newIds.filter((id) => !isContribution(id))
   // A removed purchase is gone from the ledger, so it can only be counted.
-  const removed = [...beforeIds].filter((id) => !afterIds.has(id) && !isTransfer(id))
+  const gone = [...beforeIds].filter((id) => !afterIds.has(id) && !isTransfer(id))
+  const removed = gone.filter((id) => !isContribution(id))
+  const cancelled = gone.filter(isContribution)
   const billTotals = (plan: Plan) =>
     [
       ...new Map(
@@ -277,7 +295,13 @@ function noticeText(input: {
       .toSorted(([left], [right]) => left.localeCompare(right))
       .join(';')
 
-  const causes: string[] = []
+  const causes: string[] = contributions.map((movement) =>
+    t.contribution(
+      nameOf(movement.memberId),
+      money(movement.sourceAmountMinor ?? movement.amountMinor),
+      movement.title
+    )
+  )
   if (added.length > 0) {
     const names = named(added)
     causes.push(
@@ -289,6 +313,7 @@ function noticeText(input: {
     )
   }
   if (removed.length > 0) causes.push(t.removedCount(removed.length))
+  if (cancelled.length > 0) causes.push(t.contributionCancelled(cancelled.length))
   if (billTotals(input.announced) !== billTotals(input.current)) causes.push(t.billsChanged)
   if (causes.length === 0) causes.push(t.otherChange)
 

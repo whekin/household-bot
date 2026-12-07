@@ -48,6 +48,7 @@ export interface UtilityBreakdown {
   currency: Money['currency']
   shareMinor: bigint
   purchasesMinor: bigint
+  contributionMinor: bigint
   carryMinor: bigint
   amountMinor: bigint
 }
@@ -159,6 +160,7 @@ function utilityBreakdowns(dashboard: FinanceDashboard): Map<string, UtilityBrea
       currency: dashboard.currency,
       shareMinor: member.shareMinor,
       purchasesMinor: member.purchasesMinor,
+      contributionMinor: member.contributionMinor,
       carryMinor: member.carryMinor,
       amountMinor: member.amountMinor
     })
@@ -229,6 +231,7 @@ function breakdownDetail(
     currency: breakdown.currency,
     shareMinor: breakdown.shareMinor,
     purchasesMinor: breakdown.purchasesMinor,
+    contributionMinor: breakdown.contributionMinor,
     carryMinor: breakdown.carryMinor,
     paidMinor: breakdown.amountMinor - part.amount.amountMinor,
     named: member.parts.length > 1

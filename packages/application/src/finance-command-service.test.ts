@@ -16,6 +16,7 @@ import type {
   SettlementSnapshotRecord
 } from '@household/ports'
 
+import { findBalanceInconsistencies } from './balance-invariants'
 import { buildBalanceStatement } from './balance-statement'
 import {
   createFinanceCommandService,
@@ -167,6 +168,22 @@ class FinanceRepositoryStub implements FinanceRepository {
     if (!record) return false
     record.status = next
     return true
+  }
+  contributions: import('@household/ports').UtilityContribution[] = []
+  async listContributions() {
+    return this.contributions
+  }
+  async addContribution(input: Omit<import('@household/ports').UtilityContribution, 'createdAt'>) {
+    const existing = this.contributions.find((record) => record.id === input.id)
+    if (existing) return existing
+    const record = { ...input, createdAt: '2026-03-20T00:00:00Z' }
+    this.contributions.push(record)
+    return record
+  }
+  async deleteContribution(id: string) {
+    const before = this.contributions.length
+    this.contributions = this.contributions.filter((record) => record.id !== id)
+    return this.contributions.length < before
   }
   async getMemberByTelegramUserId(): Promise<FinanceMemberRecord | null> {
     return this.member
@@ -1186,7 +1203,8 @@ describe('finance read budgets', () => {
     expect(calls.get('listPendingPaymentReconciliations')).toBe(1)
     expect(calls.get('getCycleByPeriod')).toBe(2)
     expect(calls.get('listCycles')).toBe(1)
-    expect([...calls.values()].reduce((sum, count) => sum + count, 0)).toBeLessThanOrEqual(15)
+    // 16: contributions are one more list the balance is counted from.
+    expect([...calls.values()].reduce((sum, count) => sum + count, 0)).toBeLessThanOrEqual(16)
   })
 
   test('rent-rule reads expire between dashboard operations', async () => {
@@ -8113,4 +8131,199 @@ test('a transfer counted now is not netted away by a purchase that waits for a l
       ?.outstandingByMember?.map((item) => [item.memberId, item.amount.amountMinor])
   expect(outstanding('00000000-0000-4000-8000-000000000009')).toEqual([['alice', 500n]])
   expect(outstanding('waiting')).toEqual([['bob', 500n]])
+})
+
+describe('contributions', () => {
+  function seedApril() {
+    const repository = new FinanceRepositoryStub()
+    seedPurchaseMutationFixture(repository)
+    const april: FinanceCycleRecord = { id: 'cycle-2026-04', period: '2026-04', currency: 'GEL' }
+    repository.cycles = [april]
+    repository.openCycleRecord = april
+    repository.cycleByPeriodRecord = april
+    repository.latestCycleRecord = april
+    repository.rentRule = { amountMinor: 0n, currency: 'GEL' }
+    repository.purchases = []
+    repository.utilityBills = [
+      {
+        id: 'gas',
+        billName: 'Gas',
+        amountMinor: 30000n,
+        currency: 'GEL',
+        createdByMemberId: 'alice',
+        createdAt: instantFromIso('2026-04-01T12:00:00.000Z')
+      }
+    ]
+    return repository
+  }
+  const id = '00000000-0000-4000-8000-0000000000c1'
+  const offsets = (dashboard: FinanceDashboard) =>
+    Object.fromEntries(dashboard.members.map((m) => [m.memberId, m.purchaseOffset.amountMinor]))
+  const planAmounts = (dashboard: FinanceDashboard) =>
+    Object.fromEntries(
+      dashboard.utilityBillingPlan!.memberSummaries.map((summary) => [
+        summary.memberId,
+        summary.vendorPaid.amountMinor + summary.assignedThisCycle.amountMinor
+      ])
+    )
+
+  test('raises the contributor’s bill and lowers the others’ by an even split', async () => {
+    const repository = seedApril()
+    const service = createService(repository)
+    expect(planAmounts((await service.generateDashboard('2026-04'))!)).toEqual({
+      alice: 10000n,
+      bob: 10000n,
+      carol: 10000n
+    })
+
+    const list = await service.contributions.execute('bob', {
+      action: 'add',
+      id,
+      amountMajor: '30.01',
+      period: '2026-04',
+      note: ' газ '
+    })
+    expect(list.periods).toEqual(['2026-04'])
+    expect(list.contributions).toMatchObject([
+      {
+        memberId: 'bob',
+        amountMinor: 3001n,
+        note: 'газ',
+        canDelete: true,
+        shares: [
+          { memberId: 'alice', amountMinor: 1501n },
+          { memberId: 'carol', amountMinor: 1500n }
+        ]
+      }
+    ])
+
+    const dashboard = (await service.generateDashboard('2026-04'))!
+    expect(offsets(dashboard)).toEqual({ alice: -1501n, bob: 3001n, carol: -1500n })
+    expect(planAmounts(dashboard)).toEqual({ alice: 8499n, bob: 13001n, carol: 8500n })
+    expect(findBalanceInconsistencies(dashboard)).toEqual([])
+    const bob = buildBalanceStatement(dashboard).members.find((m) => m.memberId === 'bob')!
+    expect(bob.months.at(-1)!.items).toEqual([
+      {
+        kind: 'contribution',
+        sourceId: id,
+        title: 'газ',
+        amountMinor: 3001n,
+        purchaseAmountMinor: 3001n,
+        payerMemberId: 'bob',
+        payerDisplayName: 'Bob',
+        occurredAt: '2026-03-20T00:00:00Z'
+      }
+    ])
+    expect(bob.months.at(-1)!.contributionsMinor).toBe(3001n)
+  })
+
+  test('redraws a plan already paid against, and only its maker takes it back', async () => {
+    const repository = seedApril()
+    repository.utilityBills = [
+      ...repository.utilityBills,
+      {
+        id: 'power',
+        billName: 'Power',
+        amountMinor: 30000n,
+        currency: 'GEL',
+        createdByMemberId: 'alice',
+        createdAt: instantFromIso('2026-04-01T12:01:00.000Z')
+      }
+    ]
+    const service = createService(repository)
+    const before = planAmounts((await service.generateDashboard('2026-04'))!)
+    const firstBill = (await service.generateDashboard('2026-04'))!.utilityBillingPlan!
+      .categories[0]!
+    await service.recordUtilityVendorPayment({
+      utilityBillId: firstBill.utilityBillId,
+      payerMemberId: firstBill.assignedMemberId!,
+      actorMemberId: firstBill.assignedMemberId!,
+      periodArg: '2026-04'
+    })
+    const paid = (await service.generateDashboard('2026-04'))!.utilityBillingPlan!.version
+
+    await service.contributions.execute('bob', {
+      action: 'add',
+      id,
+      amountMajor: '30',
+      period: '2026-04',
+      note: null
+    })
+    const after = (await service.generateDashboard('2026-04'))!
+    expect(after.utilityBillingPlan!.version).toBeGreaterThan(paid)
+    expect(planAmounts(after)).toEqual({
+      alice: before.alice! - 1500n,
+      bob: before.bob! + 3000n,
+      carol: before.carol! - 1500n
+    })
+    expect(findBalanceInconsistencies(after)).toEqual([])
+
+    await expect(service.contributions.execute('alice', { action: 'delete', id })).rejects.toThrow(
+      'Only the member who made it can take it back'
+    )
+    const list = await service.contributions.execute('bob', { action: 'delete', id })
+    expect(list.contributions).toEqual([])
+    expect(planAmounts((await service.generateDashboard('2026-04'))!)).toEqual(before)
+  })
+
+  test('a retry returns the saved contribution as it was, even after the household changed', async () => {
+    const repository = seedApril()
+    const service = createService(repository)
+    const add = () =>
+      service.contributions.execute('bob', {
+        action: 'add',
+        id,
+        amountMajor: '30',
+        period: '2026-04',
+        note: 'газ'
+      })
+    await add()
+    repository.members = repository.members.filter((member) => member.id !== 'carol')
+    const retried = await add()
+    expect(retried.contributions).toHaveLength(1)
+    expect(retried.contributions[0]!.shares).toEqual([
+      { memberId: 'alice', amountMinor: 1500n },
+      { memberId: 'carol', amountMinor: 1500n }
+    ])
+    await expect(
+      service.contributions.execute('bob', {
+        action: 'add',
+        id,
+        amountMajor: '31',
+        period: '2026-04',
+        note: 'газ'
+      })
+    ).rejects.toThrow('Contribution identifier already used')
+  })
+
+  test('refuses another bill, amounts that are not positive or more than the others pay', async () => {
+    const service = createService(seedApril())
+    const add = (period: string, amountMajor: string) =>
+      service.contributions.execute('bob', { action: 'add', id, amountMajor, period, note: null })
+    await expect(add('2026-03', '10')).rejects.toThrow('Choose the open bill')
+    await expect(add('2026-05', '10')).rejects.toThrow('Choose the open bill')
+    await expect(add('2026-04', '0')).rejects.toThrow('Amount must be positive')
+    // Each of the two others pays 100; a 200.02 contribution would take them below zero.
+    await expect(add('2026-04', '200.02')).rejects.toThrow(
+      'That is more than the others pay in this bill'
+    )
+    expect((await add('2026-04', '200')).contributions).toHaveLength(1)
+  })
+
+  test('refuses when purchases do not adjust utilities', async () => {
+    const repository = seedApril()
+    repository.billingSettingsOverride = { paymentBalanceAdjustmentPolicy: 'separate' }
+    const service = createService(repository)
+    const list = await service.contributions.execute('bob', { action: 'list' })
+    expect(list.periods).toEqual([])
+    await expect(
+      service.contributions.execute('bob', {
+        action: 'add',
+        id,
+        amountMajor: '10',
+        period: '2026-04',
+        note: null
+      })
+    ).rejects.toThrow('Contributions need purchases to adjust utilities')
+  })
 })

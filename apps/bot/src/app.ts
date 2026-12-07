@@ -55,6 +55,7 @@ import { createMiniAppDashboardHandler } from './miniapp-dashboard'
 import { withMiniAppTiming } from './miniapp-timing'
 import {
   createMiniAppAddPaymentHandler,
+  createMiniAppContributionsHandler,
   createMiniAppRepaymentsHandler,
   createMiniAppAddPurchaseHandler,
   createMiniAppAddUtilityBillHandler,
@@ -1185,6 +1186,14 @@ export async function createBotRuntimeApp(): Promise<BotRuntimeApp> {
         : undefined,
     miniAppRepayments: householdOnboardingService
       ? createMiniAppRepaymentsHandler({
+          allowedOrigins: runtime.miniAppAllowedOrigins,
+          botToken: runtime.telegramBotToken,
+          onboardingService: householdOnboardingService,
+          financeServiceForHousehold
+        })
+      : undefined,
+    miniAppContributions: householdOnboardingService
+      ? createMiniAppContributionsHandler({
           allowedOrigins: runtime.miniAppAllowedOrigins,
           botToken: runtime.telegramBotToken,
           onboardingService: householdOnboardingService,

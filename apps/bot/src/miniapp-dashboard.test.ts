@@ -32,6 +32,11 @@ function repository(
 
   return {
     listRepayments: async () => [],
+    listContributions: async () => [],
+    addContribution: async () => {
+      throw new Error('not used')
+    },
+    deleteContribution: async () => false,
     addRepayment: async (input) => ({ ...input, createdAt: '2026-09-15T00:00:00Z' }),
     transitionRepayment: async () => false,
     getMemberByTelegramUserId: async () => member,

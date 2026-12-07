@@ -13,6 +13,11 @@ const ru = {
     `${pluralRu(count, ['Добавлена', 'Добавлено', 'Добавлено'])} ${count} ${pluralRu(count, ['покупка', 'покупки', 'покупок'])}`,
   removedCount: (count: number) =>
     `${pluralRu(count, ['Убрана', 'Убрано', 'Убрано'])} ${count} ${pluralRu(count, ['покупка', 'покупки', 'покупок'])}`,
+  // No verb and no case ending: names do not decline, and «внёс» would need a gender.
+  contribution: (name: string, amount: string, note: string | null) =>
+    `${name} — взнос ${amount}${note ? ` (${note})` : ''}, у остальных сумма меньше`,
+  contributionCancelled: (count: number) =>
+    count === 1 ? 'Взнос отменён' : `Отменено взносов: ${count}`,
   billsChanged: 'Изменились счета',
   otherChange: 'Изменились доли в покупках или пришла оплата',
   untitledPurchase: 'без названия',
@@ -28,6 +33,10 @@ const en: typeof ru = {
   addedPurchases: (names) => `New purchases: ${names}`,
   addedCount: (count) => `${count} ${count === 1 ? 'purchase' : 'purchases'} added`,
   removedCount: (count) => `${count} ${count === 1 ? 'purchase' : 'purchases'} removed`,
+  contribution: (name, amount, note) =>
+    `Contribution from ${name}: ${amount}${note ? ` (${note})` : ''}, the others pay less`,
+  contributionCancelled: (count) =>
+    count === 1 ? 'A contribution was taken back' : `${count} contributions taken back`,
   billsChanged: 'Bills changed',
   otherChange: 'Purchase shares changed or a payment came in',
   untitledPurchase: 'untitled',
