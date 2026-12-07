@@ -660,13 +660,12 @@ describe('registerHouseholdSetupCommands', () => {
         { text: '🔎 Details', callback_data: 'home:my_bill_full' }
       ],
       [
-        { text: '🧹 Chores', callback_data: 'home:routines' },
         {
           text: '📱 App',
           web_app: { url: 'https://miniapp.example.app/?bot=household_test_bot' }
-        }
-      ],
-      [{ text: '❔ Help', callback_data: 'home:help' }]
+        },
+        { text: '❔ Help', callback_data: 'home:help' }
+      ]
     ])
   })
 
@@ -731,10 +730,9 @@ describe('registerHouseholdSetupCommands', () => {
         { text: '🔎 Details', callback_data: 'home:my_bill_full' }
       ],
       [
-        { text: '🧹 Chores', callback_data: 'home:routines' },
-        { text: '🕶 Anonymous', callback_data: 'home:feedback' }
-      ],
-      [{ text: '❔ Help', callback_data: 'home:help' }]
+        { text: '🕶 Anonymous', callback_data: 'home:feedback' },
+        { text: '❔ Help', callback_data: 'home:help' }
+      ]
     ])
     expect(JSON.stringify(payload?.reply_markup)).not.toContain('📱')
   })
@@ -873,7 +871,6 @@ describe('registerHouseholdSetupCommands', () => {
       (calls.find((call) => call.method === 'sendMessage')?.payload as { text?: string })?.text
     ).toBe('🏠 <b>Household menu</b>\nBills, payments and purchases — all in one place.')
     expect(JSON.stringify(payload?.reply_markup)).not.toContain('home:feedback')
-    expect(JSON.stringify(payload?.reply_markup)).not.toContain('home:routines')
   })
 
   test('offers an Open mini app button after a DM join request', async () => {

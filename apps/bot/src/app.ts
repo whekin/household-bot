@@ -1,4 +1,4 @@
-import { createRoutineRuntime } from './routine-runtime'
+import { createChoreRuntime } from './chores'
 import { InputFile, webhookCallback } from 'grammy'
 
 import {
@@ -115,7 +115,7 @@ import { syncTelegramCommandMenu } from './telegram-commands'
 
 export interface BotRuntimeApp {
   readonly fetch: (request: Request) => Promise<Response>
-  readonly runRoutineTick: () => Promise<void>
+  readonly runBackgroundTick: () => Promise<void>
   readonly shutdown: () => Promise<void>
   readonly runtime: BotRuntimeConfig
 }
@@ -227,20 +227,40 @@ export async function createBotRuntimeApp(): Promise<BotRuntimeApp> {
         repository: householdConfigurationRepositoryClient.repository
       })
     : null
-  const routineRuntime =
-    repositoryClients.routines &&
-    householdConfigurationRepositoryClient &&
-    householdOnboardingService
-      ? createRoutineRuntime({
-          bot,
-          repository: repositoryClients.routines.repository,
+  const choreRuntime =
+    repositoryClients.chores && householdConfigurationRepositoryClient
+      ? createChoreRuntime({
+          repository: repositoryClients.chores.repository,
           households: householdConfigurationRepositoryClient.repository,
-          onboardingService: householdOnboardingService,
-          botToken: runtime.telegramBotToken,
-          allowedOrigins: runtime.miniAppAllowedOrigins,
-          report: (event, error) => logger.warn({ event, error }, 'Routine operation failed')
+          transport: {
+            async send(input) {
+              const sent = await bot.api.sendMessage(input.chatId, input.text, {
+                parse_mode: 'HTML',
+                reply_markup: input.replyMarkup,
+                link_preview_options: { is_disabled: true },
+                ...(input.threadId ? { message_thread_id: Number(input.threadId) } : {})
+              })
+              return { messageId: sent.message_id.toString() }
+            },
+            async edit(input) {
+              await bot.api.editMessageText(input.chatId, Number(input.messageId), input.text, {
+                parse_mode: 'HTML',
+                link_preview_options: { is_disabled: true }
+              })
+            },
+            async clearButtons(input) {
+              await bot.api.editMessageReplyMarkup(input.chatId, Number(input.messageId), {
+                reply_markup: { inline_keyboard: [] }
+              })
+            },
+            async remove(input) {
+              await bot.api.deleteMessage(input.chatId, Number(input.messageId))
+            }
+          },
+          logger: getLogger('chores')
         })
       : null
+  choreRuntime?.register(bot)
   const scheduledDispatchRuntime = createScheduledDispatchRuntime({
     runtime,
     repository: scheduledDispatchRepositoryClient?.repository ?? null,
@@ -400,7 +420,7 @@ export async function createBotRuntimeApp(): Promise<BotRuntimeApp> {
       })
     : null
   // Each job runs on its own: the reminders scanned after these must go out even
-  // when a routine or the purchase sweep throws.
+  // when the chores or the purchase sweep throw.
   const backgroundLogger = getLogger('scheduler')
   const runIsolatedJob = async (job: string, run: (() => Promise<unknown>) | undefined) => {
     if (!run) return
@@ -519,10 +539,7 @@ export async function createBotRuntimeApp(): Promise<BotRuntimeApp> {
         builtInRemindersReconciled = true
       })
     }
-    await runIsolatedJob(
-      'routines',
-      routineRuntime ? () => routineRuntime.delivery.tick() : undefined
-    )
+    await runIsolatedJob('chores', choreRuntime ? () => choreRuntime.tick() : undefined)
     await runIsolatedJob(
       'purchase_auto_confirm',
       purchaseAutoConfirmSweeper ? () => purchaseAutoConfirmSweeper.sweep() : undefined
@@ -651,7 +668,6 @@ export async function createBotRuntimeApp(): Promise<BotRuntimeApp> {
   if (householdConfigurationRepositoryClient) {
     registerHouseholdSetupCommands({
       bot,
-      ...(routineRuntime ? { routineBindButtons: routineRuntime.bindButtons } : {}),
       householdSetupService: createHouseholdSetupService(
         householdConfigurationRepositoryClient.repository,
         scheduledDispatchService ?? undefined
@@ -852,7 +868,14 @@ export async function createBotRuntimeApp(): Promise<BotRuntimeApp> {
   }
 
   const server = createBotWebhookServer({
-    miniAppRoutines: routineRuntime?.handler,
+    miniAppChores:
+      choreRuntime && householdOnboardingService
+        ? choreRuntime.miniAppHandler({
+            botToken: runtime.telegramBotToken,
+            onboardingService: householdOnboardingService,
+            allowedOrigins: runtime.miniAppAllowedOrigins
+          })
+        : undefined,
     webhookPath: runtime.telegramWebhookPath,
     webhookSecret: runtime.telegramWebhookSecret,
     webhookHandler,
@@ -1453,16 +1476,14 @@ export async function createBotRuntimeApp(): Promise<BotRuntimeApp> {
     )
   }
 
-  if (routineRuntime && !runtime.scheduledDispatch) {
+  // Without a scheduler (local development) nothing else drives the background tick,
+  // and chores would never be posted.
+  if (choreRuntime && !runtime.scheduledDispatch) {
     let stopped = false
     let timer: ReturnType<typeof setTimeout>
     const tick = async () => {
-      try {
-        await routineRuntime.delivery.tick()
-      } catch (error) {
-        logger.warn({ error }, 'Routine tick failed')
-      }
-      if (!stopped) timer = setTimeout(() => void tick(), 30_000)
+      await runIsolatedJob('chores', () => choreRuntime.tick())
+      if (!stopped) timer = setTimeout(() => void tick(), 60_000)
     }
     timer = setTimeout(() => void tick(), 1000)
     shutdownTasks.push(async () => {
@@ -1500,9 +1521,7 @@ export async function createBotRuntimeApp(): Promise<BotRuntimeApp> {
         : result
     },
     runtime,
-    runRoutineTick: async () => {
-      await runBackgroundTick()
-    },
+    runBackgroundTick,
     shutdown: async () => {
       await Promise.allSettled(shutdownTasks.map((close) => close()))
     }

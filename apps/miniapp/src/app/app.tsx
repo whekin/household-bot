@@ -59,8 +59,8 @@ const StatementView = lazy(() =>
 const ChipInSheet = lazy(() =>
   import('@/features/chip-in/chip-in-sheet').then((module) => ({ default: module.ChipInSheet }))
 )
-const RoutinesView = lazy(() =>
-  import('@/features/routines/routines-view').then((module) => ({ default: module.RoutinesView }))
+const ChoresView = lazy(() =>
+  import('@/features/chores/chores-view').then((module) => ({ default: module.ChoresView }))
 )
 
 function tabFromHash(): TabId {
@@ -103,21 +103,21 @@ function ViewLoadError({
 
 function DashboardContent({
   tab,
-  routinesOpen,
-  onCloseRoutines,
+  choresOpen,
+  onCloseChores,
   statement,
   onStatementChange
 }: {
   tab: TabId
-  routinesOpen: boolean
-  onCloseRoutines: () => void
+  choresOpen: boolean
+  onCloseChores: () => void
   statement: StatementRoute | null
   onStatementChange: (route: StatementRoute | null) => void
 }) {
   const { dashboard, error, adminError, refreshing, refresh } = useDashboard()
   const { copy } = useI18n()
 
-  if (!routinesOpen && ((error && !dashboard) || (!statement && tab !== 'home' && adminError))) {
+  if (!choresOpen && ((error && !dashboard) || (!statement && tab !== 'home' && adminError))) {
     return (
       <ViewLoadError
         title={copy.dashboardLoadErrorTitle}
@@ -127,7 +127,7 @@ function DashboardContent({
     )
   }
 
-  const view = routinesOpen ? 'routines' : statement ? 'statement' : tab
+  const view = choresOpen ? 'chores' : statement ? 'statement' : tab
   return (
     <ViewErrorBoundary
       key={view}
@@ -136,7 +136,7 @@ function DashboardContent({
       }
     >
       <Suspense fallback={<ViewLoading />}>
-        {view === 'routines' ? <RoutinesView onBack={onCloseRoutines} /> : null}
+        {view === 'chores' ? <ChoresView onBack={onCloseChores} /> : null}
         {statement && view === 'statement' ? (
           <StatementView
             route={statement}
@@ -242,8 +242,8 @@ function SheetError({ onClose }: { onClose: () => void }) {
 }
 
 function AuthenticatedApp() {
-  const [routinesOpen, setRoutinesOpen] = useState(window.location.hash === '#routines')
-  // Opened on top of a tab, like routines; a bot link can open the app straight onto it.
+  const [choresOpen, setChoresOpen] = useState(window.location.hash === '#chores')
+  // Opened on top of a tab, like chores; a bot link can open the app straight onto it.
   const [statement, setStatement] = useState<StatementRoute | null>(launchStatementRoute)
   const [tab, setTab] = useState<TabId>(tabFromHash)
   const [addOpen, setAddOpen] = useState(false)
@@ -253,14 +253,14 @@ function AuthenticatedApp() {
 
   const hash = chipIn
     ? chipInHash(chipIn)
-    : routinesOpen
-      ? '#routines'
+    : choresOpen
+      ? '#chores'
       : statement
         ? statementHash(statement)
         : tab === 'home'
           ? ''
           : `#${tab}`
-  const screen = routinesOpen ? 'routines' : statement ? 'statement' : tab
+  const screen = choresOpen ? 'chores' : statement ? 'statement' : tab
   useEffect(() => {
     if (window.location.hash !== hash) {
       history.replaceState(null, '', `${window.location.pathname}${window.location.search}${hash}`)
@@ -274,20 +274,20 @@ function AuthenticatedApp() {
     () => ({
       tab,
       navigate: (next: TabId) => {
-        setRoutinesOpen(false)
+        setChoresOpen(false)
         setStatement(null)
         setTab(next)
       },
       openAdd: () => setAddOpen(true),
       openBuys: (options?: { transfer?: boolean }) =>
         setBuys({ open: true, transfer: options?.transfer ?? false }),
-      openRoutines: () => {
+      openChores: () => {
         setStatement(null)
-        setRoutinesOpen(true)
+        setChoresOpen(true)
       },
       openStatement: (route?: Partial<StatementRoute>) => {
         setBuys({ open: false, transfer: false })
-        setRoutinesOpen(false)
+        setChoresOpen(false)
         setStatement({ memberId: route?.memberId ?? null, period: route?.period ?? null })
       }
     }),
@@ -297,21 +297,21 @@ function AuthenticatedApp() {
   return (
     <AppNavContext.Provider value={nav}>
       <DashboardProvider
-        loadAdminData={!routinesOpen && !statement && (tab === 'month' || tab === 'house')}
+        loadAdminData={!choresOpen && !statement && (tab === 'month' || tab === 'house')}
       >
         <div className="pb-[calc(96px+env(safe-area-inset-bottom))]">
           <AppHeader />
           <main className="mx-auto max-w-lg px-4 pt-3">
             <DashboardContent
               tab={tab}
-              routinesOpen={routinesOpen}
-              onCloseRoutines={() => setRoutinesOpen(false)}
+              choresOpen={choresOpen}
+              onCloseChores={() => setChoresOpen(false)}
               statement={statement}
               onStatementChange={setStatement}
             />
           </main>
         </div>
-        <TabBar tab={routinesOpen ? 'house' : tab} onChange={nav.navigate} onAdd={nav.openAdd} />
+        <TabBar tab={choresOpen ? 'house' : tab} onChange={nav.navigate} onAdd={nav.openAdd} />
         <ShellSheets addOpen={addOpen} setAddOpen={setAddOpen} buys={buys} setBuys={setBuys} />
         {chipIn ? (
           <ViewErrorBoundary key={chipIn} fallback={<SheetError onClose={() => setChipIn(null)} />}>

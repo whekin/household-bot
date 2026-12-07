@@ -1,0 +1,406 @@
+import { describe, expect, test } from 'bun:test'
+
+import { memoryChoreRepository } from '@household/application/testing/chores'
+import { Temporal } from '@household/domain'
+import type { HouseholdChore } from '@household/ports'
+import { GrammyError } from 'grammy'
+
+import { createTelegramBot } from './bot'
+import { createChoreRuntime, type ChoreTransport } from './chores'
+
+const HOUSE = 'house-1'
+const CHAT = '-10012345'
+const SPONGE = '11111111-1111-4111-8111-111111111111'
+
+const sponge: HouseholdChore = {
+  id: SPONGE,
+  householdId: HOUSE,
+  title: 'Поменять <губку>',
+  intervalDays: 14,
+  dueDate: '2026-12-08',
+  version: 3,
+  lastDoneAt: '2026-11-24T08:00:00Z',
+  lastDoneByMemberId: 'm-1',
+  lastDoneByName: 'Алиса',
+  posted: null
+}
+
+const households = {
+  async listReminderTargets() {
+    return [
+      {
+        householdId: HOUSE,
+        householdName: 'Kojori',
+        telegramChatId: CHAT,
+        telegramThreadId: '7',
+        locale: 'ru' as const,
+        timezone: 'Asia/Tbilisi',
+        rentDueDay: 20,
+        rentWarningDay: 17,
+        utilitiesDueDay: 4,
+        utilitiesReminderDay: 3
+      }
+    ]
+  },
+  async getTelegramHouseholdChat(chatId: string) {
+    return chatId === CHAT
+      ? {
+          householdId: HOUSE,
+          householdName: 'Kojori',
+          telegramChatId: CHAT,
+          telegramChatType: 'supergroup',
+          title: 'Kojori',
+          defaultLocale: 'ru' as const
+        }
+      : null
+  },
+  async getHouseholdMember(_householdId: string, telegramUserId: string) {
+    return telegramUserId === '10002'
+      ? {
+          id: 'm-2',
+          householdId: HOUSE,
+          telegramUserId,
+          displayName: 'Стас',
+          status: 'active' as const,
+          preferredLocale: null,
+          householdDefaultLocale: 'ru' as const,
+          rentShareWeight: 1,
+          isAdmin: false
+        }
+      : null
+  },
+  async getHouseholdBillingSettings() {
+    return { timezone: 'Asia/Tbilisi' } as never
+  }
+}
+
+function setup(options: { at: string; chores?: HouseholdChore[]; send?: ChoreTransport['send'] }) {
+  const { repository, chores } = memoryChoreRepository(options.chores ?? [sponge], {
+    'm-2': 'Стас'
+  })
+  const sent: Parameters<ChoreTransport['send']>[0][] = []
+  const edits: Parameters<ChoreTransport['edit']>[0][] = []
+  const cleared: Parameters<ChoreTransport['clearButtons']>[0][] = []
+  const removed: Parameters<ChoreTransport['remove']>[0][] = []
+  const runtime = createChoreRuntime({
+    repository,
+    households,
+    transport: {
+      send:
+        options.send ??
+        (async (input) => {
+          sent.push(input)
+          return { messageId: String(100 + sent.length) }
+        }),
+      async edit(input) {
+        edits.push(input)
+      },
+      async clearButtons(input) {
+        cleared.push(input)
+      },
+      async remove(input) {
+        removed.push(input)
+      }
+    },
+    now: () => Temporal.Instant.from(options.at)
+  })
+  return { runtime, chores, sent, edits, cleared, removed }
+}
+
+const DONE_DATA = new RegExp(`^chore:done:${SPONGE}:[0-9a-f]{16}$`)
+
+function doneData(input: Parameters<ChoreTransport['send']>[0]): string {
+  const button = input.replyMarkup.inline_keyboard[0]?.[0]
+  return button && 'callback_data' in button ? (button.callback_data ?? '') : ''
+}
+
+function doneUpdate(data: string, fromId = 10002, messageId = 101) {
+  return {
+    update_id: 1,
+    callback_query: {
+      id: 'cb-1',
+      from: { id: fromId, is_bot: false, first_name: 'Стас' },
+      chat_instance: 'i',
+      data,
+      message: {
+        message_id: messageId,
+        date: 0,
+        chat: { id: Number(CHAT), type: 'supergroup' },
+        text: 'chore'
+      }
+    }
+  }
+}
+
+function botFor(runtime: ReturnType<typeof setup>['runtime']) {
+  const bot = createTelegramBot('000000:test-token')
+  bot.botInfo = {
+    id: 1,
+    is_bot: true,
+    first_name: 'Bot',
+    username: 'household_test_bot',
+    can_join_groups: true,
+    can_read_all_group_messages: false,
+    supports_inline_queries: false,
+    can_connect_to_business: false,
+    has_main_web_app: false,
+    has_topics_enabled: true,
+    allows_users_to_create_topics: false
+  }
+  const calls: { method: string; payload: unknown }[] = []
+  bot.api.config.use(async (_prev, method, payload) => {
+    calls.push({ method, payload })
+    return { ok: true, result: true } as never
+  })
+  runtime.register(bot)
+  return { bot, calls }
+}
+
+describe('chores', () => {
+  test('a due chore is posted once, in daytime, to the reminders topic', async () => {
+    const early = setup({ at: '2026-12-08T05:00:00Z' }) // 09:00 in Tbilisi
+    await early.runtime.tick()
+    expect(early.sent).toEqual([])
+
+    const { runtime, sent } = setup({ at: '2026-12-08T08:00:00Z' })
+    await runtime.tick()
+    await runtime.tick()
+    expect(sent).toEqual([
+      {
+        chatId: CHAT,
+        threadId: '7',
+        text: '🔔 Пора: <b>Поменять &lt;губку&gt;</b>\nПрошлый раз — Алиса, 24 ноября',
+        replyMarkup: {
+          inline_keyboard: [[{ text: 'Готово', callback_data: expect.stringMatching(DONE_DATA) }]]
+        }
+      }
+    ])
+  })
+
+  test('a send Telegram refused is tried again later; a lost one is not', async () => {
+    const refused = setup({
+      at: '2026-12-08T08:00:00Z',
+      send: async () => {
+        throw new GrammyError(
+          'Bad Request',
+          { ok: false, error_code: 400, description: 'x' },
+          'sendMessage',
+          {}
+        )
+      }
+    })
+    await refused.runtime.tick()
+    expect(refused.chores.get(SPONGE)?.posted).toBeNull()
+
+    const lost = setup({
+      at: '2026-12-08T08:00:00Z',
+      send: async () => {
+        throw new Error('socket hang up')
+      }
+    })
+    await lost.runtime.tick()
+    expect(lost.chores.get(SPONGE)?.posted).toEqual({
+      dueDate: '2026-12-08',
+      chatId: CHAT,
+      messageId: null
+    })
+  })
+
+  test('«Готово» records who did it and turns the message into the done line', async () => {
+    const { runtime, chores, sent, edits } = setup({ at: '2026-12-08T08:00:00Z' })
+    await runtime.tick()
+    const { bot, calls } = botFor(runtime)
+
+    await bot.handleUpdate(doneUpdate(doneData(sent[0]!)) as never)
+
+    expect(sent).toHaveLength(1)
+    expect(chores.get(SPONGE)?.dueDate).toBe('2026-12-22')
+    expect(edits).toEqual([
+      {
+        chatId: CHAT,
+        messageId: '101',
+        text: '✅ <b>Поменять &lt;губку&gt;</b> — Стас\nСледующий раз — 22 декабря'
+      }
+    ])
+    expect(calls).toEqual([
+      {
+        method: 'answerCallbackQuery',
+        payload: { callback_query_id: 'cb-1', text: 'Записано. Следующий раз — 22 декабря' }
+      }
+    ])
+  })
+
+  test('a second tap, an old message and a stranger are all refused', async () => {
+    const { runtime, chores, sent } = setup({ at: '2026-12-08T08:00:00Z' })
+    await runtime.tick()
+    const { bot, calls } = botFor(runtime)
+
+    const data = doneData(sent[0]!)
+    await bot.handleUpdate(doneUpdate(data) as never)
+    await bot.handleUpdate(doneUpdate(data) as never)
+    await bot.handleUpdate(doneUpdate(`chore:done:${SPONGE}:0123456789abcdef`, 10002, 55) as never)
+    await bot.handleUpdate(doneUpdate(data, 999) as never)
+
+    expect(chores.get(SPONGE)).toMatchObject({ dueDate: '2026-12-22', version: 4 })
+    expect(calls.map((call) => call.method)).toEqual([
+      'answerCallbackQuery',
+      'answerCallbackQuery',
+      'editMessageReplyMarkup',
+      'answerCallbackQuery',
+      'editMessageReplyMarkup',
+      'answerCallbackQuery'
+    ])
+    expect(calls[1]?.payload).toMatchObject({ text: 'Это уже отмечено' })
+    expect(calls[5]?.payload).toMatchObject({
+      text: 'Отмечать могут участники дома',
+      show_alert: true
+    })
+  })
+
+  test('a tap before the send was recorded counts, and settles the pressed message', async () => {
+    let finishSend: () => void = () => {}
+    let pending: Parameters<ChoreTransport['send']>[0] | null = null
+    const { runtime, chores, edits, cleared, removed } = setup({
+      at: '2026-12-08T08:00:00Z',
+      send: (input) =>
+        new Promise((resolve) => {
+          pending = input
+          finishSend = () => resolve({ messageId: '101' })
+        })
+    })
+    const ticking = runtime.tick()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    const { bot, calls } = botFor(runtime)
+    await bot.handleUpdate(doneUpdate(doneData(pending!)) as never)
+    finishSend()
+    await ticking
+
+    expect(chores.get(SPONGE)).toMatchObject({ dueDate: '2026-12-22', posted: null })
+    expect(edits).toEqual([
+      {
+        chatId: CHAT,
+        messageId: '101',
+        text: '✅ <b>Поменять &lt;губку&gt;</b> — Стас\nСледующий раз — 22 декабря'
+      }
+    ])
+    // Edited into the done line, which has no button; nothing is deleted.
+    expect(removed).toEqual([])
+    expect(cleared).toEqual([])
+    expect(calls[0]?.payload).toMatchObject({ text: 'Записано. Следующий раз — 22 декабря' })
+  })
+
+  test('stale taps during a pending send neither delete a done message nor keep a due one', async () => {
+    let finishSend: () => void = () => {}
+    let pending: Parameters<ChoreTransport['send']>[0] | null = null
+    const pendingSetup = () =>
+      setup({
+        at: '2026-12-08T08:00:00Z',
+        send: (input) =>
+          new Promise((resolve) => {
+            pending = input
+            finishSend = () => resolve({ messageId: '101' })
+          })
+      })
+
+    // Two taps: the first completes, the second is stale. The done message stays.
+    const twice = pendingSetup()
+    const ticking = twice.runtime.tick()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    const { bot } = botFor(twice.runtime)
+    await bot.handleUpdate(doneUpdate(doneData(pending!)) as never)
+    await bot.handleUpdate(doneUpdate(doneData(pending!)) as never)
+    finishSend()
+    await ticking
+    expect(twice.removed).toEqual([])
+
+    // Done in the app, then a stale tap: the reminder still goes away.
+    const appFirst = pendingSetup()
+    const ticking2 = appFirst.runtime.tick()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    await appFirst.runtime.app.done({ householdId: HOUSE, id: SPONGE, version: 3, memberId: 'm-2' })
+    const second = botFor(appFirst.runtime)
+    await second.bot.handleUpdate(doneUpdate(doneData(pending!)) as never)
+    finishSend()
+    await ticking2
+    expect(appFirst.removed).toEqual([{ chatId: CHAT, messageId: '101' }])
+  })
+
+  test('moving or deleting a posted chore takes the button off its message', async () => {
+    const { runtime, cleared } = setup({ at: '2026-12-08T08:00:00Z' })
+    await runtime.tick()
+    await runtime.app.save(HOUSE, {
+      id: SPONGE,
+      version: 3,
+      title: 'Губка',
+      intervalDays: 14,
+      dueDate: '2026-12-08'
+    })
+    expect(cleared).toEqual([])
+    await runtime.app.save(HOUSE, {
+      id: SPONGE,
+      version: 4,
+      title: 'Губка',
+      intervalDays: 14,
+      dueDate: '2026-12-09'
+    })
+    expect(cleared).toEqual([{ chatId: CHAT, messageId: '101' }])
+    // Not due on its new date yet, so nothing new is posted and nothing is left to clear.
+    await runtime.tick()
+    await runtime.app.remove(HOUSE, SPONGE)
+    expect(cleared).toEqual([{ chatId: CHAT, messageId: '101' }])
+  })
+
+  test('done in the app while the reminder is being sent: the reminder is deleted', async () => {
+    let finishSend: () => void = () => {}
+    const { runtime, chores, cleared, removed } = setup({
+      at: '2026-12-08T08:00:00Z',
+      send: () =>
+        new Promise((resolve) => {
+          finishSend = () => resolve({ messageId: '777' })
+        })
+    })
+    const ticking = runtime.tick()
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    await runtime.app.done({ householdId: HOUSE, id: SPONGE, version: 3, memberId: 'm-2' })
+    finishSend()
+    await ticking
+    expect(chores.get(SPONGE)?.posted).toBeNull()
+    // It never stood for the chore, so it goes away rather than saying "due".
+    expect(removed).toEqual([{ chatId: CHAT, messageId: '777' }])
+    expect(cleared).toEqual([])
+  })
+
+  test('done in the app settles the posted message; an old version is refused', async () => {
+    const { runtime, edits } = setup({ at: '2026-12-08T08:00:00Z' })
+    await runtime.tick()
+    await runtime.app.done({ householdId: HOUSE, id: SPONGE, version: 3, memberId: 'm-2' })
+    expect(edits).toEqual([
+      {
+        chatId: CHAT,
+        messageId: '101',
+        text: '✅ <b>Поменять &lt;губку&gt;</b> — Стас\nСледующий раз — 22 декабря'
+      }
+    ])
+    // Done early again before the next reminder: nothing posted, nothing to edit.
+    await runtime.app.done({ householdId: HOUSE, id: SPONGE, version: 4, memberId: 'm-2' })
+    expect(edits).toHaveLength(1)
+    await expect(
+      runtime.app.done({ householdId: HOUSE, id: SPONGE, version: 4, memberId: 'm-2' })
+    ).rejects.toMatchObject({ code: 'stale' })
+  })
+
+  test('a malformed request answers 400 before authentication', async () => {
+    const { runtime } = setup({ at: '2026-12-08T08:00:00Z' })
+    const api = runtime.miniAppHandler({
+      botToken: '000000:test-token',
+      onboardingService: {} as never,
+      allowedOrigins: []
+    })
+    for (const body of ['{', 'null', '[]', '{"initData":42}']) {
+      const response = await api.handler(
+        new Request('http://bot/api/miniapp/chores', { method: 'POST', body })
+      )
+      expect(response.status).toBe(400)
+    }
+  })
+})

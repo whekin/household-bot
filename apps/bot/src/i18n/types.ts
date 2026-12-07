@@ -40,7 +40,6 @@ export interface BotTranslationCatalog {
     householdStatusButton: string
     balancesButton: string
     fullBillButton: string
-    routinesButton: string
     menuButton: string
     miniAppButton: string
     setupButton: string

@@ -469,7 +469,6 @@ function telegramHomeReply(input: {
       ? { text: t.miniAppButton, url: `https://t.me/${input.botUsername}/app` }
       : null
   const secondary: HomeButton[] = [
-    ...(input.isPrivate ? [{ text: t.routinesButton, callback_data: 'home:routines' }] : []),
     ...(appButton ? [appButton] : []),
     ...(input.anonymousFeedbackAvailable && input.isPrivate
       ? [{ text: t.feedbackButton, callback_data: TELEGRAM_HOME_FEEDBACK_CALLBACK }]
@@ -519,10 +518,6 @@ async function replyWithTelegramHome(input: {
 }
 
 export function registerHouseholdSetupCommands(options: {
-  routineBindButtons?: (
-    householdId: string,
-    threadId: number
-  ) => Promise<import('grammy/types').InlineKeyboardButton[][]>
   bot: Bot
   householdSetupService: HouseholdSetupService
   householdOnboardingService: HouseholdOnboardingService
@@ -910,10 +905,7 @@ export function registerHouseholdSetupCommands(options: {
     const configuredRoles = new Set(bindings.map((b) => b.role))
     const availableRoles = HOUSEHOLD_TOPIC_ROLE_ORDER.filter((role) => !configuredRoles.has(role))
 
-    const routineRows =
-      (await options.routineBindButtons?.(household.householdId, ctx.message.message_thread_id)) ??
-      []
-    if (availableRoles.length === 0 && routineRows.length === 0) {
+    if (availableRoles.length === 0) {
       await ctx.reply(t.setup.allRolesConfigured)
       return
     }
@@ -927,7 +919,7 @@ export function registerHouseholdSetupCommands(options: {
 
     await ctx.reply(t.setup.bindSelectRole, {
       reply_markup: {
-        inline_keyboard: [...rows, ...routineRows]
+        inline_keyboard: rows
       }
     })
   })

@@ -1,5 +1,5 @@
 import {
-  createDbRoutineRepository,
+  createDbChoreRepository,
   createDbAdHocNotificationRepository,
   createDbAuditNotificationRepository,
   createDbHouseholdConfigurationRepository,
@@ -64,12 +64,12 @@ export function createBotRepositoryClients(
     ? instrumented('overdueDigests', createDbOverduePaymentDigestRepository(runtime.databaseUrl))
     : null
 
-  const routines = runtime.databaseUrl
-    ? instrumented('routines', createDbRoutineRepository(runtime.databaseUrl))
+  const chores = runtime.databaseUrl
+    ? instrumented('chores', createDbChoreRepository(runtime.databaseUrl))
     : null
 
   const closeableClients = [
-    routines,
+    chores,
     householdConfiguration,
     scheduledDispatch,
     telegramPendingAction,
@@ -83,7 +83,7 @@ export function createBotRepositoryClients(
   ]
 
   return {
-    routines,
+    chores,
     householdConfiguration,
     scheduledDispatch,
     telegramPendingAction,

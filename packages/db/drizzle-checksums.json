@@ -56,6 +56,8 @@
     "0052_icy_starfox.sql": "076585f55868e01d58926c9af06de0f43321c13952d001bac6ed0cf90c520f3a",
     "0053_low_toxin.sql": "b853c5c84cc6038e1db151fa2a1319ab403637b78aee2c048d91c3700d512c6c",
     "0054_motionless_mandroid.sql": "14afa44512bb423ee635b2a557f1bbafeffc6eac06d9ff6c0de96f0f2bde2e7b",
-    "0055_link_legacy_provider_payments.sql": "3ecf070b1180551a8e848219f052a5d4e37a996eef46316d2af19c19f061126f"
+    "0055_link_legacy_provider_payments.sql": "3ecf070b1180551a8e848219f052a5d4e37a996eef46316d2af19c19f061126f",
+    "0056_handy_doctor_doom.sql": "b84fefc906ee3218b97f981a144ce4b9e61501b2418b327cbf5f7bdfe0966da4",
+    "0057_flawless_juggernaut.sql": "d8ccde7f88fb38ea98a010432e579c16f032262d2699f0db0e0ddec5de191d18"
   }
 }

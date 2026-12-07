@@ -46,7 +46,6 @@ export const ruBotTranslations: BotTranslationCatalog = {
     householdStatusButton: '🏠 Весь дом',
     balancesButton: '🛒 Покупки',
     fullBillButton: '🔎 Подробно',
-    routinesButton: '🧹 Дела',
     menuButton: '‹ Меню',
     miniAppButton: '📱 Приложение',
     setupButton: '⚙️ Настройка',

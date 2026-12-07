@@ -5,7 +5,7 @@
  *
  * Warm off-white canvas, ink-black primary actions, and one color per kind of
  * money that follows it everywhere: utilities are amber, rent is periwinkle,
- * shared buys are green. Routines get lilac. Red is reserved for overdue.
+ * shared buys are green. Chores get lilac. Red is reserved for overdue.
  *
  * Every hue ships three stops: a solid (fills, dots, bars), a soft tint (tiles,
  * chips) and an ink (text on the soft tint). Dark mode re-points all of them under
@@ -45,7 +45,7 @@
   --color-hero-muted: #a9a69e;
   --color-hero-line: rgb(255 255 255 / 0.12);
 
-  /* Money and routine hues. */
+  /* Money and chore hues. */
   --color-util: #ffb547;
   --color-util-soft: #ffeacc;
   --color-util-ink: #6b4300;
@@ -58,9 +58,9 @@
   --color-buys-soft: #d4efdc;
   --color-buys-ink: #14532d;
 
-  --color-routine: #a48bf5;
-  --color-routine-soft: #ebe4fd;
-  --color-routine-ink: #3e2a85;
+  --color-chore: #a48bf5;
+  --color-chore-soft: #ebe4fd;
+  --color-chore-ink: #3e2a85;
 
   --color-danger: #e5484d;
   --color-danger-soft: #fde1df;
@@ -167,9 +167,9 @@
   --color-buys-soft: #15331f;
   --color-buys-ink: #a5e8bd;
 
-  --color-routine: #b49cff;
-  --color-routine-soft: #2b2147;
-  --color-routine-ink: #d8cbff;
+  --color-chore: #b49cff;
+  --color-chore-soft: #2b2147;
+  --color-chore-ink: #d8cbff;
 
   --color-danger: #ff6b6b;
   --color-danger-soft: #3b1517;

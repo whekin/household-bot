@@ -12,11 +12,11 @@ import { BuysTile, HouseTile } from './home-tiles'
 import { BillPaymentSheet } from '@/features/bill-payment/bill-payment-sheet'
 import { PaySheet } from './pay-sheet'
 import { RecentCard } from './recent-card'
-import { RoutinesCard } from './routines-card'
+import { ChoresCard } from './chores-card'
 
 /**
  * Home is about the reader: what they pay now (or that they are clear), where they
- * stand on shared buys, today's chores, and what just happened.
+ * stand on shared buys, the chores due, and what just happened.
  */
 export function HomeView() {
   const session = useReadySession()
@@ -68,7 +68,7 @@ export function HomeView() {
         <HouseTile dashboard={dashboard} onClick={() => navigate('month')} />
       </div>
 
-      <RoutinesCard />
+      <ChoresCard />
 
       <RecentCard ledger={dashboard.ledger} onSeeAll={() => navigate('history')} />
 

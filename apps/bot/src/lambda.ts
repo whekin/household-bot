@@ -59,11 +59,11 @@ export async function handler(
   event:
     | LambdaFunctionUrlRequest
     | ScheduledDispatchLambdaEvent
-    | { source: 'household.routine-tick' }
+    | { source: 'household.background-tick' }
 ): Promise<LambdaFunctionUrlResponse> {
-  if ('source' in event && event.source === 'household.routine-tick') {
+  if ('source' in event && event.source === 'household.background-tick') {
     const app = await appPromise
-    await app.runRoutineTick()
+    await app.runBackgroundTick()
     return { statusCode: 200, body: '{"ok":true}' }
   }
   if (isScheduledDispatchLambdaEvent(event)) {

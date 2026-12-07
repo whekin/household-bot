@@ -14,7 +14,7 @@ import { cn } from '@/lib/cn'
  * One color and one icon per kind of thing, used on every screen so a glance at
  * the dot says what a row is about.
  */
-export type Kind = 'utilities' | 'rent' | 'buys' | 'transfer' | 'routine'
+export type Kind = 'utilities' | 'rent' | 'buys' | 'transfer' | 'chore'
 
 export const KIND_STYLE: Record<
   Kind,
@@ -48,12 +48,12 @@ export const KIND_STYLE: Record<
     ink: 'text-buys-ink',
     text: 'text-buys'
   },
-  routine: {
+  chore: {
     icon: ListChecks,
-    solid: 'bg-routine',
-    soft: 'bg-routine-soft',
-    ink: 'text-routine-ink',
-    text: 'text-routine'
+    solid: 'bg-chore',
+    soft: 'bg-chore-soft',
+    ink: 'text-chore-ink',
+    text: 'text-chore'
   }
 }
 

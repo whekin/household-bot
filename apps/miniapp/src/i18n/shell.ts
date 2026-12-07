@@ -92,14 +92,6 @@ export const en = {
   houseTilePaid: 'paid up',
   houseTileAllPaid: 'Everyone is paid up',
 
-  routinesTitle: 'Today',
-  routinesAllDone: 'All done for today',
-  routinesOpen: 'Routines',
-  routinesDoneBy: 'Done · {name}',
-  routinesTakenBy: 'Taken · {name}',
-  routinesAnyTime: 'Any time',
-  routinesFailed: "Couldn't update the task. Try again.",
-
   recentTitle: 'Recent',
   recentSeeAll: 'See all',
   recentEmpty: 'Nothing recorded this month yet.',
@@ -197,14 +189,6 @@ export const ru: typeof en = {
   houseTileTitle: 'Соседи',
   houseTilePaid: 'рассчитались',
   houseTileAllPaid: 'Все рассчитались',
-
-  routinesTitle: 'Сегодня',
-  routinesAllDone: 'На сегодня всё',
-  routinesOpen: 'Дела',
-  routinesDoneBy: 'Готово · {name}',
-  routinesTakenBy: 'Взял(а) · {name}',
-  routinesAnyTime: 'В любое время',
-  routinesFailed: 'Не получилось обновить дело. Попробуйте ещё раз.',
 
   recentTitle: 'Недавнее',
   recentSeeAll: 'Все',

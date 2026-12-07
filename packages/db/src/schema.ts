@@ -1274,17 +1274,43 @@ export type HouseholdNotificationSettings = typeof householdNotificationSettings
 export type HouseholdAuditEvent = typeof householdAuditEvents.$inferSelect
 export type Settlement = typeof settlements.$inferSelect
 
-// A household routine is a small aggregate. Locking one row atomically persists
-// configuration, occurrence versions, deduplication and durable delivery intents.
-export const householdRoutines = pgTable(
-  'household_routines',
+// One thing the house does now and then. `posted_*` is the message that announced its
+// current due date; it is cleared once that message is settled or retired.
+export const householdChores = pgTable(
+  'household_chores',
   {
-    id: text('id').primaryKey(),
+    id: uuid('id').primaryKey(),
     householdId: uuid('household_id')
       .notNull()
       .references(() => households.id, { onDelete: 'cascade' }),
-    document: jsonb('document').notNull(),
+    title: text('title').notNull(),
+    intervalDays: integer('interval_days'),
+    dueDate: date('due_date').notNull(),
+    lastDoneAt: timestamp('last_done_at', { withTimezone: true }),
+    lastDoneByMemberId: uuid('last_done_by_member_id').references(() => members.id, {
+      onDelete: 'set null'
+    }),
+    // Bumped by every change the member sees; the mini app completes only the version it showed.
+    version: integer('version').default(0).notNull(),
+    // The post's own ID, also carried by its «Готово» button: a send stores or gives back
+    // only its own claim, and a button completes only the occurrence it was posted for.
+    postedClaimId: text('posted_claim_id'),
+    postedDueDate: date('posted_due_date'),
+    postedChatId: text('posted_chat_id'),
+    postedMessageId: text('posted_message_id'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull()
   },
-  (table) => ({ householdIdx: index('household_routines_household_idx').on(table.householdId) })
+  (table) => ({
+    householdDueIdx: index('household_chores_household_due_idx').on(
+      table.householdId,
+      table.dueDate
+    ),
+    intervalCheck: check(
+      'household_chores_interval_check',
+      sql`${table.intervalDays} is null or ${table.intervalDays} between 1 and 365`
+    )
+  })
 )
+
+export type HouseholdChore = typeof householdChores.$inferSelect

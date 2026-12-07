@@ -1,0 +1,139 @@
+import { expect, test } from 'bun:test'
+import { eq } from 'drizzle-orm'
+
+import { Temporal } from '@household/domain'
+import { createDbClient, schema } from '@household/db'
+
+import { createDbChoreRepository } from './chore-repository'
+
+const databaseUrl = process.env.UTILITY_IMPORT_TEST_DATABASE_URL
+const integration = databaseUrl ? test : test.skip
+
+integration('a chore is posted once per due date and done once per press', async () => {
+  const client = createDbClient(databaseUrl!)
+  const { repository, close } = createDbChoreRepository(databaseUrl!)
+  const householdId = crypto.randomUUID()
+  const memberId = crypto.randomUUID()
+  const sponge = crypto.randomUUID()
+  const snow = crypto.randomUUID()
+  const doneAt = Temporal.Instant.from('2026-12-08T09:00:00Z')
+  try {
+    await client.db.insert(schema.households).values({ id: householdId, name: 'Chores' })
+    await client.db.insert(schema.members).values({
+      id: memberId,
+      householdId,
+      telegramUserId: '1',
+      displayName: 'Стас'
+    })
+    const input = { title: 'Поменять губку', intervalDays: 14, dueDate: '2026-12-08' }
+    await repository.create(householdId, sponge, input, 30)
+    await repository.create(
+      householdId,
+      snow,
+      { title: 'Почистить двор', intervalDays: null, dueDate: '2026-12-10' },
+      30
+    )
+
+    // Posted once: a claim is taken once, given back only while nothing was sent.
+    expect((await repository.listUnposted(householdId, '2026-12-08')).map((c) => c.id)).toEqual([
+      sponge
+    ])
+    const post = { id: sponge, dueDate: '2026-12-08', chatId: '-100', claimId: crypto.randomUUID() }
+    expect(await repository.claimPost(post)).toBe(true)
+    expect(await repository.claimPost({ ...post, claimId: crypto.randomUUID() })).toBe(false)
+    await repository.releasePost(post)
+    const again = { ...post, claimId: crypto.randomUUID() }
+    expect(await repository.claimPost(again)).toBe(true)
+    // The earlier send can neither store into nor release the newer claim.
+    expect(await repository.setPostedMessage({ ...post, messageId: '41' })).toBe(false)
+    await repository.releasePost(post)
+    expect(await repository.setPostedMessage({ ...again, messageId: '42' })).toBe(true)
+    await repository.releasePost(again)
+    expect(await repository.listUnposted(householdId, '2026-12-08')).toEqual([])
+
+    // Two presses of the same message at once: one records, the other is stale.
+    const press = {
+      householdId,
+      id: sponge,
+      memberId,
+      doneAt,
+      today: '2026-12-08',
+      target: { claimId: again.claimId }
+    }
+    const presses = await Promise.all([repository.complete(press), repository.complete(press)])
+    expect(presses.filter((result) => result === null)).toHaveLength(1)
+    expect(presses.find((result) => result !== null)).toMatchObject({
+      nextDueDate: '2026-12-22',
+      chore: {
+        lastDoneByName: 'Стас',
+        lastDoneAt: '2026-12-08T09:00:00.000Z',
+        posted: { dueDate: '2026-12-08', chatId: '-100', messageId: '42' }
+      }
+    })
+    const [after] = (await repository.list(householdId)).filter((c) => c.id === sponge)
+    expect(after).toMatchObject({ dueDate: '2026-12-22', version: 1, posted: null })
+    // An old version from the mini app is refused too.
+    expect(await repository.complete({ ...press, target: { version: 0 } })).toBeNull()
+
+    // A one-off is deleted once done.
+    const cleared = await repository.complete({ ...press, id: snow, target: { version: 0 } })
+    expect(cleared).toMatchObject({ nextDueDate: null, chore: { title: 'Почистить двор' } })
+    expect((await repository.list(householdId)).map((c) => c.id)).toEqual([sponge])
+
+    // A tap that arrives before the send recorded its message still counts.
+    const early = {
+      id: sponge,
+      dueDate: '2026-12-22',
+      chatId: '-100',
+      claimId: crypto.randomUUID()
+    }
+    expect(await repository.claimPost(early)).toBe(true)
+    // The button of the earlier reminder does not complete this occurrence.
+    expect(await repository.complete({ ...press, today: '2026-12-22' })).toBeNull()
+    expect(
+      await repository.complete({
+        ...press,
+        today: '2026-12-22',
+        target: { claimId: early.claimId }
+      })
+    ).toMatchObject({ nextDueDate: '2027-01-05' })
+    expect(await repository.setPostedMessage({ ...early, messageId: '50' })).toBe(false)
+
+    // Moving the due date retires the message posted for the old one.
+    const move = { id: sponge, dueDate: '2027-01-05', chatId: '-100', claimId: crypto.randomUUID() }
+    expect(await repository.claimPost(move)).toBe(true)
+    expect(await repository.setPostedMessage({ ...move, messageId: '43' })).toBe(true)
+    const renamed = await repository.update(householdId, sponge, 2, {
+      ...input,
+      dueDate: '2027-01-05'
+    })
+    expect(renamed).toMatchObject({ retired: null, chore: { version: 3 } })
+    // An editor that opened version 2 cannot save over version 3.
+    expect(await repository.update(householdId, sponge, 2, input)).toBe('stale')
+    const moved = await repository.update(householdId, sponge, 3, {
+      ...input,
+      dueDate: '2027-01-06'
+    })
+    expect(moved).toMatchObject({
+      retired: { dueDate: '2027-01-05', messageId: '43' },
+      chore: { dueDate: '2027-01-06', version: 4, posted: null }
+    })
+    expect(await repository.update(crypto.randomUUID(), sponge, 4, input)).toBe('missing')
+
+    // The limit holds when creates race.
+    const racing = await Promise.all(
+      Array.from({ length: 4 }, () => repository.create(householdId, crypto.randomUUID(), input, 3))
+    )
+    expect(racing.filter((chore) => chore !== null)).toHaveLength(2)
+
+    expect(await repository.delete(householdId, sponge)).toMatchObject({ id: sponge })
+  } finally {
+    await client.db
+      .delete(schema.householdChores)
+      .where(eq(schema.householdChores.householdId, householdId))
+    await client.db.delete(schema.members).where(eq(schema.members.householdId, householdId))
+    await client.db.delete(schema.households).where(eq(schema.households.id, householdId))
+    await close()
+    await client.close()
+  }
+})

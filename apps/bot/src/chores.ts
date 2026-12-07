@@ -1,0 +1,441 @@
+import {
+  ChoreError,
+  createChoreService,
+  type HouseholdOnboardingService
+} from '@household/application'
+import { formatDayDisplay, Temporal, type Instant } from '@household/domain'
+import type { Logger } from '@household/observability'
+import type {
+  ChoreCompletionTarget,
+  ChorePostedMessage,
+  ChoreRepository,
+  HouseholdChore,
+  HouseholdConfigurationRepository
+} from '@household/ports'
+import { GrammyError, type Bot } from 'grammy'
+import type { InlineKeyboardMarkup } from 'grammy/types'
+
+import { escapeHtml } from './html'
+import type { BotLocale } from './i18n'
+import { choreCopy } from './i18n/chores'
+import {
+  allowedMiniAppOrigin,
+  createMiniAppSessionService,
+  miniAppJsonResponse,
+  readMiniAppRequestPayload
+} from './miniapp-auth'
+
+// Posted in daytime only, like the overdue digest: a chore can wait for the morning.
+const SEND_FROM_HOUR = 10
+const SEND_UNTIL_HOUR = 21
+const RETRY_AFTER_REJECTION_MS = 15 * 60_000
+const DONE_CALLBACK = /^chore:done:([0-9a-f-]{36}):([0-9a-f]{16})$/
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+type Households = Pick<
+  HouseholdConfigurationRepository,
+  | 'listReminderTargets'
+  | 'getTelegramHouseholdChat'
+  | 'getHouseholdMember'
+  | 'getHouseholdBillingSettings'
+>
+
+export interface ChoreTransport {
+  send(input: {
+    chatId: string
+    threadId: string | null
+    text: string
+    replyMarkup: InlineKeyboardMarkup
+  }): Promise<{ messageId: string }>
+  edit(input: { chatId: string; messageId: string; text: string }): Promise<void>
+  clearButtons(input: { chatId: string; messageId: string }): Promise<void>
+  remove(input: { chatId: string; messageId: string }): Promise<void>
+}
+
+function localDate(at: Instant, timezone: string): string {
+  return at.toZonedDateTimeISO(timezone).toPlainDate().toString()
+}
+
+/** The reminder for a due chore. Its button names the post claim it belongs to. */
+export function choreDueMessage(
+  chore: HouseholdChore,
+  claimId: string,
+  locale: BotLocale,
+  timezone: string
+): { text: string; replyMarkup: InlineKeyboardMarkup } {
+  const copy = choreCopy[locale]
+  const lines = [copy.due(escapeHtml(chore.title))]
+  if (chore.lastDoneAt && chore.lastDoneByName) {
+    const day = localDate(Temporal.Instant.from(chore.lastDoneAt), timezone)
+    lines.push(copy.lastDone(escapeHtml(chore.lastDoneByName), formatDayDisplay(day, locale)))
+  }
+  return {
+    text: lines.join('\n'),
+    replyMarkup: {
+      inline_keyboard: [
+        [{ text: copy.doneButton, callback_data: `chore:done:${chore.id}:${claimId}` }]
+      ]
+    }
+  }
+}
+
+export function choreDoneMessage(
+  chore: HouseholdChore,
+  nextDueDate: string | null,
+  locale: BotLocale
+): string {
+  const copy = choreCopy[locale]
+  const lines = [copy.done(escapeHtml(chore.title), escapeHtml(chore.lastDoneByName ?? '—'))]
+  if (nextDueDate) lines.push(copy.next(formatDayDisplay(nextDueDate, locale)))
+  return lines.join('\n')
+}
+
+export interface ChoreView {
+  id: string
+  title: string
+  intervalDays: number | null
+  dueDate: string
+  version: number
+  /** The household's local date of the last completion. */
+  lastDoneDate: string | null
+  lastDoneByName: string | null
+}
+
+function choreView(chore: HouseholdChore, timezone: string): ChoreView {
+  return {
+    id: chore.id,
+    title: chore.title,
+    intervalDays: chore.intervalDays,
+    dueDate: chore.dueDate,
+    version: chore.version,
+    lastDoneDate: chore.lastDoneAt
+      ? localDate(Temporal.Instant.from(chore.lastDoneAt), timezone)
+      : null,
+    lastDoneByName: chore.lastDoneByName
+  }
+}
+
+/**
+ * Household chores: posts each chore once when it comes due, records «Готово» from the
+ * group or the mini app, and settles the posted message into a done line.
+ */
+export function createChoreRuntime(options: {
+  repository: ChoreRepository
+  households: Households
+  transport: ChoreTransport
+  now?: () => Instant
+  logger?: Logger
+}) {
+  const { repository, households, transport, logger } = options
+  const now = options.now ?? (() => Temporal.Now.instant())
+  const service = createChoreService({ repository })
+  // Per process: after Telegram refuses a household's post, wait before trying again.
+  const retryAt = new Map<string, number>()
+  // Claims whose own button was pressed before the send was recorded: that message shows
+  // the done line and must stay. The bot is one process, so the tick and the callback
+  // share this. A send returning in the instant before the mark only deletes the message.
+  const pressedClaims = new Set<string>()
+
+  async function timezoneOf(householdId: string) {
+    return (await households.getHouseholdBillingSettings(householdId)).timezone
+  }
+
+  async function post(
+    target: { householdId: string; telegramChatId: string; telegramThreadId: string | null },
+    chore: HouseholdChore,
+    locale: BotLocale,
+    timezone: string
+  ) {
+    // Short enough for Telegram's 64-byte callback data next to the chore ID.
+    const claim = { id: chore.id, claimId: crypto.randomUUID().replaceAll('-', '').slice(0, 16) }
+    const claimed = await repository.claimPost({
+      ...claim,
+      dueDate: chore.dueDate,
+      chatId: target.telegramChatId
+    })
+    if (!claimed) return
+    const message = choreDueMessage(chore, claim.claimId, locale, timezone)
+    try {
+      const sent = await transport.send({
+        chatId: target.telegramChatId,
+        threadId: target.telegramThreadId,
+        ...message
+      })
+      const stored = await repository.setPostedMessage({ ...claim, messageId: sent.messageId })
+      if (!stored) await withdraw(claim.claimId, target.telegramChatId, sent.messageId)
+    } catch (error) {
+      // Telegram answered no, so nothing was posted. Anything else may have posted it.
+      if (error instanceof GrammyError) {
+        await repository.releasePost(claim)
+        retryAt.set(target.householdId, now().epochMilliseconds + RETRY_AFTER_REJECTION_MS)
+      }
+      throw error
+    }
+  }
+
+  /**
+   * The chore was done, moved or deleted while its reminder was being sent, so the
+   * reminder never stood for it: delete it. When its own button was pressed, it already
+   * shows the done line and stays.
+   */
+  async function withdraw(claimId: string, chatId: string, messageId: string) {
+    if (pressedClaims.delete(claimId)) return
+    try {
+      await transport.remove({ chatId, messageId })
+    } catch {
+      // Past Telegram's window for deleting: at least the button must go.
+      await retire({ dueDate: '', chatId, messageId })
+    }
+  }
+
+  /** Takes the «Готово» button off a message that no longer stands for the chore. */
+  async function retire(posted: ChorePostedMessage | null) {
+    if (!posted?.messageId) return
+    try {
+      await transport.clearButtons({ chatId: posted.chatId, messageId: posted.messageId })
+    } catch (error) {
+      logger?.warn(
+        { event: 'chore.retire_failed', messageId: posted.messageId, error },
+        'Could not remove the button of an outdated chore message'
+      )
+    }
+  }
+
+  async function settle(done: HouseholdChore, nextDueDate: string | null, locale: BotLocale) {
+    if (!done.posted?.messageId) return
+    try {
+      await transport.edit({
+        chatId: done.posted.chatId,
+        messageId: done.posted.messageId,
+        text: choreDoneMessage(done, nextDueDate, locale)
+      })
+    } catch (error) {
+      logger?.warn(
+        { event: 'chore.settle_failed', choreId: done.id, error },
+        'Could not mark the chore message done'
+      )
+    }
+  }
+
+  async function complete(input: {
+    householdId: string
+    id: string
+    target: ChoreCompletionTarget
+    memberId: string
+  }) {
+    const at = now()
+    const today = localDate(at, await timezoneOf(input.householdId))
+    return service.complete({ ...input, today, at })
+  }
+
+  /** What the mini app does, with the group's messages kept in step. */
+  const app = {
+    async save(householdId: string, input: Parameters<typeof service.save>[1]) {
+      const saved = await service.save(householdId, input)
+      await retire(saved.retired)
+      return saved.chore
+    },
+    async remove(householdId: string, id: string) {
+      await retire((await service.remove(householdId, id)).posted)
+    },
+    async done(input: { householdId: string; id: string; version: number; memberId: string }) {
+      const done = await complete({
+        householdId: input.householdId,
+        id: input.id,
+        target: { version: input.version },
+        memberId: input.memberId
+      })
+      if (done.chore.posted) {
+        const chat = await households.getTelegramHouseholdChat(done.chore.posted.chatId)
+        await settle(done.chore, done.nextDueDate, chat?.defaultLocale ?? 'ru')
+      }
+      return done
+    }
+  }
+
+  return {
+    service,
+    app,
+
+    async tick(): Promise<void> {
+      const targets = await households.listReminderTargets()
+      const seen = new Set<string>()
+      for (const target of targets) {
+        if (seen.has(target.householdId)) continue
+        seen.add(target.householdId)
+        const at = now()
+        if ((retryAt.get(target.householdId) ?? 0) > at.epochMilliseconds) continue
+        const local = at.toZonedDateTimeISO(target.timezone)
+        if (local.hour < SEND_FROM_HOUR || local.hour >= SEND_UNTIL_HOUR) continue
+        try {
+          const due = await repository.listUnposted(
+            target.householdId,
+            local.toPlainDate().toString()
+          )
+          for (const chore of due) await post(target, chore, target.locale, target.timezone)
+        } catch (error) {
+          logger?.warn(
+            { event: 'chore.post_failed', householdId: target.householdId, error },
+            'Could not post a due chore'
+          )
+        }
+      }
+    },
+
+    /** «Готово» under a posted chore. */
+    register(bot: Bot) {
+      bot.callbackQuery(DONE_CALLBACK, async (ctx) => {
+        const [, id, claimId] = ctx.match as RegExpMatchArray
+        const message = ctx.callbackQuery.message
+        const chat = ctx.chat
+          ? await households.getTelegramHouseholdChat(String(ctx.chat.id))
+          : null
+        const member =
+          chat && ctx.from
+            ? await households.getHouseholdMember(chat.householdId, String(ctx.from.id))
+            : null
+        const locale: BotLocale =
+          member?.preferredLocale ?? member?.householdDefaultLocale ?? chat?.defaultLocale ?? 'ru'
+        const copy = choreCopy[locale]
+        if (!chat || !member || member.status !== 'active' || !message) {
+          await ctx.answerCallbackQuery({ text: copy.toastMembersOnly, show_alert: true })
+          return
+        }
+        try {
+          const pressed = { chatId: String(message.chat.id), messageId: String(message.message_id) }
+          const done = await complete({
+            householdId: chat.householdId,
+            id: id!,
+            target: { claimId: claimId! },
+            memberId: member.id
+          })
+          // Pressed before its send was recorded: when the send returns, keep this message.
+          // Only a successful press marks it, so a stale tap can neither set nor clear it.
+          if (!done.chore.posted?.messageId) pressedClaims.add(claimId!)
+          // The pressed message is the one to settle, even before its send was recorded.
+          await settle(
+            { ...done.chore, posted: { dueDate: done.chore.dueDate, ...pressed } },
+            done.nextDueDate,
+            chat.defaultLocale
+          )
+          await ctx.answerCallbackQuery({
+            text: copy.toastDone(
+              done.nextDueDate ? formatDayDisplay(done.nextDueDate, locale) : null
+            )
+          })
+        } catch (error) {
+          if (error instanceof ChoreError) {
+            await ctx.answerCallbackQuery({ text: copy.toastStale })
+            await ctx
+              .editMessageReplyMarkup({ reply_markup: { inline_keyboard: [] } })
+              .catch(() => {})
+            return
+          }
+          logger?.error({ event: 'chore.done_failed', choreId: id, error }, 'Chore done failed')
+          await ctx.answerCallbackQuery({ text: copy.toastFailed, show_alert: true })
+        }
+      })
+    },
+
+    /** `POST /api/miniapp/chores`: every answer is the household's fresh list. */
+    miniAppHandler(handlerOptions: {
+      botToken: string
+      onboardingService: HouseholdOnboardingService
+      allowedOrigins: readonly string[]
+    }) {
+      const sessions = createMiniAppSessionService(handlerOptions)
+      return {
+        path: '/api/miniapp/chores',
+        async handler(request: Request): Promise<Response> {
+          const origin = allowedMiniAppOrigin(request, handlerOptions.allowedOrigins)
+          if (request.method === 'OPTIONS') return miniAppJsonResponse({}, 200, origin)
+          if (request.method !== 'POST')
+            return miniAppJsonResponse({ error: 'Method not allowed' }, 405, origin)
+          const invalid = () => miniAppJsonResponse({ error: 'invalid' }, 400, origin)
+          try {
+            // Malformed bodies stop here, before authentication reads them.
+            const text = await request.text()
+            let body: unknown
+            try {
+              body = JSON.parse(text)
+            } catch {
+              return invalid()
+            }
+            if (typeof body !== 'object' || body === null || Array.isArray(body)) return invalid()
+            const fields = body as Record<string, unknown>
+            const authFields = ['initData', 'joinToken', 'periodOverride', 'todayOverride']
+            if (
+              authFields.some((key) => fields[key] !== undefined && typeof fields[key] !== 'string')
+            )
+              return invalid()
+            const session = await sessions.authenticate(
+              await readMiniAppRequestPayload({ text: async () => text })
+            )
+            if (!session) {
+              return miniAppJsonResponse({ error: 'Invalid Telegram init data' }, 401, origin)
+            }
+            if (!session.authorized || !session.member) {
+              return miniAppJsonResponse({ error: 'Access limited to active members' }, 403, origin)
+            }
+            const { householdId, id: memberId } = session.member
+            const id = typeof fields.id === 'string' && UUID.test(fields.id) ? fields.id : null
+            switch (fields.operation ?? 'list') {
+              case 'list':
+                break
+              case 'save': {
+                const intervalDays = fields.intervalDays
+                if (
+                  (fields.id !== undefined && (!id || !Number.isInteger(fields.version))) ||
+                  typeof fields.title !== 'string' ||
+                  typeof fields.dueDate !== 'string' ||
+                  (intervalDays !== null && !Number.isInteger(intervalDays))
+                )
+                  return invalid()
+                const values = {
+                  title: fields.title,
+                  intervalDays: intervalDays as number | null,
+                  dueDate: fields.dueDate
+                }
+                await app.save(
+                  householdId,
+                  id ? { ...values, id, version: fields.version as number } : values
+                )
+                break
+              }
+              case 'delete':
+                if (!id) return invalid()
+                await app.remove(householdId, id)
+                break
+              case 'done': {
+                if (!id || !Number.isInteger(fields.version)) return invalid()
+                await app.done({ householdId, id, version: fields.version as number, memberId })
+                break
+              }
+              default:
+                return miniAppJsonResponse({ error: 'Unknown operation' }, 400, origin)
+            }
+            const [chores, timezone] = await Promise.all([
+              service.list(householdId),
+              timezoneOf(householdId)
+            ])
+            return miniAppJsonResponse(
+              {
+                chores: chores.map((chore) => choreView(chore, timezone)),
+                today: localDate(now(), timezone)
+              },
+              200,
+              origin
+            )
+          } catch (error) {
+            if (error instanceof ChoreError) {
+              const status = error.code === 'not_found' ? 404 : error.code === 'stale' ? 409 : 400
+              return miniAppJsonResponse({ error: error.code }, status, origin)
+            }
+            logger?.error({ event: 'chore.api_failed', error }, 'Chore request failed')
+            return miniAppJsonResponse({ error: 'Could not save the chore' }, 500, origin)
+          }
+        }
+      }
+    }
+  }
+}

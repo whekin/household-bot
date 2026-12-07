@@ -121,13 +121,8 @@ export {
   paymentKindSummaryForRecording,
   type MemberPaymentGuidance
 } from './payment-guidance'
-export {
-  createRoutineService,
-  RoutineError,
-  materializeRoutineDay,
-  routineDate
-} from './routine-service'
-export type { RoutineService, RoutineActor } from './routine-service'
+export { ChoreError, createChoreService } from './chore-service'
+export type { ChoreErrorCode, ChoreService } from './chore-service'
 export {
   explicitMoneyAmounts,
   hasExplicitMoneyUnit,

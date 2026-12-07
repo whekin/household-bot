@@ -133,13 +133,11 @@ export type {
   TopicMessageHistoryRepository
 } from './topic-message-history'
 export type {
-  RoutineRow,
-  RoutineDay,
-  RoutineDestination,
-  RoutineMessage,
-  RoutineDocument,
-  RoutineRepository
-} from './routines'
+  ChoreCompletionTarget,
+  ChorePostedMessage,
+  ChoreRepository,
+  HouseholdChore
+} from './chores'
 export type {
   OverduePaymentDigestRecord,
   OverduePaymentDigestRepository

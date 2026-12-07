@@ -4,7 +4,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./testing/routines": "./src/routine-test-fixtures.ts"
+    "./testing/chores": "./src/chore-test-fixtures.ts"
   },
   "scripts": {
     "build": "bun build src/index.ts --outdir dist --target bun",

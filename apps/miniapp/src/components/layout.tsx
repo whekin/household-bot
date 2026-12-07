@@ -158,7 +158,7 @@ export function AppHeader() {
         </h1>
       </div>
       <div className="flex shrink-0 flex-wrap justify-end gap-1.5 pb-1">
-        {session.mode === 'demo' ? <Badge tone="routine">{copy.demoBadge}</Badge> : null}
+        {session.mode === 'demo' ? <Badge tone="chore">{copy.demoBadge}</Badge> : null}
         {testingRolePreview ? (
           <Badge tone="warning">
             {testingRolePreview === 'admin' ? copy.adminTag : copy.residentTag}

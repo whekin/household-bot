@@ -45,7 +45,6 @@ export const enBotTranslations: BotTranslationCatalog = {
     householdStatusButton: '🏠 Household',
     balancesButton: '🛒 Purchases',
     fullBillButton: '🔎 Details',
-    routinesButton: '🧹 Chores',
     menuButton: '‹ Menu',
     miniAppButton: '📱 App',
     setupButton: '⚙️ Setup',

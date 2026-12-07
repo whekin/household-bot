@@ -84,13 +84,13 @@ function LinkRow({
 }
 
 /**
- * The people and the rules: housemates, shared routines, your own preferences, and
+ * The people and the rules: housemates, chores, your own preferences, and
  * — for admins — how the house is billed.
  */
 export function HouseView() {
   const session = useReadySession()
   const { copy, locale } = useI18n()
-  const { openRoutines } = useAppNav()
+  const { openChores } = useAppNav()
   const {
     dashboard,
     loading,
@@ -128,7 +128,7 @@ export function HouseView() {
         <button
           type="button"
           onClick={() => setAdminSheet('pending')}
-          className="flex w-full animate-rise items-center gap-3 rounded-[24px] bg-routine-soft p-4 text-left text-routine-ink"
+          className="flex w-full animate-rise items-center gap-3 rounded-[24px] bg-chore-soft p-4 text-left text-chore-ink"
         >
           <UserPlus className="size-5 shrink-0" />
           <span className="min-w-0 flex-1 text-sm font-semibold">
@@ -195,15 +195,15 @@ export function HouseView() {
       <section className="animate-rise">
         <button
           type="button"
-          onClick={openRoutines}
-          className="flex w-full items-center gap-3 rounded-[24px] bg-routine-soft p-4 text-left text-routine-ink transition-transform active:scale-[0.99]"
+          onClick={openChores}
+          className="flex w-full items-center gap-3 rounded-[24px] bg-chore-soft p-4 text-left text-chore-ink transition-transform active:scale-[0.99]"
         >
-          <span className="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-routine text-white">
+          <span className="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-chore text-white">
             <ListChecks className="size-5" />
           </span>
           <span className="min-w-0 flex-1">
-            <span className="block text-[15px] font-semibold">{copy.houseRoutines}</span>
-            <span className="block text-xs opacity-75">{copy.houseRoutinesHint}</span>
+            <span className="block text-[15px] font-semibold">{copy.houseChores}</span>
+            <span className="block text-xs opacity-75">{copy.houseChoresHint}</span>
           </span>
           <ChevronRight className="size-4 opacity-60" />
         </button>
@@ -270,7 +270,7 @@ export function HouseView() {
       <footer className="flex flex-col items-center gap-1 pb-2 pt-2 text-center">
         <p className="font-display text-sm font-bold">{copy.appTitle}</p>
         {session.mode === 'demo' ? (
-          <Badge tone="routine">{copy.demoBadge}</Badge>
+          <Badge tone="chore">{copy.demoBadge}</Badge>
         ) : (
           <p className="text-xs text-faint">{copy.houseLive}</p>
         )}

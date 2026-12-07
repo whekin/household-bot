@@ -275,14 +275,14 @@ export const secretIds = {
   openaiApiKey: secrets.openaiApiKey.id
 }
 
-// Recurring routines must wake even when there are no finance one-shot dispatches.
-new aws.scheduler.Schedule(`${appName}-${environment}-routine-tick`, {
+// Chores and the other background jobs must wake even when there are no finance one-shot dispatches.
+new aws.scheduler.Schedule(`${appName}-${environment}-background-tick`, {
   groupName: schedulerGroup.name,
   scheduleExpression: 'rate(1 minute)',
   flexibleTimeWindow: { mode: 'OFF' },
   target: {
     arn: lambda.arn,
     roleArn: schedulerInvokeRole.arn,
-    input: JSON.stringify({ source: 'household.routine-tick' })
+    input: JSON.stringify({ source: 'household.background-tick' })
   }
 })

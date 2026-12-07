@@ -16,7 +16,7 @@ const badgeVariants = cva(
         util: 'bg-util-soft text-util-ink',
         rent: 'bg-rent-soft text-rent-ink',
         buys: 'bg-buys-soft text-buys-ink',
-        routine: 'bg-routine-soft text-routine-ink',
+        chore: 'bg-chore-soft text-chore-ink',
         outline: 'border border-border text-faint'
       }
     },

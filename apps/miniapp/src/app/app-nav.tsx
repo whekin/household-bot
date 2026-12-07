@@ -11,7 +11,7 @@ type AppNav = {
   navigate: (tab: TabId) => void
   openAdd: () => void
   openBuys: (options?: { transfer?: boolean }) => void
-  openRoutines: () => void
+  openChores: () => void
   /** The balance statement; the viewer and their newest month unless told otherwise. */
   openStatement: (route?: Partial<StatementRoute>) => void
 }
