@@ -268,6 +268,7 @@ export const ruBotTranslations: BotTranslationCatalog = {
     splitCustomLine: 'свои суммы',
     payerLine: (displayName) => `💳 ${displayName}`,
     payerSplitLine: (displayName, split) => `💳 ${displayName} · ${split}`,
+    billLine: (month) => `🧾 В счёт за ${month}`,
     payerFallbackQuestion: 'Не ясно, кто платил. Выберите ниже.',
     payerButton: (displayName) => displayName,
     payerSelectedToast: (displayName) => `Платит ${displayName}`,

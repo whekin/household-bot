@@ -434,6 +434,11 @@ export const purchaseMessages = pgTable(
     needsReview: integer('needs_review').default(1).notNull(),
     parserError: text('parser_error'),
     processingStatus: text('processing_status').default('pending').notNull(),
+    // The bill (YYYY-MM) this purchase goes into: the one still open when it was
+    // confirmed, fixed then so later settings changes do not move it.
+    billingPeriod: text('billing_period'),
+    // An admin's choice of a different bill, overriding `billingPeriod`.
+    billingPeriodOverride: text('billing_period_override'),
     ingestedAt: timestamp('ingested_at', { withTimezone: true }).defaultNow().notNull()
   },
   (table) => ({
@@ -822,7 +827,10 @@ export const utilityBillingPlans = pgTable(
     payload: jsonb('payload')
       .default(sql`'{}'::jsonb`)
       .notNull(),
-    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull()
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    // When the household was told about this version (or it became the baseline that
+    // later changes are compared against). Claimed once, so a change is announced once.
+    announcedAt: timestamp('announced_at', { withTimezone: true })
   },
   (table) => ({
     cycleVersionUnique: uniqueIndex('utility_billing_plans_cycle_version_unique').on(

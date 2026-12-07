@@ -10,3 +10,4 @@ export { createDbScheduledDispatchRepository } from './scheduled-dispatch-reposi
 export { createDbTelegramPendingActionRepository } from './telegram-pending-action-repository'
 export { createDbTopicMessageHistoryRepository } from './topic-message-history-repository'
 export { createDbRoutineRepository } from './routine-repository'
+export { billingPeriodForPurchaseConfirmedAt } from './purchase-billing-period'

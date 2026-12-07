@@ -1,18 +1,21 @@
-import { Check, PenLine } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { Check, PenLine, ReceiptText } from 'lucide-react'
+import { useState, type ReactNode } from 'react'
 
+import { setMiniAppPurchaseBill } from '@/api'
 import { useDashboard } from '@/app/dashboard-context'
-import { useReadySession } from '@/app/session-context'
+import { useReadySession, useSession } from '@/app/session-context'
 import { Avatar } from '@/components/avatar'
 import { KindIcon } from '@/components/kind'
 import { formatMoney } from '@/components/money'
 import { Button } from '@/components/ui/button'
+import { useToast } from '@/components/toast'
 import { Sheet } from '@/components/ui/dialog'
 import { useI18n } from '@/i18n/context'
 import { cn } from '@/lib/cn'
 import { formatCyclePeriod, formatFriendlyDate } from '@/lib/dates'
 import { canEditLedgerEntry } from '@/lib/ledger-helpers'
 import { majorStringToMinor } from '@/lib/money'
+import { confirmDialog } from '@/telegram/webapp'
 import {
   entryIcon,
   entryKind,
@@ -45,11 +48,44 @@ export function EntrySheet({
 }) {
   const { copy, locale } = useI18n()
   const session = useReadySession()
-  const { dashboard, effectiveIsAdmin } = useDashboard()
+  const { initData, handleMiniAppRequestError } = useSession()
+  const { dashboard, effectiveIsAdmin, refresh } = useDashboard()
+  const { showToast } = useToast()
+  const [moving, setMoving] = useState(false)
   if (!dashboard) return null
 
   const meId = session.member.id
-  const editable = canEditLedgerEntry({ entry, currentMemberId: meId, isAdmin: effectiveIsAdmin })
+  const editable = canEditLedgerEntry({
+    entry,
+    currentMemberId: meId,
+    isAdmin: effectiveIsAdmin,
+    openPeriod: dashboard.period
+  })
+  const openMonth = formatCyclePeriod(dashboard.period, locale)
+  const billingPeriod = entry.kind === 'purchase' ? entry.billingPeriod : undefined
+  const inLaterBill = billingPeriod !== undefined && billingPeriod > dashboard.period
+  const movedIn = billingPeriod === dashboard.period && entry.billingPeriodOverridden === true
+
+  async function moveBill(intoOpenBill: boolean) {
+    if (!initData || moving) return
+    if (
+      intoOpenBill &&
+      !(await confirmDialog(copy.entryBillMoveInConfirm.replace('{month}', openMonth)))
+    ) {
+      return
+    }
+    setMoving(true)
+    try {
+      await setMiniAppPurchaseBill(initData, { purchaseId: entry.id, intoOpenBill })
+      await refresh()
+      showToast(copy.formSaved, 'success')
+      onOpenChange(false)
+    } catch (error) {
+      if (!handleMiniAppRequestError(error)) showToast(copy.formSaveFailed, 'error')
+    } finally {
+      setMoving(false)
+    }
+  }
   const names = new Map(dashboard.members.map((member) => [member.memberId, member.displayName]))
   const showOriginal =
     entry.currency !== entry.displayCurrency || entry.amountMajor !== entry.displayAmountMajor
@@ -114,10 +150,10 @@ export function EntrySheet({
           {entry.occurredAt ? (
             <Row label={copy.entryDate}>{formatFriendlyDate(entry.occurredAt, locale)}</Row>
           ) : null}
-          {entry.kind === 'purchase' && entry.originPeriod ? (
-            <Row label={copy.entryForMonth}>
+          {billingPeriod ? (
+            <Row label={copy.entryBill}>
               <span className="inline-block first-letter:uppercase">
-                {formatCyclePeriod(entry.originPeriod, locale)}
+                {formatCyclePeriod(billingPeriod, locale)}
               </span>
             </Row>
           ) : null}
@@ -177,6 +213,31 @@ export function EntrySheet({
                 )
               })}
             </ul>
+          </section>
+        ) : null}
+
+        {inLaterBill || movedIn ? (
+          <section className="space-y-2 rounded-[24px] bg-card p-4">
+            <p className="flex gap-2 text-xs text-muted-foreground">
+              <ReceiptText className="mt-px size-3.5 shrink-0" />
+              {(inLaterBill ? copy.entryBillLater : copy.entryBillMovedIn).replace(
+                '{month}',
+                openMonth
+              )}
+            </p>
+            {effectiveIsAdmin ? (
+              <Button
+                variant="secondary"
+                className="w-full"
+                disabled={moving}
+                onClick={() => void moveBill(inLaterBill)}
+              >
+                {(inLaterBill ? copy.entryBillMoveIn : copy.entryBillMoveBack).replace(
+                  '{month}',
+                  openMonth
+                )}
+              </Button>
+            ) : null}
           </section>
         ) : null}
 

@@ -3,7 +3,9 @@ import type { Bot, Context } from 'grammy'
 import type { FinanceCommandService } from '@household/application'
 import {
   formatMoneyDisplay,
+  formatMonthDisplay,
   Money,
+  purchaseBillingPeriod,
   splitEvenlyByMember,
   type CurrencyCode,
   type SupportedLocale
@@ -209,6 +211,8 @@ export function renderPurchaseTopicNotice(input: {
   locale: BotLocale
   purchase: FinanceParsedPurchaseRecord
   members: readonly HouseholdMemberRecord[]
+  /** The bill (YYYY-MM) the purchase goes into, so nobody wonders when it is paid back. */
+  billingPeriod?: string | null
 }): RenderedPurchaseTopicNotice {
   const t = getBotTranslations(input.locale).purchase
   const payer =
@@ -219,6 +223,7 @@ export function renderPurchaseTopicNotice(input: {
     payer
       ? t.payerSplitLine(escapeHtml(payer), splitLine(input.locale, input.purchase))
       : splitLine(input.locale, input.purchase),
+    input.billingPeriod ? t.billLine(formatMonthDisplay(input.billingPeriod, input.locale)) : null,
     participants ? '' : null,
     participants
   ]
@@ -298,6 +303,7 @@ export function createPurchaseTopicNoticeService(input: {
     | 'getHouseholdTopicBinding'
     | 'getHouseholdMember'
     | 'listHouseholdMembers'
+    | 'getHouseholdBillingSettings'
   >
   financeRepositoryForHousehold: (householdId: string) => FinanceRepository
   financeServiceForHousehold: (householdId: string) => FinanceCommandService
@@ -308,6 +314,25 @@ export function createPurchaseTopicNoticeService(input: {
       .getHouseholdChatByHouseholdId(householdId)
       .catch(() => null)
     return asBotLocale(household?.defaultLocale ?? 'en')
+  }
+
+  /** The bill the card names: an admin's choice, else the one fixed at confirmation. */
+  async function billingPeriodForCard(
+    householdId: string,
+    purchase: FinanceParsedPurchaseRecord
+  ): Promise<string | null> {
+    const stored = purchase.billingPeriodOverride ?? purchase.billingPeriod
+    if (stored) return stored
+    const settings = await input.householdConfigurationRepository
+      .getHouseholdBillingSettings(householdId)
+      .catch(() => null)
+    return settings
+      ? purchaseBillingPeriod({
+          recordedAt: purchase.recordedAt,
+          timezone: settings.timezone,
+          closeDay: settings.utilitiesReminderDay
+        }).toString()
+      : null
   }
 
   async function renderForPurchase(
@@ -322,11 +347,12 @@ export function createPurchaseTopicNoticeService(input: {
       return null
     }
 
-    const [locale, members] = await Promise.all([
+    const [locale, members, billingPeriod] = await Promise.all([
       localeForHousehold(householdId),
-      input.householdConfigurationRepository.listHouseholdMembers(householdId)
+      input.householdConfigurationRepository.listHouseholdMembers(householdId),
+      billingPeriodForCard(householdId, purchase)
     ])
-    return renderPurchaseTopicNotice({ locale, purchase, members })
+    return renderPurchaseTopicNotice({ locale, purchase, members, billingPeriod })
   }
 
   async function recordFailedMapping(inputValue: {
@@ -612,10 +638,16 @@ export function createPurchaseTopicNoticeService(input: {
         return
       }
 
-      const members = await input.householdConfigurationRepository.listHouseholdMembers(
-        binding.householdId
-      )
-      const rendered = renderPurchaseTopicNotice({ locale, purchase: result.purchase, members })
+      const [members, billingPeriod] = await Promise.all([
+        input.householdConfigurationRepository.listHouseholdMembers(binding.householdId),
+        billingPeriodForCard(binding.householdId, result.purchase)
+      ])
+      const rendered = renderPurchaseTopicNotice({
+        locale,
+        purchase: result.purchase,
+        members,
+        billingPeriod
+      })
       await ctx
         .editMessageText(rendered.text, {
           parse_mode: rendered.parseMode,

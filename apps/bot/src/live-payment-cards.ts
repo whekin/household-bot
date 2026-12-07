@@ -29,7 +29,7 @@ export interface LivePaymentCardService {
     // Callers that just mutated the period already hold a fresh dashboard. Reusing it
     // saves a full rebuild — the single most expensive read in the bot.
     dashboard?: FinanceDashboard
-  }): Promise<void>
+  }): Promise<readonly string[]>
 }
 
 export function createLivePaymentCardService(options: {
@@ -65,9 +65,11 @@ export function createLivePaymentCardService(options: {
         })
       ])
       if (!dashboard) {
-        return
+        return []
       }
 
+      // Message ids of the cards that now show this dashboard.
+      const current: string[] = []
       await Promise.all(
         cards.map(async (card) => {
           const buildContent =
@@ -93,9 +95,11 @@ export function createLivePaymentCardService(options: {
               parseMode: content.parseMode,
               ...(content.replyMarkup ? { replyMarkup: content.replyMarkup } : {})
             })
+            current.push(card.telegramMessageId)
           } catch (error) {
             const message = error instanceof Error ? error.message : String(error)
             if (/message is not modified/i.test(message)) {
+              current.push(card.telegramMessageId)
               return
             }
             if (/message to edit not found|message can't be edited/i.test(message)) {
@@ -120,6 +124,7 @@ export function createLivePaymentCardService(options: {
           }
         })
       )
+      return current
     }
   }
 }

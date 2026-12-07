@@ -25,6 +25,7 @@ import {
 import { createRepaymentRepository } from './repayment-repository'
 import { createUtilityBillImportRepository } from './utility-bill-import-repository'
 import { randomUUID } from 'node:crypto'
+import { billingPeriodForPurchaseConfirmedAt } from './purchase-billing-period'
 import { nextPaymentFundingPhase } from './payment-funding-phase'
 
 type FinanceTransaction = Parameters<
@@ -167,6 +168,7 @@ function mapUtilityBillingPlanRecord(row: {
   reason: string | null
   payload: unknown
   createdAt: Date | string
+  announcedAt?: Date | string | null
 }): FinanceUtilityBillingPlanRecord {
   return {
     id: row.id,
@@ -183,7 +185,8 @@ function mapUtilityBillingPlanRecord(row: {
     updatedFromPlanId: row.updatedFromPlanId,
     reason: row.reason,
     payload: mapUtilityBillingPlanPayload(row.payload),
-    createdAt: instantFromDatabaseValue(row.createdAt)!
+    createdAt: instantFromDatabaseValue(row.createdAt)!,
+    announcedAt: row.announcedAt ? instantFromDatabaseValue(row.announcedAt) : null
   }
 }
 
@@ -255,6 +258,9 @@ export function createDbFinanceRepository(
         currency: schema.purchaseMessages.parsedCurrency,
         description: schema.purchaseMessages.parsedItemDescription,
         occurredAt: schema.purchaseMessages.messageSentAt,
+        recordedAt: schema.purchaseMessages.ingestedAt,
+        billingPeriod: schema.purchaseMessages.billingPeriod,
+        billingPeriodOverride: schema.purchaseMessages.billingPeriodOverride,
         splitMode: schema.purchaseMessages.participantSplitMode
       })
       .from(schema.purchaseMessages)
@@ -290,6 +296,9 @@ export function createDbFinanceRepository(
       currency: toCurrencyCode(row.currency),
       description: row.description,
       occurredAt: instantFromDatabaseValue(row.occurredAt),
+      recordedAt: instantFromDatabaseValue(row.recordedAt)!,
+      billingPeriod: row.billingPeriod,
+      billingPeriodOverride: row.billingPeriodOverride,
       splitMode: row.splitMode === 'custom_amounts' ? 'custom_amounts' : 'equal',
       participants: participantsByPurchaseId.get(row.id) ?? []
     }
@@ -369,7 +378,8 @@ export function createDbFinanceRepository(
         updatedFromPlanId: schema.utilityBillingPlans.updatedFromPlanId,
         reason: schema.utilityBillingPlans.reason,
         payload: schema.utilityBillingPlans.payload,
-        createdAt: schema.utilityBillingPlans.createdAt
+        createdAt: schema.utilityBillingPlans.createdAt,
+        announcedAt: schema.utilityBillingPlans.announcedAt
       })
       .from(schema.utilityBillingPlans)
       .where(inArray(schema.utilityBillingPlans.cycleId, [...cycleIds]))
@@ -979,6 +989,7 @@ export function createDbFinanceRepository(
         parsedCurrency: input.currency,
         participantSplitMode: input.splitMode ?? 'equal',
         processingStatus: 'confirmed',
+        billingPeriod: await billingPeriodForPurchaseConfirmedAt(db, householdId, nowInstant()),
         parserError: null,
         needsReview: 0
       })
@@ -1004,6 +1015,9 @@ export function createDbFinanceRepository(
           currency: schema.purchaseMessages.parsedCurrency,
           description: schema.purchaseMessages.parsedItemDescription,
           occurredAt: schema.purchaseMessages.messageSentAt,
+          recordedAt: schema.purchaseMessages.ingestedAt,
+          billingPeriod: schema.purchaseMessages.billingPeriod,
+          billingPeriodOverride: schema.purchaseMessages.billingPeriodOverride,
           splitMode: schema.purchaseMessages.participantSplitMode
         })
         .from(schema.purchaseMessages)
@@ -1032,6 +1046,9 @@ export function createDbFinanceRepository(
         currency: toCurrencyCode(row.currency),
         description: row.description,
         occurredAt: row.occurredAt ? instantFromDatabaseValue(row.occurredAt) : null,
+        recordedAt: instantFromDatabaseValue(row.recordedAt)!,
+        billingPeriod: row.billingPeriod,
+        billingPeriodOverride: row.billingPeriodOverride,
         cyclePeriod: null,
         splitMode: row.splitMode as 'equal' | 'custom_amounts',
         participants: participantRows.map((p) => ({
@@ -1040,6 +1057,36 @@ export function createDbFinanceRepository(
           shareAmountMinor: p.shareAmountMinor
         }))
       }
+    },
+
+    async setPurchaseBillingPeriodOverride(input) {
+      return await db.transaction(async (tx) => {
+        // Locks the open cycles, so the month cannot close under this write.
+        const open = await tx
+          .select({ id: schema.billingCycles.id })
+          .from(schema.billingCycles)
+          .where(
+            and(
+              eq(schema.billingCycles.householdId, householdId),
+              eq(schema.billingCycles.period, input.openPeriod),
+              isNull(schema.billingCycles.closedAt)
+            )
+          )
+          .for('update')
+        if (open.length === 0) return false
+        const rows = await tx
+          .update(schema.purchaseMessages)
+          .set({ billingPeriodOverride: input.billingPeriodOverride })
+          .where(
+            and(
+              eq(schema.purchaseMessages.householdId, householdId),
+              eq(schema.purchaseMessages.id, input.purchaseId)
+            )
+          )
+          .returning({ id: schema.purchaseMessages.id })
+        if (rows.length > 0) await markOpenPaymentBalancesPending(tx)
+        return rows.length > 0
+      })
     },
 
     async updateParsedPurchase(input) {
@@ -1084,6 +1131,9 @@ export function createDbFinanceRepository(
             currency: schema.purchaseMessages.parsedCurrency,
             description: schema.purchaseMessages.parsedItemDescription,
             occurredAt: schema.purchaseMessages.messageSentAt,
+            recordedAt: schema.purchaseMessages.ingestedAt,
+            billingPeriod: schema.purchaseMessages.billingPeriod,
+            billingPeriodOverride: schema.purchaseMessages.billingPeriodOverride,
             splitMode: schema.purchaseMessages.participantSplitMode
           })
 
@@ -1128,6 +1178,9 @@ export function createDbFinanceRepository(
           currency: toCurrencyCode(row.currency),
           description: row.description,
           occurredAt: instantFromDatabaseValue(row.occurredAt),
+          recordedAt: instantFromDatabaseValue(row.recordedAt)!,
+          billingPeriod: row.billingPeriod,
+          billingPeriodOverride: row.billingPeriodOverride,
           cyclePeriod: null,
           splitMode: row.splitMode === 'custom_amounts' ? 'custom_amounts' : 'equal',
           participants: participants.map((participant) => ({
@@ -2230,7 +2283,8 @@ export function createDbFinanceRepository(
           updatedFromPlanId: schema.utilityBillingPlans.updatedFromPlanId,
           reason: schema.utilityBillingPlans.reason,
           payload: schema.utilityBillingPlans.payload,
-          createdAt: schema.utilityBillingPlans.createdAt
+          createdAt: schema.utilityBillingPlans.createdAt,
+          announcedAt: schema.utilityBillingPlans.announcedAt
         })
         .from(schema.utilityBillingPlans)
         .where(
@@ -2284,7 +2338,8 @@ export function createDbFinanceRepository(
           updatedFromPlanId: schema.utilityBillingPlans.updatedFromPlanId,
           reason: schema.utilityBillingPlans.reason,
           payload: schema.utilityBillingPlans.payload,
-          createdAt: schema.utilityBillingPlans.createdAt
+          createdAt: schema.utilityBillingPlans.createdAt,
+          announcedAt: schema.utilityBillingPlans.announcedAt
         })
 
       const row = rows[0]
@@ -2312,7 +2367,8 @@ export function createDbFinanceRepository(
             updatedFromPlanId: schema.utilityBillingPlans.updatedFromPlanId,
             reason: schema.utilityBillingPlans.reason,
             payload: schema.utilityBillingPlans.payload,
-            createdAt: schema.utilityBillingPlans.createdAt
+            createdAt: schema.utilityBillingPlans.createdAt,
+            announcedAt: schema.utilityBillingPlans.announcedAt
           })
           .from(schema.utilityBillingPlans)
           .where(
@@ -2390,7 +2446,8 @@ export function createDbFinanceRepository(
             updatedFromPlanId: schema.utilityBillingPlans.updatedFromPlanId,
             reason: schema.utilityBillingPlans.reason,
             payload: schema.utilityBillingPlans.payload,
-            createdAt: schema.utilityBillingPlans.createdAt
+            createdAt: schema.utilityBillingPlans.createdAt,
+            announcedAt: schema.utilityBillingPlans.announcedAt
           })
 
         const row = rows[0]
@@ -2400,6 +2457,21 @@ export function createDbFinanceRepository(
 
         return mapUtilityBillingPlanRecord(row)
       })
+    },
+
+    async markUtilityBillingPlanAnnounced(planId, announcedAt) {
+      const rows = await db
+        .update(schema.utilityBillingPlans)
+        .set({ announcedAt: new Date(announcedAt.epochMilliseconds) })
+        .where(
+          and(
+            eq(schema.utilityBillingPlans.id, planId),
+            eq(schema.utilityBillingPlans.householdId, householdId),
+            isNull(schema.utilityBillingPlans.announcedAt)
+          )
+        )
+        .returning({ id: schema.utilityBillingPlans.id })
+      return rows.length > 0
     },
 
     async updateUtilityBillingPlanStatus(planId, status) {
@@ -2424,7 +2496,8 @@ export function createDbFinanceRepository(
           updatedFromPlanId: schema.utilityBillingPlans.updatedFromPlanId,
           reason: schema.utilityBillingPlans.reason,
           payload: schema.utilityBillingPlans.payload,
-          createdAt: schema.utilityBillingPlans.createdAt
+          createdAt: schema.utilityBillingPlans.createdAt,
+          announcedAt: schema.utilityBillingPlans.announcedAt
         })
 
       const row = rows[0]
@@ -2935,6 +3008,9 @@ export function createDbFinanceRepository(
           currency: schema.purchaseMessages.parsedCurrency,
           description: schema.purchaseMessages.parsedItemDescription,
           occurredAt: schema.purchaseMessages.messageSentAt,
+          recordedAt: schema.purchaseMessages.ingestedAt,
+          billingPeriod: schema.purchaseMessages.billingPeriod,
+          billingPeriodOverride: schema.purchaseMessages.billingPeriodOverride,
           splitMode: schema.purchaseMessages.participantSplitMode
         })
         .from(schema.purchaseMessages)
@@ -2969,6 +3045,9 @@ export function createDbFinanceRepository(
         currency: toCurrencyCode(row.currency!),
         description: row.description,
         occurredAt: instantFromDatabaseValue(row.occurredAt),
+        recordedAt: instantFromDatabaseValue(row.recordedAt)!,
+        billingPeriod: row.billingPeriod,
+        billingPeriodOverride: row.billingPeriodOverride,
         splitMode: row.splitMode === 'custom_amounts' ? 'custom_amounts' : 'equal',
         participants: participantsByPurchaseId.get(row.id) ?? []
       }))
@@ -2986,6 +3065,9 @@ export function createDbFinanceRepository(
           currency: schema.purchaseMessages.parsedCurrency,
           description: schema.purchaseMessages.parsedItemDescription,
           occurredAt: schema.purchaseMessages.messageSentAt,
+          recordedAt: schema.purchaseMessages.ingestedAt,
+          billingPeriod: schema.purchaseMessages.billingPeriod,
+          billingPeriodOverride: schema.purchaseMessages.billingPeriodOverride,
           splitMode: schema.purchaseMessages.participantSplitMode
         })
         .from(schema.purchaseMessages)
@@ -3019,6 +3101,9 @@ export function createDbFinanceRepository(
         currency: toCurrencyCode(row.currency!),
         description: row.description,
         occurredAt: instantFromDatabaseValue(row.occurredAt),
+        recordedAt: instantFromDatabaseValue(row.recordedAt)!,
+        billingPeriod: row.billingPeriod,
+        billingPeriodOverride: row.billingPeriodOverride,
         splitMode: row.splitMode === 'custom_amounts' ? 'custom_amounts' : 'equal',
         participants: participantsByPurchaseId.get(row.id) ?? []
       }))

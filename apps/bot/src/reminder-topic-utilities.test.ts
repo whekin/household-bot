@@ -327,6 +327,7 @@ function createFinanceService(): FinanceCommandService & {
     generateDashboard: async () => null,
     ensureDashboardMaterialized: async () => null,
     refreshUtilityBillingPlan: async () => null,
+    setPurchaseBill: async () => ({ status: 'not_found' as const }),
     previewUtilityBillingPlanRefresh: async () => null,
     generateBillingAuditExport: async () => null,
     generateStatement: async () => null,

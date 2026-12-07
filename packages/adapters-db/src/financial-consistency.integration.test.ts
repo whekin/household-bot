@@ -79,7 +79,18 @@ async function fixture(rateMicros = 1000000n) {
     }
   })
   await service.ensureExpectedCycle()
+  // These scenarios are about purchases in the bill being paid, whatever day the
+  // suite runs: each new purchase counts as confirmed before the open bill closed.
+  async function addPurchase(...args: Parameters<typeof service.addPurchase>) {
+    const added = await service.addPurchase(...args)
+    await client.db
+      .update(schema.purchaseMessages)
+      .set({ billingPeriod: period })
+      .where(eq(schema.purchaseMessages.id, added.purchaseId))
+    return added
+  }
   return {
+    addPurchase,
     client,
     config,
     finance,
@@ -124,7 +135,7 @@ integration(
       })
       await f.service.addUtilityBill('Internet', '61.39', f.ids.stas, 'GEL', f.period)
       const before = (await f.service.generateDashboard(f.period))!
-      await f.service.addPurchase('Later groceries', '4.00', f.ids.alisa, 'GEL')
+      await f.addPurchase('Later groceries', '4.00', f.ids.alisa, 'GEL')
       const after = (await f.service.generateDashboard(f.period))!
       expect(after.utilityBillingPlan!.version).toBe(before.utilityBillingPlan!.version)
       expect(after.utilityBillingPlan!.categories).toEqual(before.utilityBillingPlan!.categories)
@@ -284,7 +295,7 @@ integration(
     const f = await fixture()
     try {
       await f.service.ensureExpectedCycle()
-      await f.service.addPurchase('Shared goods', '40.00', f.ids.stas, 'GEL')
+      await f.addPurchase('Shared goods', '40.00', f.ids.stas, 'GEL')
       await f.service.addUtilityBill('Electricity', '80.00', f.ids.stas, 'GEL', f.period)
       const cycle = (await f.finance.repository.getCycleByPeriod(f.period))!
       const bill = (await f.finance.repository.listUtilityBillsForCycle(cycle.id))[0]!
@@ -447,7 +458,7 @@ integration(
     const f = await fixture()
     try {
       await f.service.ensureExpectedCycle()
-      await f.service.addPurchase('Shared goods', '40.00', f.ids.stas, 'GEL')
+      await f.addPurchase('Shared goods', '40.00', f.ids.stas, 'GEL')
       await f.service.addUtilityBill('Electricity', '80.00', f.ids.stas, 'GEL', f.period)
       const cycle = (await f.finance.repository.getCycleByPeriod(f.period))!
       const bill = (await f.finance.repository.listUtilityBillsForCycle(cycle.id))[0]!
@@ -521,7 +532,7 @@ integration(
     const f = await fixture()
     try {
       await f.service.ensureExpectedCycle()
-      await f.service.addPurchase('Shared goods', '40.00', f.ids.stas, 'GEL')
+      await f.addPurchase('Shared goods', '40.00', f.ids.stas, 'GEL')
       await f.service.addUtilityBill('Electricity', '80.00', f.ids.stas, 'GEL', f.period)
       const cycle = (await f.finance.repository.getCycleByPeriod(f.period))!
       const bill = (await f.finance.repository.listUtilityBillsForCycle(cycle.id))[0]!
@@ -779,7 +790,7 @@ integration(
   async () => {
     const f = await fixture()
     try {
-      await f.service.addPurchase('Groceries', '40', f.ids.stas, 'GEL')
+      await f.addPurchase('Groceries', '40', f.ids.stas, 'GEL')
       await f.service.addUtilityBill('Electricity', '80', f.ids.stas, 'GEL', f.period)
       const cycle = (await f.finance.repository.getCycleByPeriod(f.period))!
       const bill = (await f.finance.repository.listUtilityBillsForCycle(cycle.id))[0]!
@@ -803,7 +814,7 @@ integration(
   async () => {
     const f = await fixture()
     try {
-      const purchase = (await f.service.addPurchase('Groceries', '40', f.ids.stas, 'GEL'))!
+      const purchase = (await f.addPurchase('Groceries', '40', f.ids.stas, 'GEL'))!
       await f.service.manuallyResolvePurchase({
         purchaseId: purchase.purchaseId,
         allocations: [{ memberId: f.ids.ion, amountMajor: '10' }]
@@ -843,7 +854,7 @@ integration(
   async () => {
     const f = await fixture()
     try {
-      const first = (await f.service.addPurchase(
+      const first = (await f.addPurchase(
         'First',
         '40',
         f.ids.stas,
@@ -851,7 +862,7 @@ integration(
         undefined,
         `${f.period}-01`
       ))!
-      const second = (await f.service.addPurchase(
+      const second = (await f.addPurchase(
         'Second',
         '40',
         f.ids.stas,
@@ -891,7 +902,7 @@ integration(
   async () => {
     const f = await fixture()
     try {
-      await f.service.addPurchase('Groceries', '40', f.ids.stas, 'GEL')
+      await f.addPurchase('Groceries', '40', f.ids.stas, 'GEL')
       await f.service.addUtilityBill('Electricity', '80', f.ids.stas, 'GEL', f.period)
       const cycle = (await f.finance.repository.getCycleByPeriod(f.period))!
       const bill = (await f.finance.repository.listUtilityBillsForCycle(cycle.id))[0]!
@@ -938,7 +949,7 @@ integration(
   async () => {
     const f = await fixture()
     try {
-      await f.service.addPurchase('Groceries', '40', f.ids.stas, 'GEL')
+      await f.addPurchase('Groceries', '40', f.ids.stas, 'GEL')
       await f.service.addUtilityBill('Electricity', '80', f.ids.stas, 'GEL', f.period)
       const cycle = (await f.finance.repository.getCycleByPeriod(f.period))!
       const bill = (await f.finance.repository.listUtilityBillsForCycle(cycle.id))[0]!
@@ -1003,7 +1014,7 @@ integration(
   async () => {
     const f = await fixture(2700000n)
     try {
-      const purchase = (await f.service.addPurchase('Groceries', '40', f.ids.stas, 'GEL'))!
+      const purchase = (await f.addPurchase('Groceries', '40', f.ids.stas, 'GEL'))!
       await f.client.db
         .update(schema.householdBillingSettings)
         .set({ paymentBalanceAdjustmentPolicy: 'rent' })
@@ -1042,7 +1053,7 @@ integration(
   async () => {
     const f = await fixture()
     try {
-      const first = (await f.service.addPurchase(
+      const first = (await f.addPurchase(
         'First',
         '40',
         f.ids.stas,
@@ -1050,7 +1061,7 @@ integration(
         undefined,
         `${f.period}-01`
       ))!
-      const second = (await f.service.addPurchase(
+      const second = (await f.addPurchase(
         'Second',
         '40',
         f.ids.stas,
@@ -1111,7 +1122,7 @@ integration(
   async () => {
     const f = await fixture()
     try {
-      const purchase = (await f.service.addPurchase('Groceries', '40', f.ids.stas, 'GEL'))!
+      const purchase = (await f.addPurchase('Groceries', '40', f.ids.stas, 'GEL'))!
       const cycle = (await f.finance.repository.getCycleByPeriod(f.period))!
       await expect(
         f.service.manuallyResolvePurchase({
@@ -1141,7 +1152,7 @@ integration(
   async () => {
     const f = await fixture()
     try {
-      const purchase = (await f.service.addPurchase('Groceries', '40', f.ids.stas, 'GEL'))!
+      const purchase = (await f.addPurchase('Groceries', '40', f.ids.stas, 'GEL'))!
       await f.service.addUtilityBill('Electricity', '80', f.ids.stas, 'GEL', f.period)
       const cycle = (await f.finance.repository.getCycleByPeriod(f.period))!
       const bill = (await f.finance.repository.listUtilityBillsForCycle(cycle.id))[0]!
@@ -1213,7 +1224,7 @@ integration(
   async () => {
     const f = await fixture()
     try {
-      const first = (await f.service.addPurchase(
+      const first = (await f.addPurchase(
         'First',
         '40',
         f.ids.stas,
@@ -1221,7 +1232,7 @@ integration(
         undefined,
         `${f.period}-01`
       ))!
-      const second = (await f.service.addPurchase(
+      const second = (await f.addPurchase(
         'Second',
         '40',
         f.ids.stas,
@@ -1263,7 +1274,7 @@ integration(
   async () => {
     const f = await fixture()
     try {
-      const purchase = (await f.service.addPurchase('Groceries', '40', f.ids.stas, 'GEL'))!
+      const purchase = (await f.addPurchase('Groceries', '40', f.ids.stas, 'GEL'))!
       await f.client.db
         .update(schema.householdBillingSettings)
         .set({ paymentBalanceAdjustmentPolicy: 'rent' })
@@ -1377,7 +1388,7 @@ integration(
         ?.suggestedAmount.toMajorString() ?? null
     try {
       // Stas buys for everyone, so alisa owes him 10 until a utilities payment settles it.
-      await f.service.addPurchase('Groceries', '40.00', f.ids.stas, 'GEL')
+      await f.addPurchase('Groceries', '40.00', f.ids.stas, 'GEL')
       await f.service.addUtilityBills(
         [{ billName: 'Gas', amountMajor: '200.00' }],
         f.ids.stas,
@@ -1436,7 +1447,7 @@ integration(
     setSystemTime(new Date('2026-11-10T09:00:00Z'))
     const f = await fixture()
     try {
-      await f.service.addPurchase('Groceries', '40', f.ids.stas, 'GEL')
+      await f.addPurchase('Groceries', '40', f.ids.stas, 'GEL')
       await f.service.addUtilityBill('Electricity', '80', f.ids.stas, 'GEL', f.period)
       const november = (await f.finance.repository.getCycleByPeriod(f.period))!
       const bill = (await f.finance.repository.listUtilityBillsForCycle(november.id))[0]!

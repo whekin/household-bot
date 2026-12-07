@@ -62,6 +62,7 @@ function repository(
     getLatestExchangeRate: async () => null,
     addUtilityBill: async () => {},
     updateParsedPurchase: async () => null,
+    setPurchaseBillingPeriodOverride: async () => false,
     addParsedPurchase: async (input) => ({
       id: 'purchase-new',
       cycleId: input.cycleId,
@@ -72,6 +73,9 @@ function repository(
       currency: input.currency,
       description: input.description,
       occurredAt: input.occurredAt,
+      recordedAt: input.occurredAt,
+      billingPeriod: null,
+      billingPeriodOverride: null,
       splitMode: input.splitMode ?? 'equal',
       participants:
         input.participants?.map((p) => ({
@@ -203,7 +207,10 @@ function repository(
         amountMinor: 3000n,
         currency: 'GEL',
         description: 'Soap',
-        occurredAt: instantFromIso('2026-03-12T11:00:00.000Z')
+        occurredAt: instantFromIso('2026-03-12T11:00:00.000Z'),
+        recordedAt: instantFromIso('2026-03-12T11:00:00.000Z'),
+        billingPeriod: cycle.period,
+        billingPeriodOverride: null
       }
     ],
     listParsedPurchases: async () => [
@@ -216,7 +223,10 @@ function repository(
         amountMinor: 3000n,
         currency: 'GEL',
         description: 'Soap',
-        occurredAt: instantFromIso('2026-03-12T11:00:00.000Z')
+        occurredAt: instantFromIso('2026-03-12T11:00:00.000Z'),
+        recordedAt: instantFromIso('2026-03-12T11:00:00.000Z'),
+        billingPeriod: cycle.period,
+        billingPeriodOverride: null
       }
     ],
     listPaymentPurchaseAllocations: async () => [],
@@ -260,6 +270,7 @@ function repository(
 
       return latestUtilityPlan
     },
+    markUtilityBillingPlanAnnounced: async () => true,
     updateUtilityBillingPlanStatus: async (planId, status) => {
       if (!latestUtilityPlan || latestUtilityPlan.id !== planId) {
         return null
@@ -896,6 +907,9 @@ describe('createMiniAppDashboardHandler', () => {
         currency: 'GEL',
         description: 'Kettle',
         occurredAt: instantFromIso('2026-03-12T11:00:00.000Z'),
+        recordedAt: instantFromIso('2026-03-12T11:00:00.000Z'),
+        billingPeriod: '2026-03',
+        billingPeriodOverride: null,
         splitMode: 'custom_amounts',
         participants: [
           {
@@ -1045,7 +1059,7 @@ describe('createMiniAppDashboardHandler', () => {
             id: 'purchase-1',
             createdByMemberId: 'member-1',
             payerMemberId: 'member-1',
-            isCurrentCyclePurchase: false,
+            billingPeriod: '2026-03',
             hasRecordedAllocations: false,
             purchaseSplitMode: 'custom_amounts',
             purchaseParticipants: [

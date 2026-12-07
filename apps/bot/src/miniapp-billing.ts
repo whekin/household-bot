@@ -283,7 +283,7 @@ async function authorizePurchaseMutation(input: {
   }
 
   const openCycle = await input.service.getOpenCycle()
-  if (!openCycle || purchase.cycleId !== openCycle.id) {
+  if (!openCycle) {
     return miniAppJsonResponse(
       { ok: false, error: 'This purchase can no longer be changed' },
       409,
@@ -295,7 +295,12 @@ async function authorizePurchaseMutation(input: {
   const ledgerEntry = dashboard?.ledger.find(
     (entry) => entry.kind === 'purchase' && entry.id === input.purchaseId
   )
-  if (!ledgerEntry?.isCurrentCyclePurchase || ledgerEntry.hasRecordedAllocations === true) {
+  // A purchase in a bill people may already have paid stays as it is.
+  if (
+    !ledgerEntry?.billingPeriod ||
+    ledgerEntry.billingPeriod < openCycle.period ||
+    ledgerEntry.hasRecordedAllocations === true
+  ) {
     return miniAppJsonResponse(
       { ok: false, error: 'This purchase can no longer be changed' },
       409,
@@ -1848,6 +1853,120 @@ export function createMiniAppDeletePurchaseHandler(options: {
             ? {
                 householdConfigurationRepository: options.householdConfigurationRepository
               }
+            : {})
+        })
+        if (!dashboard) {
+          return miniAppJsonResponse(
+            { ok: false, error: 'No billing cycle available' },
+            404,
+            origin
+          )
+        }
+
+        return miniAppJsonResponse({ ok: true, authorized: true, dashboard }, 200, origin)
+      } catch (error) {
+        return miniAppErrorResponse(error, origin, options.logger)
+      }
+    }
+  }
+}
+
+/**
+ * Admin only: a purchase recorded after the open bill closed waits for the next one;
+ * this counts it in the open bill anyway (or sends it back) and redraws that bill.
+ * The household hears about the redraw from the plan change notice.
+ */
+export function createMiniAppPurchaseBillHandler(options: {
+  allowedOrigins: readonly string[]
+  botToken: string
+  financeServiceForHousehold: (householdId: string) => FinanceCommandService
+  adHocNotificationService: AdHocNotificationService
+  onboardingService: HouseholdOnboardingService
+  auditNotificationService?: HouseholdAuditNotificationService
+  purchaseTopicNoticeService?: PurchaseTopicNoticeService
+  householdConfigurationRepository?: Pick<
+    HouseholdConfigurationRepository,
+    'listHouseholdUtilityCategories' | 'listHouseholdMembers'
+  >
+  logger?: Logger
+}): {
+  handler: (request: Request) => Promise<Response>
+} {
+  const sessionService = createMiniAppSessionService({
+    botToken: options.botToken,
+    onboardingService: options.onboardingService
+  })
+
+  return {
+    handler: async (request) => {
+      const origin = allowedMiniAppOrigin(request, options.allowedOrigins)
+      if (request.method === 'OPTIONS') {
+        return miniAppJsonResponse({ ok: true }, 204, origin)
+      }
+      if (request.method !== 'POST') {
+        return miniAppJsonResponse({ ok: false, error: 'Method Not Allowed' }, 405, origin)
+      }
+
+      try {
+        const auth = await authenticateMemberSession(
+          request.clone() as Request,
+          sessionService,
+          origin
+        )
+        if (auth instanceof Response) {
+          return auth
+        }
+        if (!auth.member.isAdmin) {
+          return miniAppJsonResponse({ ok: false, error: 'Admin access required' }, 403, origin)
+        }
+
+        const payload = await parseJsonBody<{ purchaseId?: string; intoOpenBill?: boolean }>(
+          request
+        )
+        const purchaseId = payload.purchaseId?.trim()
+        if (!purchaseId || typeof payload.intoOpenBill !== 'boolean') {
+          throw new Error('Missing purchase bill fields')
+        }
+
+        const service = options.financeServiceForHousehold(auth.member.householdId)
+        const result = await service.setPurchaseBill({
+          purchaseId,
+          intoOpenBill: payload.intoOpenBill
+        })
+        if (result.status !== 'moved') {
+          if (result.status === 'not_found') {
+            return miniAppJsonResponse({ ok: false, error: 'Purchase not found' }, 404, origin)
+          }
+          return miniAppJsonResponse(
+            { ok: false, error: 'This purchase cannot move to that bill' },
+            409,
+            origin
+          )
+        }
+
+        await recordMiniAppAuditEvent({
+          service: options.auditNotificationService,
+          logger: options.logger,
+          authMember: auth.member,
+          category: 'purchase_events',
+          eventType: 'purchase.bill_changed',
+          summaryText: `${auth.member.displayName} moved a purchase to the ${result.billingPeriod} bill`,
+          metadata: { purchaseId, billingPeriod: result.billingPeriod }
+        })
+        await recordMiniAppPurchaseTopicNotice({
+          service: options.purchaseTopicNoticeService,
+          logger: options.logger,
+          action: 'sync',
+          householdId: auth.member.householdId,
+          purchaseId
+        })
+        const dashboard = await loadMiniAppDashboardPayload({
+          householdId: auth.member.householdId,
+          viewerMemberId: auth.member.id,
+          financeService: service,
+          adHocNotificationService: options.adHocNotificationService,
+          ...(options.householdConfigurationRepository
+            ? { householdConfigurationRepository: options.householdConfigurationRepository }
             : {})
         })
         if (!dashboard) {

@@ -273,6 +273,7 @@ export const enBotTranslations: BotTranslationCatalog = {
     splitCustomLine: 'custom amounts',
     payerLine: (displayName) => `💳 ${displayName}`,
     payerSplitLine: (displayName, split) => `💳 ${displayName} · ${split}`,
+    billLine: (month) => `🧾 In the ${month} bill`,
     payerFallbackQuestion: 'Not sure who paid. Pick below.',
     payerButton: (displayName) => displayName,
     payerSelectedToast: (displayName) => `${displayName} paid`,

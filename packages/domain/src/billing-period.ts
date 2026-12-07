@@ -100,3 +100,20 @@ export class BillingPeriod {
     return `${this.year.toString().padStart(4, '0')}-${this.month.toString().padStart(2, '0')}`
   }
 }
+
+/**
+ * The month whose bill a purchase goes into. A month's bill closes on its close day
+ * (household time): anything recorded from that day on waits for the next month's
+ * bill, so a bill people already see and pay does not shift under them.
+ */
+export function purchaseBillingPeriod(input: {
+  recordedAt: Instant
+  timezone: string
+  closeDay: number
+}): BillingPeriod {
+  const local = input.recordedAt.toZonedDateTimeISO(input.timezone)
+  const month = BillingPeriod.from(local.year, local.month)
+  const closeDay = Math.min(Math.max(Math.trunc(input.closeDay), 1), local.daysInMonth)
+
+  return local.day >= closeDay ? month.next() : month
+}

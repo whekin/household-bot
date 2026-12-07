@@ -53,6 +53,12 @@ export interface FinanceParsedPurchaseRecord {
   currency: CurrencyCode
   description: string | null
   occurredAt: Instant | null
+  /** When the household learned of it. */
+  recordedAt: Instant
+  /** The bill (YYYY-MM) it went into when confirmed; null only before confirmation. */
+  billingPeriod: string | null
+  /** An admin's choice of a different bill (YYYY-MM). */
+  billingPeriodOverride: string | null
   splitMode?: 'equal' | 'custom_amounts'
   participants?: readonly {
     id?: string
@@ -166,6 +172,7 @@ export interface FinanceUtilityBillingPlanRecord {
   reason: string | null
   payload: FinanceUtilityBillingPlanPayload
   createdAt: Instant
+  announcedAt?: Instant | null
 }
 
 export interface FinanceUtilityVendorPaymentFactRecord {
@@ -358,6 +365,15 @@ export interface FinanceRepository extends RepaymentRepository {
       shareAmountMinor: bigint | null
     }[]
   }): Promise<FinanceParsedPurchaseRecord>
+  /**
+   * An admin's override of a purchase's bill (null clears it). It only takes when
+   * `openPeriod` is still the open cycle's; false if the purchase or that cycle is gone.
+   */
+  setPurchaseBillingPeriodOverride(input: {
+    purchaseId: string
+    billingPeriodOverride: string | null
+    openPeriod: string
+  }): Promise<boolean>
   updateParsedPurchase(input: {
     purchaseId: string
     amountMinor: bigint
@@ -493,6 +509,8 @@ export interface FinanceRepository extends RepaymentRepository {
     planId: string,
     status: FinanceUtilityBillingPlanStatus
   ): Promise<FinanceUtilityBillingPlanRecord | null>
+  /** Claims the announcement of a plan version; true for the one caller that got it. */
+  markUtilityBillingPlanAnnounced(planId: string, announcedAt: Instant): Promise<boolean>
   listUtilityVendorPaymentFactsForCycle(
     cycleId: string
   ): Promise<readonly FinanceUtilityVendorPaymentFactRecord[]>

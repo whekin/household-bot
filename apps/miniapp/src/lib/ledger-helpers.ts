@@ -42,6 +42,8 @@ export function canEditLedgerEntry(input: {
   entry: MiniAppDashboard['ledger'][number]
   currentMemberId: string
   isAdmin: boolean
+  /** The open bill's month: purchases in an earlier bill are settled history. */
+  openPeriod: string
 }): boolean {
   if (input.isAdmin) {
     return true
@@ -50,7 +52,8 @@ export function canEditLedgerEntry(input: {
   return (
     input.entry.kind === 'purchase' &&
     input.entry.createdByMemberId === input.currentMemberId &&
-    input.entry.isCurrentCyclePurchase === true &&
+    input.entry.billingPeriod !== undefined &&
+    input.entry.billingPeriod >= input.openPeriod &&
     input.entry.hasRecordedAllocations !== true
   )
 }

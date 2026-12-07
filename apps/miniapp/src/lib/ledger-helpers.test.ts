@@ -30,7 +30,7 @@ function purchaseLedgerEntry(
     actorDisplayName: 'Alice',
     occurredAt: '2026-07-10T12:00:00Z',
     createdByMemberId: 'member-a',
-    isCurrentCyclePurchase: true,
+    billingPeriod: '2026-07',
     hasRecordedAllocations: false,
     ...input
   }
@@ -67,11 +67,12 @@ describe('canEditLedgerEntry', () => {
       canEditLedgerEntry({
         entry: purchaseLedgerEntry({
           createdByMemberId: 'member-other',
-          isCurrentCyclePurchase: false,
+          billingPeriod: '2026-06',
           hasRecordedAllocations: true
         }),
         currentMemberId: 'member-a',
-        isAdmin: true
+        isAdmin: true,
+        openPeriod: '2026-07'
       })
     ).toBe(true)
   })
@@ -81,7 +82,19 @@ describe('canEditLedgerEntry', () => {
       canEditLedgerEntry({
         entry: purchaseLedgerEntry(),
         currentMemberId: 'member-a',
-        isAdmin: false
+        isAdmin: false,
+        openPeriod: '2026-07'
+      })
+    ).toBe(true)
+  })
+
+  test('lets a member edit a purchase that waits for the next bill', () => {
+    expect(
+      canEditLedgerEntry({
+        entry: purchaseLedgerEntry({ billingPeriod: '2026-08' }),
+        currentMemberId: 'member-a',
+        isAdmin: false,
+        openPeriod: '2026-07'
       })
     ).toBe(true)
   })
@@ -89,7 +102,7 @@ describe('canEditLedgerEntry', () => {
   test('rejects non-owner, historical, and allocated member edits', () => {
     const variants = [
       purchaseLedgerEntry({ createdByMemberId: 'member-other' }),
-      purchaseLedgerEntry({ isCurrentCyclePurchase: false }),
+      purchaseLedgerEntry({ billingPeriod: '2026-06' }),
       purchaseLedgerEntry({ hasRecordedAllocations: true })
     ]
 
@@ -98,7 +111,8 @@ describe('canEditLedgerEntry', () => {
         canEditLedgerEntry({
           entry,
           currentMemberId: 'member-a',
-          isAdmin: false
+          isAdmin: false,
+          openPeriod: '2026-07'
         })
       )
     ).toEqual([false, false, false])

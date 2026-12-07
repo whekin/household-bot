@@ -835,8 +835,12 @@ export function createFinanceCommandsService(options: {
 
   function formatBalances(locale: BotLocale, dashboard: FinanceDashboardForBot): string {
     const t = financeViewCopy[locale]
+    // Purchases waiting for a later bill are not in these balances yet.
     const purchases = dashboard.ledger.filter(
-      (entry) => entry.kind === 'purchase' && entry.resolutionStatus === 'unresolved'
+      (entry) =>
+        entry.kind === 'purchase' &&
+        entry.resolutionStatus === 'unresolved' &&
+        (entry.billingPeriod === undefined || entry.billingPeriod <= dashboard.period)
     )
 
     const memberBalances = dashboard.members

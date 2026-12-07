@@ -35,14 +35,30 @@ function expectedCurrentCyclePeriod(timezone: string): string {
   return `${year}-${String(month).padStart(2, '0')}`
 }
 
-type FinanceParsedPurchaseFixture = Omit<FinanceParsedPurchaseRecord, 'createdByMemberId'> & {
+type FinanceParsedPurchaseFixture = Omit<
+  FinanceParsedPurchaseRecord,
+  'createdByMemberId' | 'recordedAt' | 'billingPeriod' | 'billingPeriodOverride'
+> & {
   createdByMemberId?: string | null
+  recordedAt?: Instant
+  billingPeriod?: string | null
+  billingPeriodOverride?: string | null
 }
 
+// Unless a fixture says otherwise, a purchase goes into the bill of its own month,
+// whatever the close day: most tests are about that month's numbers, not the cutoff.
 function purchaseRecord(fixture: FinanceParsedPurchaseFixture): FinanceParsedPurchaseRecord {
+  const ownMonth =
+    fixture.cyclePeriod ??
+    fixture.occurredAt?.toZonedDateTimeISO('UTC').toPlainDate().toString().slice(0, 7) ??
+    null
   return {
     ...fixture,
-    createdByMemberId: fixture.createdByMemberId ?? fixture.payerMemberId
+    createdByMemberId: fixture.createdByMemberId ?? fixture.payerMemberId,
+    recordedAt:
+      fixture.recordedAt ?? fixture.occurredAt ?? instantFromIso('2026-03-12T11:00:00.000Z'),
+    billingPeriod: fixture.billingPeriod === undefined ? ownMonth : fixture.billingPeriod,
+    billingPeriodOverride: fixture.billingPeriodOverride ?? null
   }
 }
 
@@ -311,7 +327,7 @@ class FinanceRepositoryStub implements FinanceRepository {
     }
     this.purchases = [...this.purchases, created]
 
-    return created
+    return purchaseRecord(created)
   }
 
   async updateUtilityBill() {
@@ -349,10 +365,10 @@ class FinanceRepositoryStub implements FinanceRepository {
         : {})
     }
     this.purchases = this.purchases.map((purchase) =>
-      purchase.id === input.purchaseId ? updated : purchase
+      purchase.id === input.purchaseId ? { ...purchase, ...updated } : purchase
     )
 
-    return updated
+    return purchaseRecord({ ...existing, ...updated })
   }
 
   async deleteParsedPurchase(purchaseId: string) {
@@ -678,6 +694,10 @@ class FinanceRepositoryStub implements FinanceRepository {
     })
   }
 
+  async markUtilityBillingPlanAnnounced() {
+    return true
+  }
+
   async updateUtilityBillingPlanStatus(
     planId: string,
     status: Parameters<FinanceRepository['updateUtilityBillingPlanStatus']>[1]
@@ -830,6 +850,19 @@ class FinanceRepositoryStub implements FinanceRepository {
 
   async listParsedPurchases(): Promise<readonly FinanceParsedPurchaseRecord[]> {
     return this.purchases.map(purchaseRecord)
+  }
+
+  async setPurchaseBillingPeriodOverride(
+    input: Parameters<FinanceRepository['setPurchaseBillingPeriodOverride']>[0]
+  ) {
+    if (this.openCycleRecord?.period !== input.openPeriod) return false
+    const found = this.purchases.some((purchase) => purchase.id === input.purchaseId)
+    this.purchases = this.purchases.map((purchase) =>
+      purchase.id === input.purchaseId
+        ? { ...purchase, billingPeriodOverride: input.billingPeriodOverride }
+        : purchase
+    )
+    return found
   }
 
   async listPaymentPurchaseAllocations() {
@@ -2251,11 +2284,11 @@ describe('createFinanceCommandService', () => {
         .map((entry) => [entry.id, entry]) ?? []
     )
 
-    expect(purchaseRows.get('purchase-current')?.isCurrentCyclePurchase).toBe(true)
+    expect(purchaseRows.get('purchase-current')?.billingPeriod).toBe('2026-03')
     expect(purchaseRows.get('purchase-current')?.resolutionStatus).toBe('unresolved')
-    expect(purchaseRows.get('purchase-prior-open')?.isCurrentCyclePurchase).toBe(false)
+    expect(purchaseRows.get('purchase-prior-open')?.billingPeriod).toBe('2026-02')
     expect(purchaseRows.get('purchase-prior-open')?.resolutionStatus).toBe('unresolved')
-    expect(purchaseRows.get('purchase-prior-resolved')?.isCurrentCyclePurchase).toBe(false)
+    expect(purchaseRows.get('purchase-prior-resolved')?.billingPeriod).toBe('2026-02')
     expect(purchaseRows.get('purchase-prior-resolved')?.resolutionStatus).toBe('resolved')
   })
 
@@ -7851,4 +7884,147 @@ test('a closed month keeps the shares it closed with when a member later goes aw
   expect(await offsets()).toEqual({ alice: 0n, bob: 0n, carol: 0n })
   repository.memberStatuses.set('carol', 'left')
   expect(await offsets()).toEqual({ alice: 0n, bob: 0n })
+})
+
+test('a purchase recorded after the bill closed waits for the next one, unless an admin pulls it in', async () => {
+  const repository = new FinanceRepositoryStub()
+  seedPurchaseMutationFixture(repository)
+  repository.members = repository.members.filter((member) => member.id !== 'carol')
+  const april: FinanceCycleRecord = { id: 'cycle-2026-04', period: '2026-04', currency: 'GEL' }
+  repository.cycles = [april]
+  repository.openCycleRecord = april
+  repository.cycleByPeriodRecord = april
+  repository.latestCycleRecord = april
+  repository.rentRule = { amountMinor: 0n, currency: 'GEL' }
+  // Bills close on the 3rd (household time).
+  const purchase = (id: string, recordedAt: string, billingPeriod: string) => ({
+    id,
+    cycleId: null,
+    cyclePeriod: null,
+    payerMemberId: 'alice',
+    amountMinor: 1000n,
+    currency: 'GEL' as const,
+    description: id,
+    occurredAt: instantFromIso(recordedAt),
+    recordedAt: instantFromIso(recordedAt),
+    billingPeriod,
+    billingPeriodOverride: null,
+    splitMode: 'equal' as const,
+    participants: []
+  })
+  repository.purchases = [
+    purchase('before-close', '2026-03-20T10:00:00Z', '2026-04'),
+    purchase('after-close', '2026-04-05T10:00:00Z', '2026-05')
+  ]
+  const service = createService(repository)
+  const read = async () => {
+    const dashboard = (await service.generateDashboard('2026-04'))!
+    return {
+      offsets: Object.fromEntries(
+        dashboard.members.map((member) => [member.memberId, member.purchaseOffset.amountMinor])
+      ),
+      bills: Object.fromEntries(
+        dashboard.ledger
+          .filter((entry) => entry.kind === 'purchase')
+          .map((entry) => [entry.id, [entry.billingPeriod, entry.billingPeriodOverridden]])
+      )
+    }
+  }
+
+  expect(await read()).toEqual({
+    offsets: { alice: -500n, bob: 500n },
+    bills: { 'before-close': ['2026-04', false], 'after-close': ['2026-05', false] }
+  })
+  expect(await service.setPurchaseBill({ purchaseId: 'before-close', intoOpenBill: true })).toEqual(
+    { status: 'not_movable' }
+  )
+
+  const moved = await service.setPurchaseBill({ purchaseId: 'after-close', intoOpenBill: true })
+  expect(moved.status === 'moved' && moved.billingPeriod).toBe('2026-04')
+  expect(await read()).toEqual({
+    offsets: { alice: -1000n, bob: 1000n },
+    bills: { 'before-close': ['2026-04', false], 'after-close': ['2026-04', true] }
+  })
+
+  // Asking again redraws again: a retry after a failed redraw.
+  expect(
+    (await service.setPurchaseBill({ purchaseId: 'after-close', intoOpenBill: true })).status
+  ).toBe('moved')
+
+  // Once a payment has funded it there, it stays in this bill.
+  repository.paymentPurchaseAllocations = [
+    {
+      id: 'funded',
+      paymentRecordId: 'april-bob',
+      purchaseId: 'after-close',
+      memberId: 'bob',
+      amountMinor: 500n,
+      resolutionCycleId: april.id,
+      resolutionMethod: 'utilities_plan',
+      resolutionPlanId: null,
+      recordedAt: instantFromIso('2026-04-06T00:00:00Z')
+    }
+  ]
+  expect(
+    (await service.setPurchaseBill({ purchaseId: 'after-close', intoOpenBill: false })).status
+  ).toBe('not_movable')
+  repository.paymentPurchaseAllocations = []
+
+  const back = await service.setPurchaseBill({ purchaseId: 'after-close', intoOpenBill: false })
+  expect(back.status === 'moved' && back.billingPeriod).toBe('2026-05')
+  expect((await read()).offsets).toEqual({ alice: -500n, bob: 500n })
+})
+
+test('a transfer counted now is not netted away by a purchase that waits for a later bill', async () => {
+  const repository = new FinanceRepositoryStub()
+  seedPurchaseMutationFixture(repository)
+  repository.members = repository.members.filter((member) => member.id !== 'carol')
+  const april: FinanceCycleRecord = { id: 'cycle-2026-04', period: '2026-04', currency: 'GEL' }
+  repository.cycles = [april]
+  repository.openCycleRecord = april
+  repository.cycleByPeriodRecord = april
+  repository.latestCycleRecord = april
+  repository.rentRule = { amountMinor: 0n, currency: 'GEL' }
+  repository.purchases = [
+    {
+      id: 'waiting',
+      cycleId: null,
+      cyclePeriod: null,
+      payerMemberId: 'alice',
+      amountMinor: 1000n,
+      currency: 'GEL',
+      description: 'Waiting',
+      occurredAt: instantFromIso('2026-04-05T10:00:00Z'),
+      recordedAt: instantFromIso('2026-04-05T10:00:00Z'),
+      billingPeriod: '2026-05',
+      splitMode: 'equal',
+      participants: []
+    }
+  ]
+  // Bob hands Alice 5 now, ahead of the purchase reaching his bill.
+  repository.repayments = [
+    {
+      id: '00000000-0000-4000-8000-000000000009',
+      kind: 'transfer',
+      fromMemberId: 'bob',
+      toMemberId: 'alice',
+      amountMinor: 500n,
+      currency: 'GEL',
+      occurredOn: '2026-04-06',
+      status: 'confirmed',
+      requestId: null,
+      createdAt: '2026-04-06T00:00:00Z'
+    }
+  ]
+
+  const dashboard = (await createService(repository).generateDashboard('2026-04'))!
+  expect(
+    Object.fromEntries(dashboard.members.map((m) => [m.memberId, m.purchaseOffset.amountMinor]))
+  ).toEqual({ alice: 500n, bob: -500n })
+  const outstanding = (id: string) =>
+    dashboard.ledger
+      .find((entry) => entry.id === id)
+      ?.outstandingByMember?.map((item) => [item.memberId, item.amount.amountMinor])
+  expect(outstanding('00000000-0000-4000-8000-000000000009')).toEqual([['alice', 500n]])
+  expect(outstanding('waiting')).toEqual([['bob', 500n]])
 })

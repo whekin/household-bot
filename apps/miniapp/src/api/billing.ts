@@ -283,6 +283,28 @@ export async function deleteMiniAppPurchase(
   return payload.dashboard
 }
 
+/** Admin: count a purchase in the open bill, or take it back out, redrawing the bill. */
+export async function setMiniAppPurchaseBill(
+  initData: string,
+  input: { purchaseId: string; intoOpenBill: boolean }
+): Promise<MiniAppDashboard> {
+  const { response, payload } = await postMiniApp<{
+    ok: boolean
+    authorized?: boolean
+    dashboard?: MiniAppDashboard
+    error?: string
+  }>('/api/miniapp/admin/purchases/bill', {
+    initData,
+    ...input
+  })
+
+  if (!response.ok || !payload.authorized || !payload.dashboard) {
+    throw miniAppApiError(response, payload, 'Failed to move purchase')
+  }
+
+  return payload.dashboard
+}
+
 export async function addMiniAppPayment(
   initData: string,
   input: {

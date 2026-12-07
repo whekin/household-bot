@@ -469,6 +469,7 @@ function createFinanceService(): FinanceCommandService {
     generateDashboard: async () => createDashboard(),
     ensureDashboardMaterialized: async () => null,
     refreshUtilityBillingPlan: async () => null,
+    setPurchaseBill: async () => ({ status: 'not_found' as const }),
     previewUtilityBillingPlanRefresh: async () => null,
     generateBillingAuditExport: async () => null,
     generateStatement: async () => null,
@@ -1800,7 +1801,7 @@ describe('createFinanceCommandsService', () => {
       register: async (input) => {
         registeredCards.push(input)
       },
-      refresh: async () => {}
+      refresh: async () => []
     }
     const bot = createTelegramBot('000000:test-token', undefined, repository)
     createFinanceCommandsService({

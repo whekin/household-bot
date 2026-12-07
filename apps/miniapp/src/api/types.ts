@@ -269,8 +269,10 @@ export interface MiniAppDashboard {
     actorDisplayName: string | null
     occurredAt: string | null
     purchaseSplitMode?: 'equal' | 'custom_amounts'
-    originPeriod?: string | null
-    isCurrentCyclePurchase?: boolean
+    /** The bill (YYYY-MM) this purchase goes into. */
+    billingPeriod?: string
+    /** An admin counted it in a bill other than the one the close day gives. */
+    billingPeriodOverridden?: boolean
     resolutionStatus?: 'unresolved' | 'resolved'
     resolvedAt?: string | null
     outstandingByMember?: readonly {

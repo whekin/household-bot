@@ -196,6 +196,7 @@ function createLivePaymentCardServiceStub() {
     register: async () => {},
     refresh: async (input) => {
       refreshes.push(input)
+      return []
     }
   }
 
@@ -314,6 +315,9 @@ function purchaseRecord(
     currency: input.currency ?? 'GEL',
     description: input.description ?? 'Kettle',
     occurredAt: input.occurredAt ?? instantFromIso('2026-03-12T12:00:00.000Z'),
+    recordedAt: input.recordedAt ?? instantFromIso('2026-03-12T12:00:00.000Z'),
+    billingPeriod: input.billingPeriod ?? '2026-03',
+    billingPeriodOverride: input.billingPeriodOverride ?? null,
     splitMode: input.splitMode ?? 'equal',
     participants: input.participants ?? []
   }
@@ -322,7 +326,7 @@ function purchaseRecord(
 function dashboardWithPurchase(input?: {
   createdByMemberId?: string
   hasRecordedAllocations?: boolean
-  isCurrentCyclePurchase?: boolean
+  billingPeriod?: string
 }) {
   return {
     ...createDashboardStub(),
@@ -344,7 +348,7 @@ function dashboardWithPurchase(input?: {
         createdByMemberId: input?.createdByMemberId ?? 'member-123456',
         payerMemberId: 'member-123456',
         purchaseSplitMode: 'equal' as const,
-        isCurrentCyclePurchase: input?.isCurrentCyclePurchase ?? true,
+        billingPeriod: input?.billingPeriod ?? '2026-03',
         hasRecordedAllocations: input?.hasRecordedAllocations ?? false,
         resolutionStatus: 'unresolved' as const,
         outstandingByMember: []
@@ -520,6 +524,7 @@ function createFinanceServiceStub(): FinanceCommandService & {
     generateDashboard: async () => createDashboardStub(),
     ensureDashboardMaterialized: async () => null,
     refreshUtilityBillingPlan: async () => null,
+    setPurchaseBill: async () => ({ status: 'not_found' as const }),
     previewUtilityBillingPlanRefresh: async () => null,
     generateBillingAuditExport: async () => null,
     generateStatement: async () => null,
@@ -1647,6 +1652,7 @@ describe('utility billing action handlers', () => {
         register: async () => {},
         refresh: async (input) => {
           refreshCalls.push(input)
+          return []
         }
       }
     })

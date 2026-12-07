@@ -324,8 +324,7 @@ function buildLedger(period: string, facts: ScenarioFacts): Ledger {
       fxEffectiveDate: null,
       actorDisplayName: NAMES[purchase.payer],
       occurredAt: day(origin, purchase.day, '18:30'),
-      originPeriod: origin,
-      isCurrentCyclePurchase: purchase.period === 'current',
+      billingPeriod: origin,
       resolutionStatus: purchase.resolved ? 'resolved' : 'unresolved',
       resolvedAt: purchase.resolved ? day(period, Math.min(facts.today, 9)) : null,
       outstandingByMember: purchase.resolved

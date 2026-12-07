@@ -351,6 +351,20 @@
       "when": 1796464506671,
       "tag": "0049_wealthy_risque",
       "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "7",
+      "when": 1796597566467,
+      "tag": "0050_sour_blindfold",
+      "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "7",
+      "when": 1796599409989,
+      "tag": "0051_busy_stephen_strange",
+      "breakpoints": true
     }
   ]
 }

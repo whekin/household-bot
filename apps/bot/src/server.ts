@@ -189,6 +189,7 @@ export interface BotWebhookServerOptions {
         handler: (request: Request) => Promise<Response>
       }
     | undefined
+  miniAppPurchaseBill?: { handler: (request: Request) => Promise<Response> } | undefined
   miniAppRepayments?: { handler: (request: Request) => Promise<Response> } | undefined
   miniAppAddPayment?:
     | {
@@ -498,6 +499,10 @@ export function createBotWebhookServer(options: BotWebhookServerOptions): {
 
       if (options.miniAppDeletePurchase && url.pathname === miniAppDeletePurchasePath) {
         return await options.miniAppDeletePurchase.handler(request)
+      }
+
+      if (options.miniAppPurchaseBill && url.pathname === '/api/miniapp/admin/purchases/bill') {
+        return await options.miniAppPurchaseBill.handler(request)
       }
 
       if (options.miniAppRepayments && url.pathname === '/api/miniapp/repayments') {

@@ -1,0 +1,294 @@
+import { describe, expect, test } from 'bun:test'
+
+import { Temporal } from '@household/domain'
+import type { FinanceUtilityBillingPlanRecord } from '@household/ports'
+
+import { createPlanChangeNoticeService } from './plan-change-notices'
+
+const clock = { now: Temporal.Instant.from('2026-12-07T10:00:00Z') }
+
+function plan(
+  version: number,
+  toPay: Record<string, bigint>,
+  options: {
+    purchaseIds?: string[]
+    createdAt?: string
+    announcedAt?: string
+    status?: FinanceUtilityBillingPlanRecord['status']
+  } = {}
+): FinanceUtilityBillingPlanRecord {
+  return {
+    id: `plan-${version}`,
+    householdId: 'h',
+    cycleId: 'dec',
+    version,
+    status: options.status ?? 'active',
+    dueDate: '2026-12-05',
+    currency: 'GEL',
+    maxCategoriesPerMemberApplied: 3,
+    updatedFromPlanId: null,
+    reason: null,
+    payload: {
+      categories: [],
+      purchaseIds: options.purchaseIds ?? [],
+      memberSummaries: Object.entries(toPay).map(([memberId, minor]) => ({
+        memberId,
+        fairShareMinor: minor.toString(),
+        vendorPaidMinor: '0',
+        assignedThisCycleMinor: minor.toString(),
+        projectedDeltaAfterPlanMinor: '0'
+      })),
+      fairShareByMember: [],
+      preferredUtilityPayerMemberId: null
+    },
+    createdAt: Temporal.Instant.from(options.createdAt ?? '2026-12-07T09:00:00Z'),
+    announcedAt: options.announcedAt ? Temporal.Instant.from(options.announcedAt) : null
+  }
+}
+
+function setup(
+  plans: FinanceUtilityBillingPlanRecord[],
+  options: {
+    claimLost?: boolean
+    noCards?: boolean
+    refreshFails?: boolean
+    dashboardFails?: boolean
+    failFirstBuilds?: number
+    onBuild?: () => void
+  } = {}
+) {
+  const sent: { text: string; replyToMessageId: string | null }[] = []
+  const refreshed: string[] = []
+  let builds = 0
+  const service = createPlanChangeNoticeService({
+    householdConfigurationRepository: {
+      listReminderTargets: async () =>
+        [{ householdId: 'h', telegramChatId: '-100', locale: 'ru' }] as never,
+      getHouseholdTopicBinding: async () =>
+        ({
+          householdId: 'h',
+          role: 'payments',
+          telegramThreadId: '136',
+          topicName: 'Оплаты'
+        }) as never
+    },
+    financeRepositoryForHousehold: () => ({
+      listUtilityBillingPlansForCycle: async () => plans,
+      async markUtilityBillingPlanAnnounced(planId, at) {
+        if (options.claimLost) return false
+        const target = plans.find((entry) => entry.id === planId)!
+        if (target.announcedAt) return false
+        target.announcedAt = at
+        return true
+      }
+    }),
+    financeServiceForHousehold: () => ({
+      getOpenCycle: async () => ({ id: 'dec', period: '2026-12', currency: 'GEL' }),
+      generateDashboard: async () => {
+        builds += 1
+        if (options.dashboardFails || builds <= (options.failFirstBuilds ?? 0)) {
+          throw new Error('db down')
+        }
+        options.onBuild?.()
+        return {
+          members: [
+            { memberId: 'alisa', displayName: 'Алиса' },
+            { memberId: 'dima', displayName: 'Дима' },
+            { memberId: 'stas', displayName: 'Стас' }
+          ],
+          ledger: [
+            { id: 'food', kind: 'purchase', title: 'Корм для обезьяны', actorDisplayName: 'Дима' },
+            { id: 'cash', kind: 'transfer', title: 'Перевод', actorDisplayName: 'Ион' }
+          ]
+        } as never
+      }
+    }),
+    livePaymentCardService: {
+      refresh: async (input) => {
+        refreshed.push(input.period)
+        if (options.refreshFails) throw new Error('telegram down')
+        return ['777']
+      }
+    },
+    paymentCardRepository: {
+      listPaymentCards: async () =>
+        options.noCards
+          ? []
+          : ([
+              {
+                telegramChatId: '-100',
+                telegramThreadId: '136',
+                telegramMessageId: '777',
+                updatedAt: Temporal.Instant.from('2026-12-06T10:00:00Z')
+              }
+            ] as never)
+    },
+    transport: {
+      async sendMessage(input) {
+        sent.push({ text: input.text, replyToMessageId: input.replyToMessageId })
+      }
+    },
+    now: () => clock.now
+  })
+  return { service, sent, refreshed, builds: () => builds }
+}
+
+describe('plan change notices', () => {
+  test("a month's first plan becomes the baseline without a message", async () => {
+    const plans = [plan(3, { alisa: 12296n, dima: 14439n, stas: 236n })]
+    const f = setup(plans)
+    await f.service.tick()
+    expect(f.sent).toEqual([])
+    expect(plans[0]!.announcedAt).not.toBeNull()
+  })
+
+  test('a redraw is announced once, after it settles, replying to the live card', async () => {
+    const plans = [
+      plan(3, { alisa: 12296n, dima: 14439n, stas: 236n }, { announcedAt: '2026-12-06T22:40:00Z' }),
+      plan(
+        4,
+        { alisa: 11871n, dima: 13164n, stas: 236n },
+        { purchaseIds: ['food', 'cash'], createdAt: '2026-12-07T09:59:00Z' }
+      )
+    ]
+    const f = setup(plans)
+    await f.service.tick()
+    expect(f.sent).toEqual([]) // still settling
+
+    clock.now = Temporal.Instant.from('2026-12-07T10:02:00Z')
+    await f.service.tick()
+    await f.service.tick()
+    expect(f.sent).toHaveLength(1)
+    expect(f.sent[0]!.replyToMessageId).toBe('777')
+    expect(f.sent[0]!.text).toBe(
+      [
+        '<b>🔄 Коммуналка за декабрь пересчитана</b>',
+        'Новая покупка: «Корм для обезьяны» (Дима)',
+        '',
+        'За месяц:',
+        'Алиса: 122.96 ₾ → 118.71 ₾',
+        'Дима: 144.39 ₾ → 131.64 ₾',
+        '',
+        'Сколько осталось заплатить — в карточке выше.'
+      ].join('\n')
+    )
+    expect(f.refreshed).toEqual(['2026-12'])
+  })
+
+  test('a redraw that moves nobody refreshes the card but says nothing', async () => {
+    const plans = [
+      plan(3, { alisa: 12296n }, { announcedAt: '2026-12-06T22:40:00Z' }),
+      plan(4, { alisa: 12296n })
+    ]
+    const f = setup(plans)
+    await f.service.tick()
+    expect(f.sent).toEqual([])
+    expect(f.refreshed).toEqual(['2026-12'])
+    expect(plans[1]!.announcedAt).not.toBeNull()
+  })
+
+  test('a change another process already claimed is not announced again', async () => {
+    const plans = [
+      plan(3, { alisa: 12296n }, { announcedAt: '2026-12-06T22:40:00Z' }),
+      plan(4, { alisa: 10000n })
+    ]
+    const f = setup(plans, { claimLost: true })
+    await f.service.tick()
+    expect(f.sent).toEqual([])
+    expect(f.refreshed).toEqual([])
+  })
+
+  test('nothing is announced before the month was shown in a card', async () => {
+    const plans = [
+      plan(3, { alisa: 12296n }, { announcedAt: '2026-12-06T22:40:00Z' }),
+      plan(4, { alisa: 10000n })
+    ]
+    const f = setup(plans, { noCards: true })
+    await f.service.tick()
+    expect(f.sent).toEqual([])
+    expect(f.refreshed).toEqual([])
+    expect(plans[1]!.announcedAt).not.toBeNull() // the new baseline
+  })
+
+  test('a failed build claims nothing, so the next tick tries again', async () => {
+    const plans = [
+      plan(3, { alisa: 12296n }, { announcedAt: '2026-12-06T22:40:00Z' }),
+      plan(4, { alisa: 10000n })
+    ]
+    const f = setup(plans, { dashboardFails: true })
+    await f.service.tick()
+    expect(plans[1]!.announcedAt).toBeNull()
+    await f.service.tick()
+    expect(f.builds()).toBe(2)
+  })
+
+  test('a dropped plan is redrawn by the tick and the redraw is announced', async () => {
+    const plans = [
+      plan(3, { alisa: 12296n }, { announcedAt: '2026-12-06T22:40:00Z', status: 'superseded' })
+    ]
+    const f = setup(plans, {
+      onBuild: () => {
+        if (plans.length === 1) {
+          plans.push(plan(4, { alisa: 11871n }, { createdAt: clock.now.toString() }))
+        }
+      }
+    })
+    clock.now = Temporal.Instant.from('2026-12-07T11:00:00Z')
+    await f.service.tick()
+    expect(f.builds()).toBe(0) // just noticed the drop: wait for things to go quiet
+    clock.now = Temporal.Instant.from('2026-12-07T11:02:00Z')
+    await f.service.tick()
+    expect(f.sent).toHaveLength(1)
+    expect(f.sent[0]!.text).toContain('Алиса: 122.96 ₾ → 118.71 ₾')
+    expect(plans[1]!.announcedAt).not.toBeNull()
+  })
+
+  test('a dropped plan with nothing to redraw is rebuilt once, then left alone', async () => {
+    const plans = [
+      plan(3, { alisa: 12296n }, { announcedAt: '2026-12-06T22:40:00Z' }),
+      plan(4, { alisa: 12296n }, { status: 'superseded', announcedAt: '2026-12-07T08:00:00Z' })
+    ]
+    const f = setup(plans)
+    clock.now = Temporal.Instant.from('2026-12-07T12:00:00Z')
+    await f.service.tick()
+    clock.now = Temporal.Instant.from('2026-12-07T12:02:00Z')
+    await f.service.tick()
+    await f.service.tick()
+    expect(f.builds()).toBe(1)
+    expect(f.sent).toEqual([])
+  })
+
+  test('when the card could not be refreshed, the notice points to /bill instead', async () => {
+    const plans = [
+      plan(3, { alisa: 12296n }, { announcedAt: '2026-12-06T22:40:00Z' }),
+      plan(4, { alisa: 10000n })
+    ]
+    const f = setup(plans, { refreshFails: true })
+    await f.service.tick()
+    expect(f.sent).toHaveLength(1)
+    expect(f.sent[0]!.replyToMessageId).toBeNull()
+    expect(f.sent[0]!.text).toEndWith('Сколько осталось заплатить — /bill')
+    expect(f.sent[0]!.text).toContain('Изменились доли в покупках или пришла оплата')
+  })
+
+  test('a dropped plan whose redraw failed is tried again on the next tick', async () => {
+    const plans = [
+      plan(3, { alisa: 12296n }, { announcedAt: '2026-12-06T22:40:00Z', status: 'superseded' })
+    ]
+    const f = setup(plans, {
+      failFirstBuilds: 1,
+      onBuild: () => {
+        if (plans.length === 1) {
+          plans.push(plan(4, { alisa: 11871n }, { createdAt: clock.now.toString() }))
+        }
+      }
+    })
+    clock.now = Temporal.Instant.from('2026-12-07T13:00:00Z')
+    await f.service.tick()
+    clock.now = Temporal.Instant.from('2026-12-07T13:02:00Z')
+    await f.service.tick() // fails
+    await f.service.tick() // redraws
+    expect(f.builds()).toBe(2)
+    expect(f.sent).toHaveLength(1)
+  })
+})

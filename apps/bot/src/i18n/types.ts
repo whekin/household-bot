@@ -211,6 +211,7 @@ export interface BotTranslationCatalog {
     splitCustomLine: string
     payerLine: (displayName: string) => string
     payerSplitLine: (displayName: string, split: string) => string
+    billLine: (month: string) => string
     payerFallbackQuestion: string
     payerButton: (displayName: string) => string
     payerSelectedToast: (displayName: string) => string

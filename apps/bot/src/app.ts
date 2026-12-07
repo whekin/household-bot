@@ -62,6 +62,7 @@ import {
   createMiniAppCloseCycleHandler,
   createMiniAppDeletePaymentHandler,
   createMiniAppDeletePurchaseHandler,
+  createMiniAppPurchaseBillHandler,
   createMiniAppDeleteUtilityBillHandler,
   createMiniAppOpenCycleHandler,
   createMiniAppDeleteUtilityVendorPaymentHandler,
@@ -98,6 +99,7 @@ import { createLivePaymentCardService } from './live-payment-cards'
 import { createBotWebhookServer } from './server'
 import { createOpsAlerter } from './ops-alerts'
 import { createOverdueDigestService } from './overdue-digest'
+import { createPlanChangeNoticeService } from './plan-change-notices'
 import { renderOverdueDigestImage } from './overdue-digest-image'
 import { createTelegramTransport } from './runtime/telegram-transport'
 import { createFinanceServiceRegistry } from './runtime/finance-service-registry'
@@ -429,6 +431,33 @@ export async function createBotRuntimeApp(): Promise<BotRuntimeApp> {
           logger: getLogger('overdue-digest')
         })
       : null
+  const planChangeNoticeService =
+    householdConfigurationRepositoryClient && financeServiceRegistry
+      ? createPlanChangeNoticeService({
+          householdConfigurationRepository: householdConfigurationRepositoryClient.repository,
+          financeRepositoryForHousehold,
+          financeServiceForHousehold,
+          livePaymentCardService,
+          paymentCardRepository: paymentCardRepositoryClient?.repository ?? null,
+          transport: {
+            async sendMessage(input) {
+              await bot.api.sendMessage(input.chatId, input.text, {
+                parse_mode: 'HTML',
+                message_thread_id: Number(input.threadId),
+                ...(input.replyToMessageId
+                  ? {
+                      reply_parameters: {
+                        message_id: Number(input.replyToMessageId),
+                        allow_sending_without_reply: true
+                      }
+                    }
+                  : {})
+              })
+            }
+          },
+          logger: getLogger('plan-change-notice')
+        })
+      : null
   let builtInRemindersReconciled = false
   const runBackgroundTick = async () => {
     if (!builtInRemindersReconciled && scheduledDispatchService) {
@@ -448,6 +477,10 @@ export async function createBotRuntimeApp(): Promise<BotRuntimeApp> {
     await runIsolatedJob(
       'overdue_digest',
       overdueDigestService ? () => overdueDigestService.tick() : undefined
+    )
+    await runIsolatedJob(
+      'plan_change_notices',
+      planChangeNoticeService ? () => planChangeNoticeService.tick() : undefined
     )
   }
 
@@ -1078,6 +1111,25 @@ export async function createBotRuntimeApp(): Promise<BotRuntimeApp> {
     miniAppDeletePurchase:
       householdOnboardingService && adHocNotificationService
         ? createMiniAppDeletePurchaseHandler({
+            allowedOrigins: runtime.miniAppAllowedOrigins,
+            botToken: runtime.telegramBotToken,
+            onboardingService: householdOnboardingService,
+            financeServiceForHousehold,
+            adHocNotificationService,
+            ...(auditNotificationService ? { auditNotificationService } : {}),
+            ...(purchaseTopicNoticeService ? { purchaseTopicNoticeService } : {}),
+            ...(householdConfigurationRepositoryClient
+              ? {
+                  householdConfigurationRepository:
+                    householdConfigurationRepositoryClient.repository
+                }
+              : {}),
+            logger: getLogger('miniapp-billing')
+          })
+        : undefined,
+    miniAppPurchaseBill:
+      householdOnboardingService && adHocNotificationService
+        ? createMiniAppPurchaseBillHandler({
             allowedOrigins: runtime.miniAppAllowedOrigins,
             botToken: runtime.telegramBotToken,
             onboardingService: householdOnboardingService,

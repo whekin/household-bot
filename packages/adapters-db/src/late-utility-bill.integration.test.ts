@@ -61,8 +61,8 @@ integration(
               getRate: async (input) => ({ ...input, rateMicros: 1000000n, source: 'nbg' })
             }
           })
-          if (includesPurchase)
-            await service.addPurchase(
+          if (includesPurchase) {
+            const added = await service.addPurchase(
               'Covered for Ion',
               '10.00',
               stasId,
@@ -77,6 +77,12 @@ integration(
               `${period}-01`,
               stasId
             )
+            // Confirmed today, but the scenario is a purchase in this month's bill.
+            await client.db
+              .update(schema.purchaseMessages)
+              .set({ billingPeriod: period })
+              .where(eq(schema.purchaseMessages.id, added!.purchaseId))
+          }
           await service.addUtilityBills(
             [
               { billName: 'Electricity', amountMajor: '30.00' },

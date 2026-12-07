@@ -64,6 +64,9 @@ function purchase(input: Partial<FinanceParsedPurchaseRecord> = {}): FinancePars
     currency: input.currency ?? 'GEL',
     description: input.description ?? 'Pizza',
     occurredAt: input.occurredAt ?? instantFromIso('2026-03-12T12:00:00.000Z'),
+    recordedAt: input.recordedAt ?? instantFromIso('2026-03-12T12:00:00.000Z'),
+    billingPeriod: input.billingPeriod ?? '2026-03',
+    billingPeriodOverride: input.billingPeriodOverride ?? null,
     splitMode: input.splitMode ?? 'equal',
     participants: input.participants ?? [
       {
@@ -89,8 +92,11 @@ function householdRepository(): Pick<
   | 'getHouseholdTopicBinding'
   | 'getHouseholdMember'
   | 'listHouseholdMembers'
+  | 'getHouseholdBillingSettings'
 > {
   return {
+    getHouseholdBillingSettings: async () =>
+      ({ timezone: 'Asia/Tbilisi', utilitiesReminderDay: 1 }) as never,
     findHouseholdTopicByTelegramContext: async () => ({
       householdId: 'household-1',
       role: 'purchase',
@@ -162,6 +168,16 @@ const leave = { text: '🙅 Я не участвую', callback_data: `purchase_
 const join = { text: '↩️ Я участвую', callback_data: `purchase_saved:me:in:${PURCHASE_ID}` }
 
 describe('renderPurchaseTopicNotice', () => {
+  test('says which bill the purchase goes into', () => {
+    const [, , bill] = renderPurchaseTopicNotice({
+      locale: 'ru',
+      purchase: purchase(),
+      members,
+      billingPeriod: '2027-01'
+    }).text.split('\n')
+    expect(bill).toStartWith('🧾 В счёт за январь')
+  })
+
   test('renders saved purchase cards in English and Russian', () => {
     const en = renderPurchaseTopicNotice({
       locale: 'en',

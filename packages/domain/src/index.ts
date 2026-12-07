@@ -1,4 +1,4 @@
-export { BillingPeriod } from './billing-period'
+export { BillingPeriod, purchaseBillingPeriod } from './billing-period'
 export { DOMAIN_ERROR_CODE, DomainError } from './errors'
 export { BillingCycleId, HouseholdId, MemberId, PurchaseEntryId } from './ids'
 export { CURRENCIES, FX_RATE_SCALE_MICROS, Money, convertMoney } from './money'

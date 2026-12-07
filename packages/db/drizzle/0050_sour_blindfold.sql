@@ -1,0 +1,1 @@
+ALTER TABLE "utility_billing_plans" ADD COLUMN "announced_at" timestamp with time zone;

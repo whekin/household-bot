@@ -43,6 +43,7 @@ import {
   convertMoney,
   nowInstant,
   paymentFundingRevision,
+  purchaseBillingPeriod,
   replayPaymentPurchaseFunding,
   splitEvenlyByMember,
   type PaymentFundingContext,
@@ -387,7 +388,10 @@ export interface FinanceDashboardLedgerEntry {
   }[]
   payerMemberId?: string
   originPeriod?: string | null
-  isCurrentCyclePurchase?: boolean
+  /** The bill (YYYY-MM) a purchase or transfer goes into. */
+  billingPeriod?: string
+  /** An admin moved it out of the bill the close day gives. */
+  billingPeriodOverridden?: boolean
   hasRecordedAllocations?: boolean
   resolutionStatus?: 'unresolved' | 'resolved'
   resolvedAt?: string | null
@@ -461,7 +465,7 @@ const CYCLE_HISTORY_ARCHIVE_KEY = 'cycleHistoryArchive'
 
 function cycleHistoryArchiveMetadata(dashboard: FinanceDashboard): Record<string, unknown> {
   const currentPurchases = dashboard.ledger.filter(
-    (entry) => entry.kind === 'purchase' && entry.isCurrentCyclePurchase === true
+    (entry) => entry.kind === 'purchase' && entry.billingPeriod === dashboard.period
   )
   const contributorByMemberId = new Map<
     string,
@@ -1473,6 +1477,24 @@ interface ConvertedCycleMoney {
 // Shared settlement inputs; transfers are never persisted as purchase messages.
 type SettlementReceivable = FinanceParsedPurchaseRecord & { sourceKind?: 'purchase' | 'transfer' }
 
+/**
+ * The bill a purchase went into when it was confirmed. Older rows and households
+ * without settings at the time fall back to the same rule, read from today's settings.
+ */
+function assignedBillingPeriod(
+  purchase: Pick<FinanceParsedPurchaseRecord, 'billingPeriod' | 'recordedAt'>,
+  settings: { timezone: string; utilitiesReminderDay: number }
+): string {
+  return (
+    purchase.billingPeriod ??
+    purchaseBillingPeriod({
+      recordedAt: purchase.recordedAt,
+      timezone: settings.timezone,
+      closeDay: settings.utilitiesReminderDay
+    }).toString()
+  )
+}
+
 interface PurchaseHistoryState {
   purchase: SettlementReceivable
   converted: ConvertedCycleMoney
@@ -1730,6 +1752,8 @@ function serializeDashboard(dashboard: FinanceDashboard): FinanceAuditJsonObject
       })),
       payerMemberId: entry.payerMemberId,
       originPeriod: entry.originPeriod,
+      billingPeriod: entry.billingPeriod,
+      billingPeriodOverridden: entry.billingPeriodOverridden,
       resolutionStatus: entry.resolutionStatus,
       resolvedAt: entry.resolvedAt,
       outstandingByMember: entry.outstandingByMember?.map((item) => ({
@@ -2428,9 +2452,14 @@ function purchaseDriverForMember(input: {
   if (input.entry.kind !== 'purchase' || input.entry.resolutionStatus === 'resolved') {
     return null
   }
+  // A purchase waiting for a later bill does not drive this one.
+  const billingPeriod = input.entry.billingPeriod ?? input.entry.originPeriod ?? input.period
+  if (billingPeriod > input.period) {
+    return null
+  }
 
   const payerMemberId = input.entry.payerMemberId ?? input.entry.memberId
-  const isCurrentPeriod = (input.entry.originPeriod ?? input.period) === input.period
+  const isCurrentPeriod = billingPeriod === input.period
   const hasParticipantData = (input.entry.purchaseParticipants?.length ?? 0) > 0
   let impactMinor = 0n
 
@@ -3426,7 +3455,7 @@ async function buildFinanceDashboardOnce(
   const rentCurrency = rentRule?.currency ?? cycle.currency
 
   const period = BillingPeriod.fromString(cycle.period)
-  const { start, end } = monthRange(period)
+  const { end } = monthRange(period)
   const resolvedParticipation = resolveMemberCycleParticipation({
     members,
     presenceDays: memberPresenceDays,
@@ -3460,6 +3489,9 @@ async function buildFinanceDashboardOnce(
         currency: record.currency,
         description: 'Direct repayment',
         occurredAt: Temporal.Instant.from(`${record.occurredOn}T00:00:00Z`),
+        recordedAt: Temporal.Instant.from(`${record.occurredOn}T00:00:00Z`),
+        billingPeriod: record.occurredOn.slice(0, 7),
+        billingPeriodOverride: null,
         splitMode: 'custom_amounts' as const,
         participants: [{ memberId: record.toMemberId, shareAmountMinor: record.amountMinor }]
       }))
@@ -3529,26 +3561,24 @@ async function buildFinanceDashboardOnce(
     })
   )
 
+  // Each purchase goes into one bill: the one still open when it was recorded, or
+  // the one an admin chose. A transfer goes into the bill of its month.
+  const billingPeriodByRule = (purchase: SettlementReceivable): string =>
+    purchase.sourceKind === 'transfer'
+      ? (purchase.cyclePeriod ?? cycle.period)
+      : assignedBillingPeriod(purchase, settings)
+  const billingPeriodOf = (purchase: SettlementReceivable): string =>
+    (purchase.sourceKind !== 'transfer' ? purchase.billingPeriodOverride : null) ??
+    billingPeriodByRule(purchase)
   const currentCyclePurchaseIds = new Set(
     allPurchases
-      .filter((purchase) => {
-        if (purchase.cycleId === cycle.id || purchase.cyclePeriod === cycle.period) {
-          return true
-        }
-
-        if (purchase.cycleId) {
-          return false
-        }
-
-        if (!purchase.occurredAt) {
-          return false
-        }
-
-        return (
-          Temporal.Instant.compare(purchase.occurredAt, start) >= 0 &&
-          Temporal.Instant.compare(purchase.occurredAt, end) < 0
-        )
-      })
+      .filter((purchase) => billingPeriodOf(purchase) === cycle.period)
+      .map((purchase) => purchase.id)
+  )
+  // Purchases waiting for a later bill: shown, but they move no balance yet.
+  const laterBillPurchaseIds = new Set(
+    allPurchases
+      .filter((purchase) => billingPeriodOf(purchase) > cycle.period)
       .map((purchase) => purchase.id)
   )
 
@@ -3630,7 +3660,11 @@ async function buildFinanceDashboardOnce(
       [...state.outstandingByMemberId].map(([id, amount]) => [id, amount.amountMinor])
     )
   }))
-  netRepaymentObligations(obligations)
+  // Net only within bills that have opened: a transfer counted now must not be
+  // eaten by a purchase that waits for a later bill, or neither shows as owed.
+  netRepaymentObligations(
+    obligations.filter((obligation) => !laterBillPurchaseIds.has(obligation.id))
+  )
   for (const [index, state] of purchaseHistory.entries()) {
     const amounts = obligations[index]!.outstanding
     state.outstandingByMemberId = new Map(
@@ -3665,6 +3699,7 @@ async function buildFinanceDashboardOnce(
   const payerByPurchaseId = new Map<string, string>()
   for (const { purchase, shareByMemberId } of purchaseHistory) {
     payerByPurchaseId.set(purchase.id, purchase.payerMemberId)
+    if (laterBillPurchaseIds.has(purchase.id)) continue
     for (const [memberId, share] of shareByMemberId) {
       if (memberId === purchase.payerMemberId) continue
       carry(memberId, -share.amountMinor)
@@ -3675,6 +3710,8 @@ async function buildFinanceDashboardOnce(
   for (const allocation of paymentPurchaseAllocations) {
     if (allocation.resolutionMethod !== 'manual') continue
     if (Temporal.Instant.compare(allocation.recordedAt, end) >= 0) continue
+    // Counted with its purchase, once that purchase reaches a bill.
+    if (laterBillPurchaseIds.has(allocation.purchaseId)) continue
     const payerMemberId = payerByPurchaseId.get(allocation.purchaseId)
     if (!payerMemberId || payerMemberId === allocation.memberId) continue
     carry(allocation.memberId, allocation.amountMinor)
@@ -3954,7 +3991,8 @@ async function buildFinanceDashboardOnce(
           createdByMemberId: purchase.createdByMemberId,
           purchaseSplitMode: purchase.splitMode ?? 'equal',
           originPeriod: purchaseOriginPeriod(purchase),
-          isCurrentCyclePurchase: currentCyclePurchaseIds.has(purchase.id),
+          billingPeriod: billingPeriodOf(purchase),
+          billingPeriodOverridden: billingPeriodOf(purchase) !== billingPeriodByRule(purchase),
           hasRecordedAllocations,
           resolutionStatus: outstandingByMemberId.size === 0 ? 'resolved' : 'unresolved',
           resolvedAt,
@@ -4119,23 +4157,26 @@ async function allocatePaymentPurchaseOverage(input: {
   )
 
   // A plan-matched payment only covers purchases the plan actually priced into
-  // member fair shares: the current-cycle purchases recorded on the plan, plus any
-  // carried-over purchases from earlier cycles (folded in via purchase offset).
-  // A current-cycle purchase that is NOT on the plan was logged after the plan was
-  // materialized and was never paid for, so it must not be auto-resolved here —
-  // otherwise a buy made on an already-settled plan closes itself for free.
+  // member fair shares: this bill's purchases recorded on the plan, plus any from
+  // earlier bills (folded in via purchase offset). A purchase of this bill that is
+  // NOT on the plan was logged after the plan was materialized and was never paid
+  // for, and one waiting for a later bill is not in it at all: neither may be
+  // auto-resolved here, or a buy closes itself for free.
   const planAccountedPurchaseIds = new Set(utilityPlan?.accountedPurchaseIds ?? [])
   const isPurchaseCoveredByPlan = (
     entry: FinanceDashboardLedgerEntry & { kind: 'purchase' | 'transfer' }
   ): boolean => {
+    if (entry.billingPeriod !== undefined && entry.billingPeriod > dashboard.period) {
+      return false
+    }
     if (!utilityPlan) {
       return true
     }
     if (planAccountedPurchaseIds.has(entry.id)) {
       return true
     }
-    // Carried over from an earlier cycle — its offset is baked into this plan.
-    return entry.isCurrentCyclePurchase !== true
+    // From an earlier bill — its offset is baked into this plan.
+    return entry.billingPeriod !== undefined && entry.billingPeriod < dashboard.period
   }
 
   // Add back this payment's own prior allocations (see reresolvePaymentRecordIds).
@@ -4484,6 +4525,17 @@ export interface FinanceCommandService {
    * explicit way to reissue one after the inputs moved underneath it.
    */
   refreshUtilityBillingPlan(periodArg?: string): Promise<FinanceDashboard | null>
+  /**
+   * An admin's override of the close-day rule: count a purchase that waits for a
+   * later bill in the open one (or send it back), and redraw the open bill.
+   */
+  setPurchaseBill(input: {
+    purchaseId: string
+    intoOpenBill: boolean
+  }): Promise<
+    | { status: 'moved'; billingPeriod: string; dashboard: FinanceDashboard | null }
+    | { status: 'not_found' | 'not_movable' }
+  >
   /** The same redraw, computed and returned without being saved. */
   previewUtilityBillingPlanRefresh(periodArg?: string): Promise<FinanceDashboard | null>
   generateBillingAuditExport(periodArg?: string): Promise<FinanceBillingAuditExport | null>
@@ -4549,7 +4601,9 @@ export function createFinanceCommandService(
       .filter(
         (e) =>
           (e.kind === 'purchase' || e.kind === 'transfer') &&
-          (!plan || accounted.has(e.id) || e.isCurrentCyclePurchase !== true)
+          e.billingPeriod !== undefined &&
+          e.billingPeriod <= dashboard.period &&
+          (!plan || accounted.has(e.id) || e.billingPeriod < dashboard.period)
       )
       .sort((a, b) =>
         `${a.originPeriod ?? ''}:${a.occurredAt ?? ''}:${a.id}`.localeCompare(
@@ -4701,9 +4755,15 @@ export function createFinanceCommandService(
         skipPlanRebalance: true
       })
       if (!dashboard) throw new Error('Payment balance is unavailable')
+      // A payment for this bill never funds one waiting for a later bill, even when
+      // its saved debt list was taken while an admin had pulled that purchase in.
       const available = new Map(
         dashboard.ledger
-          .filter((e) => e.kind === 'purchase' || e.kind === 'transfer')
+          .filter(
+            (e) =>
+              (e.kind === 'purchase' || e.kind === 'transfer') &&
+              (e.billingPeriod === undefined || e.billingPeriod <= cycle.period)
+          )
           .map((e) => {
             const owned = prior
               .filter((a) => a.purchaseId === e.id)
@@ -6048,6 +6108,40 @@ export function createFinanceCommandService(
 
     getPurchase(purchaseId) {
       return repository.getParsedPurchase(purchaseId)
+    },
+
+    async setPurchaseBill({ purchaseId, intoOpenBill }) {
+      const [openCycle, purchase, settings, allocations] = await Promise.all([
+        getDefaultOpenCycle(dependencies),
+        repository.getParsedPurchase(purchaseId),
+        householdConfigurationRepository.getHouseholdBillingSettings(dependencies.householdId),
+        repository.listPaymentPurchaseAllocations()
+      ])
+      if (!openCycle || !purchase) return { status: 'not_found' }
+      const assigned = assignedBillingPeriod(purchase, settings)
+      const current = purchase.billingPeriodOverride ?? assigned
+      // Only a purchase waiting for a later bill can be pulled into the open one, and
+      // only one pulled in can go back, while nothing has paid for it yet. Asking
+      // again for where it already is redraws the bill once more (a retry).
+      const movable = intoOpenBill
+        ? current >= openCycle.period && assigned > openCycle.period
+        : assigned > openCycle.period &&
+          (purchase.billingPeriodOverride === null ||
+            purchase.billingPeriodOverride === openCycle.period) &&
+          !allocations.some((allocation) => allocation.purchaseId === purchaseId)
+      if (!movable) return { status: 'not_movable' }
+
+      const billingPeriod = intoOpenBill ? openCycle.period : assigned
+      const written = await repository.setPurchaseBillingPeriodOverride({
+        purchaseId,
+        billingPeriodOverride: intoOpenBill ? openCycle.period : null,
+        openPeriod: openCycle.period
+      })
+      if (!written) return { status: 'not_found' }
+      const dashboard = await buildFinanceDashboard(dependencies, openCycle.period, {
+        forcePlanRefresh: true
+      })
+      return { status: 'moved', billingPeriod, dashboard }
     },
 
     async generateCurrentBillPlan(periodArg) {

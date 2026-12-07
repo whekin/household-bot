@@ -1,4 +1,5 @@
 import { instantToDate, nowInstant, type Instant } from '@household/domain'
+import { billingPeriodForPurchaseConfirmedAt } from '@household/adapters-db'
 import { createDbClient, schema } from '@household/db'
 import { and, desc, eq, gt, inArray, lt } from 'drizzle-orm'
 
@@ -467,7 +468,14 @@ export function createPurchaseMessageRepository(databaseUrl: string): {
         processingStatus: targetStatus,
         ...(targetStatus === 'confirmed'
           ? {
-              needsReview: 0
+              needsReview: 0,
+              // The bill still open now, not when the message came in: a purchase
+              // confirmed after its month's bill closed waits for the next one.
+              billingPeriod: await billingPeriodForPurchaseConfirmedAt(
+                db,
+                existing.householdId,
+                nowInstant()
+              )
             }
           : {})
       })
