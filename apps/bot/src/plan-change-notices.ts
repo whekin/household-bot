@@ -16,8 +16,9 @@ import { planChangeNoticeCopy } from './i18n/plan-change-notice'
 import { isPlanCard, type LivePaymentCardService } from './live-payment-cards'
 
 // A redraw is announced once it has been quiet for this long, so a burst of edits
-// (three people leaving a purchase one after another) becomes one message.
-const SETTLE_MINUTES = 2
+// (three people leaving a purchase one after another) becomes one message. Short:
+// the one who just paid is waiting for it, and the background tick adds up to a minute.
+const SETTLE_SECONDS = 30
 const MAX_NAMED_PURCHASES = 3
 
 export interface PlanChangeNoticeTransport {
@@ -98,7 +99,7 @@ export function createPlanChangeNoticeService(options: {
   const droppedSeen = new Map<string, { planId: string; at: Temporal.Instant; built: boolean }>()
   let running: Promise<void> | null = null
   const quietSince = (at: Temporal.Instant) =>
-    Temporal.Instant.compare(at.add({ minutes: SETTLE_MINUTES }), now()) <= 0
+    Temporal.Instant.compare(at.add({ seconds: SETTLE_SECONDS }), now()) <= 0
 
   async function checkHousehold(target: {
     householdId: string
@@ -447,21 +448,47 @@ function noticeText(input: {
   if (cancelled.length > 0) causes.push(t.contributionCancelled(cancelled.length))
   if (billTotals(input.announced) !== billTotals(input.current)) causes.push(t.billsChanged)
   if (causes.length === 0) causes.push(t.otherChange)
+  if (contributions.length > 0) causes.push(t.contributionExplained)
+
+  // What each member gave the others this month under a plan; the plan's amount holds
+  // it. A plan lists earlier months' contributions too, settled there, so the month
+  // filters; under the rent policy the utilities plan holds none.
+  const ownContributionMinor = (plan: Plan, memberId: string) =>
+    (dashboard.paymentBalanceAdjustmentPolicy === 'utilities'
+      ? (dashboard.balanceMovements ?? [])
+      : []
+    )
+      .filter(
+        (movement) =>
+          movement.kind === 'contribution' &&
+          movement.period === input.period &&
+          movement.memberId === memberId &&
+          movement.byMemberId === memberId &&
+          (plan.payload.purchaseIds ?? []).includes(`${CONTRIBUTION_PLAN_ID}${movement.sourceId}`)
+      )
+      .reduce((sum, movement) => sum + movement.amountMinor, 0n)
+  const memberLine = (id: string) => {
+    const ownBefore = ownContributionMinor(input.announced, id)
+    const ownAfter = ownContributionMinor(input.current, id)
+    // The plan clamps and rounds, so an amount can fall short of the contribution.
+    const ownBill = (amount: bigint, own: bigint) => (amount > own ? amount - own : 0n)
+    const before = ownBill(input.before.get(id) ?? 0n, ownBefore)
+    const after = ownBill(input.after.get(id) ?? 0n, ownAfter)
+    if (ownAfter <= 0n) return t.memberLine(nameOf(id), money(before), money(after))
+    return t.contributorLine(
+      nameOf(id),
+      money(before),
+      before === after ? null : money(after),
+      money(ownAfter)
+    )
+  }
 
   return [
     `<b>${escapeHtml(t.title(formatMonthDisplay(input.period, input.locale)))}</b>`,
     ...causes.map(escapeHtml),
     '',
     escapeHtml(t.amountsHeading),
-    ...input.moved.map((id) =>
-      escapeHtml(
-        t.memberLine(
-          nameOf(id),
-          money(input.before.get(id) ?? 0n),
-          money(input.after.get(id) ?? 0n)
-        )
-      )
-    ),
+    ...input.moved.map((id) => escapeHtml(memberLine(id))),
     '',
     escapeHtml(input.cardUpdated ? t.cardUpdated : t.seeBill)
   ].join('\n')

@@ -60,6 +60,8 @@ function setup(
     /** A /bill card sent after the newest plan was drawn. */
     freshCard?: boolean
     registerFails?: boolean
+    /** The month the fixture's contribution was made in. */
+    contributionPeriod?: string
   } = {}
 ) {
   const sent: { text: string; replyToMessageId: string | null }[] = []
@@ -98,6 +100,7 @@ function setup(
         }
         options.onBuild?.()
         return {
+          paymentBalanceAdjustmentPolicy: 'utilities',
           members: [
             { memberId: 'alisa', displayName: 'Алиса' },
             { memberId: 'dima', displayName: 'Дима' },
@@ -113,7 +116,7 @@ function setup(
             ['dima', -1500n]
           ].map(([memberId, amountMinor]) => ({
             memberId,
-            period: '2026-12',
+            period: options.contributionPeriod ?? '2026-12',
             kind: 'contribution',
             sourceId: 'gift',
             title: 'газ',
@@ -203,14 +206,14 @@ describe('plan change notices', () => {
       plan(
         4,
         { alisa: 11871n, dima: 13164n, stas: 236n },
-        { purchaseIds: ['food', 'cash'], createdAt: '2026-12-07T09:59:00Z' }
+        { purchaseIds: ['food', 'cash'], createdAt: '2026-12-07T09:59:45Z' }
       )
     ]
     const f = setup(plans)
     await f.service.tick()
     expect(f.sent).toEqual([]) // still settling
 
-    clock.now = Temporal.Instant.from('2026-12-07T10:02:00Z')
+    clock.now = Temporal.Instant.from('2026-12-07T10:00:30Z')
     await f.service.tick()
     await f.service.tick()
     expect(f.sent).toHaveLength(1)
@@ -300,10 +303,42 @@ describe('plan change notices', () => {
     clock.now = Temporal.Instant.from('2026-12-07T10:00:00Z')
     const f = setup(plans)
     await f.service.tick()
-    expect(f.sent[0]!.text.split('\n').slice(0, 2)).toEqual([
-      '<b>🔄 Коммуналка за декабрь пересчитана</b>',
-      'Стас — взнос 30 ₾ (газ), у остальных сумма меньше'
-    ])
+    // The contributor's own bill stays apart from what they gave the others.
+    expect(f.sent[0]!.text).toBe(
+      [
+        '<b>🔄 Коммуналка за декабрь пересчитана</b>',
+        'Стас — взнос 30 ₾ за остальных · «газ»',
+        'Взнос делится между остальными, поэтому их суммы меньше.',
+        '',
+        'За месяц:',
+        'Алиса: 122.96 ₾ → 107.96 ₾',
+        'Дима: 144.39 ₾ → 129.39 ₾',
+        'Стас: 2.36 ₾ + взнос 30 ₾',
+        '',
+        'Сколько осталось заплатить — в карточке выше.'
+      ].join('\n')
+    )
+  })
+
+  test('a contribution from an earlier month is not taken out of this month', async () => {
+    // November's gift stays in every later plan's list, settled in November.
+    const plans = [
+      plan(
+        4,
+        { alisa: 12296n, stas: 2000n },
+        { purchaseIds: ['contribution:gift'], announcedAt: '2026-12-06T22:40:00Z' }
+      ),
+      plan(
+        5,
+        { alisa: 11796n, stas: 2500n },
+        { purchaseIds: ['contribution:gift', 'food'], createdAt: '2026-12-07T09:00:00Z' }
+      )
+    ]
+    clock.now = Temporal.Instant.from('2026-12-07T10:00:00Z')
+    const f = setup(plans, { contributionPeriod: '2026-11' })
+    await f.service.tick()
+    expect(f.sent[0]!.text).toContain('Стас: 20 ₾ → 25 ₾\n')
+    expect(f.sent[0]!.text).not.toContain('взнос')
   })
 
   test('a contribution taken back is said so, not counted as a removed purchase', async () => {

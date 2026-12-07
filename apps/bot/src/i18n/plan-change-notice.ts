@@ -15,7 +15,8 @@ const ru = {
     `${pluralRu(count, ['Убрана', 'Убрано', 'Убрано'])} ${count} ${pluralRu(count, ['покупка', 'покупки', 'покупок'])}`,
   // No verb and no case ending: names do not decline, and «внёс» would need a gender.
   contribution: (name: string, amount: string, note: string | null) =>
-    `${name} — взнос ${amount}${note ? ` (${note})` : ''}, у остальных сумма меньше`,
+    `${name} — взнос ${amount} за остальных${note ? ` · «${note}»` : ''}`,
+  contributionExplained: 'Взнос делится между остальными, поэтому их суммы меньше.',
   contributionCancelled: (count: number) =>
     count === 1 ? 'Взнос отменён' : `Отменено взносов: ${count}`,
   billsChanged: 'Изменились счета',
@@ -23,6 +24,9 @@ const ru = {
   untitledPurchase: 'без названия',
   amountsHeading: 'За месяц:',
   memberLine: (name: string, before: string, after: string) => `${name}: ${before} → ${after}`,
+  // A contributor's own bill, then what they gave: the two never read as one sum.
+  contributorLine: (name: string, before: string, after: string | null, contribution: string) =>
+    `${name}: ${before}${after ? ` → ${after}` : ''} + взнос ${contribution}`,
   cardUpdated: 'Сколько осталось заплатить — в карточке выше.',
   seeBill: 'Сколько осталось заплатить — /bill'
 }
@@ -34,7 +38,8 @@ const en: typeof ru = {
   addedCount: (count) => `${count} ${count === 1 ? 'purchase' : 'purchases'} added`,
   removedCount: (count) => `${count} ${count === 1 ? 'purchase' : 'purchases'} removed`,
   contribution: (name, amount, note) =>
-    `Contribution from ${name}: ${amount}${note ? ` (${note})` : ''}, the others pay less`,
+    `${name}: contribution of ${amount} toward the others${note ? ` · «${note}»` : ''}`,
+  contributionExplained: 'It is split among the others, so their amounts are lower.',
   contributionCancelled: (count) =>
     count === 1 ? 'A contribution was taken back' : `${count} contributions taken back`,
   billsChanged: 'Bills changed',
@@ -42,6 +47,8 @@ const en: typeof ru = {
   untitledPurchase: 'untitled',
   amountsHeading: 'For the month:',
   memberLine: (name, before, after) => `${name}: ${before} → ${after}`,
+  contributorLine: (name, before, after, contribution) =>
+    `${name}: ${before}${after ? ` → ${after}` : ''} + contribution ${contribution}`,
   cardUpdated: 'What is left to pay is in the card above.',
   seeBill: 'What is left to pay — /bill'
 }
