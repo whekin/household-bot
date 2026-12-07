@@ -1,7 +1,8 @@
-import { minorToMajorString } from '@/lib/money'
+import { majorStringToMinor, minorToMajorString } from '@/lib/money'
 import type {
   MiniAppAdminCycleState,
   MiniAppAdminSettingsPayload,
+  MiniAppBalanceStatement,
   MiniAppDashboard,
   MiniAppPendingMember,
   MiniAppSession
@@ -23,6 +24,7 @@ export const demoScenarioIds: readonly DemoScenarioId[] = [
 
 type DemoScenarioState = {
   dashboard: MiniAppDashboard
+  statement: MiniAppBalanceStatement
   pendingMembers: readonly MiniAppPendingMember[]
   adminSettings: MiniAppAdminSettingsPayload
   cycleState: MiniAppAdminCycleState
@@ -284,7 +286,7 @@ const scenarioFacts: Record<DemoScenarioId, ScenarioFacts> = {
     plan: UTILITY_PLAN,
     utilitiesPaid: { 'member-chorb': 8333, 'member-el': 14734 },
     rentPaid: {},
-    overdueUtilities: { 'demo-member': 6120 }
+    overdueUtilities: { 'demo-member': 4000 }
   }
 }
 
@@ -302,6 +304,161 @@ function purchaseOffsets(purchases: readonly PurchaseFact[]): Record<MemberId, n
     }
   }
   return offsets
+}
+
+/* ── Balance statement ───────────────────────────────── */
+
+/** Bought two months back and settled with that month's utilities. */
+const OLDER_PURCHASES: readonly Omit<PurchaseFact, 'period' | 'resolved'>[] = [
+  {
+    id: 'purchase-bulbs',
+    title: 'Light bulbs',
+    payer: 'demo-member',
+    amount: 1800,
+    day: 4,
+    shares: { 'demo-member': 600, 'member-chorb': 600, 'member-el': 600 }
+  },
+  {
+    id: 'purchase-coffee',
+    title: 'Coffee beans',
+    payer: 'member-chorb',
+    amount: 4700,
+    day: 11,
+    shares: { 'demo-member': 1567, 'member-chorb': 1566, 'member-el': 1567 }
+  },
+  {
+    id: 'purchase-trash-bags',
+    title: 'Trash bags',
+    payer: 'demo-member',
+    amount: 2340,
+    day: 19,
+    shares: { 'demo-member': 780, 'member-chorb': 780, 'member-el': 780 }
+  }
+]
+
+/** Last month El paid Stas back directly. */
+const PREVIOUS_TRANSFER = { from: 'member-el', to: 'demo-member', amount: 1000, day: 24 } as const
+
+const OLDER_UTILITY_TOTAL = 27450
+const PREVIOUS_UTILITY_TOTAL = 30120
+const pastUtilityShare = (total: number) => Math.round(total / MEMBER_IDS.length)
+
+/** What a purchase moves a member's balance by: their share, or minus the others' for the payer. */
+function contribution(purchase: Pick<PurchaseFact, 'payer' | 'shares'>, memberId: MemberId) {
+  if (memberId !== purchase.payer) return purchase.shares[memberId]
+  return -MEMBER_IDS.filter((id) => id !== purchase.payer).reduce(
+    (sum, id) => sum + purchase.shares[id],
+    0
+  )
+}
+
+/*
+ * Three months per member: two closed ones settled through utilities, then the open
+ * bill. The open bill ends on the dashboard's purchase balance; each closed month ends
+ * where the next one starts, and its utility payment is whatever makes that true.
+ */
+function buildStatement(period: string, facts: ScenarioFacts): MiniAppBalanceStatement {
+  const previous = shiftPeriod(period, -1)
+  const offsets = purchaseOffsets(facts.purchases)
+  const months = [
+    {
+      period: shiftPeriod(period, -2),
+      purchases: OLDER_PURCHASES,
+      utilityTotal: OLDER_UTILITY_TOTAL
+    },
+    {
+      period: previous,
+      purchases: facts.purchases.filter((purchase) => purchase.period === 'previous'),
+      utilityTotal: PREVIOUS_UTILITY_TOTAL
+    },
+    {
+      period,
+      purchases: facts.purchases.filter((purchase) => purchase.period === 'current'),
+      utilityTotal: null
+    }
+  ]
+
+  return {
+    period,
+    currency: 'GEL',
+    policy: 'utilities',
+    members: MEMBER_IDS.map((id) => {
+      const transfer = (monthPeriod: string) =>
+        monthPeriod !== previous
+          ? 0
+          : id === PREVIOUS_TRANSFER.from
+            ? -PREVIOUS_TRANSFER.amount
+            : id === PREVIOUS_TRANSFER.to
+              ? PREVIOUS_TRANSFER.amount
+              : 0
+      const bought = (list: readonly Pick<PurchaseFact, 'payer' | 'shares'>[]) =>
+        list.reduce((sum, purchase) => sum + contribution(purchase, id), 0)
+      const currentOpening = offsets[id] - bought(months[2]!.purchases)
+      const closings = [0, currentOpening, offsets[id]]
+      let opening = 0
+
+      return {
+        memberId: id,
+        displayName: NAMES[id],
+        balanceMajor: money(offsets[id]),
+        months: months.map((month, index) => {
+          const purchases = bought(month.purchases)
+          const transfers = transfer(month.period)
+          const closing = closings[index]!
+          const settledAmount = closing - opening - purchases - transfers
+          const share = month.utilityTotal === null ? 0 : pastUtilityShare(month.utilityTotal)
+          const remaining = month.period === previous ? (facts.overdueUtilities?.[id] ?? 0) : 0
+          const items: MiniAppBalanceStatement['members'][number]['months'][number]['items'] = [
+            ...month.purchases.map((purchase) => ({
+              kind: 'purchase' as const,
+              sourceId: purchase.id,
+              title: purchase.title,
+              amountMajor: money(contribution(purchase, id)),
+              purchaseAmountMajor: money(purchase.amount),
+              payerMemberId: purchase.payer,
+              payerDisplayName: NAMES[purchase.payer],
+              occurredAt: day(month.period, purchase.day, '18:30')
+            })),
+            ...(transfers === 0
+              ? []
+              : [
+                  {
+                    kind: 'transfer' as const,
+                    sourceId: 'transfer-el-stas',
+                    title: null,
+                    amountMajor: money(transfers),
+                    purchaseAmountMajor: null,
+                    payerMemberId: null,
+                    payerDisplayName: null,
+                    occurredAt: day(month.period, PREVIOUS_TRANSFER.day, '21:00')
+                  }
+                ])
+          ].sort((left, right) => (left.occurredAt ?? '').localeCompare(right.occurredAt ?? ''))
+          const result = {
+            period: month.period,
+            openingMajor: money(opening),
+            closingMajor: money(closing),
+            purchasesMajor: money(purchases),
+            transfersMajor: money(transfers),
+            settledOutsideMajor: '0.00',
+            settled:
+              month.utilityTotal === null
+                ? null
+                : {
+                    kind: 'utilities' as const,
+                    shareMajor: money(share),
+                    paidMajor: money(share - settledAmount - remaining),
+                    remainingMajor: money(remaining),
+                    amountMajor: money(settledAmount)
+                  },
+            items
+          }
+          opening = closing
+          return result
+        })
+      }
+    })
+  }
 }
 
 function buildLedger(period: string, facts: ScenarioFacts): Ledger {
@@ -417,7 +574,12 @@ function paymentEntry(
   }
 }
 
-function buildDashboard(period: string, todayDay: number, facts: ScenarioFacts): MiniAppDashboard {
+function buildDashboard(
+  period: string,
+  todayDay: number,
+  facts: ScenarioFacts,
+  statement: MiniAppBalanceStatement
+): MiniAppDashboard {
   const previous = shiftPeriod(period, -1)
   const ledger = buildLedger(period, facts)
 
@@ -617,7 +779,7 @@ function buildDashboard(period: string, todayDay: number, facts: ScenarioFacts):
     const historyPeriod = shiftPeriod(period, -back)
     const overdue =
       back === 1 ? MEMBER_IDS.reduce((sum, id) => sum + (facts.overdueUtilities?.[id] ?? 0), 0) : 0
-    const utilityTotal = back === 1 ? 30120 : 27450
+    const utilityTotal = back === 1 ? PREVIOUS_UTILITY_TOTAL : OLDER_UTILITY_TOTAL
     const total = RENT_SHARE * 3 + utilityTotal
     return {
       period: historyPeriod,
@@ -630,18 +792,19 @@ function buildDashboard(period: string, todayDay: number, facts: ScenarioFacts):
       utilityTotalMajor: money(utilityTotal),
       purchaseVolumeMajor: back === 1 ? '126.00' : '88.40',
       purchaseCount: back === 1 ? 2 : 3,
+      // Utility payments are the statement's: paying above the share settled purchases.
       members: MEMBER_IDS.map((id) => {
-        const utility = Math.round(utilityTotal / 3)
-        const left = back === 1 ? (facts.overdueUtilities?.[id] ?? 0) : 0
+        const settled = statement.members
+          .find((member) => member.memberId === id)
+          ?.months.find((month) => month.period === historyPeriod)?.settled
+        const utilitiesPaid = majorStringToMinor(settled?.paidMajor ?? '0.00')
         return {
           memberId: id,
           displayName: NAMES[id],
           rentShareMajor: money(RENT_SHARE),
-          utilityShareMajor: money(utility),
-          purchaseOffsetMajor: '0.00',
-          netDueMajor: money(RENT_SHARE + utility),
-          paidMajor: money(RENT_SHARE + utility - left),
-          remainingMajor: money(left)
+          utilityShareMajor: money(pastUtilityShare(utilityTotal)),
+          paidMajor: minorToMajorString(BigInt(RENT_SHARE) + utilitiesPaid),
+          remainingMajor: settled?.remainingMajor ?? '0.00'
         }
       }),
       purchaseContributors: [
@@ -838,8 +1001,11 @@ export function getDemoScenarioState(
   const period = overrides.periodOverride?.trim() || today?.slice(0, 7) || currentPeriod()
   const todayDay = today ? Number.parseInt(today.slice(8, 10), 10) : scenarioFacts[id].today
 
+  const statement = buildStatement(period, scenarioFacts[id])
+
   return {
-    dashboard: buildDashboard(period, todayDay, scenarioFacts[id]),
+    dashboard: buildDashboard(period, todayDay, scenarioFacts[id], statement),
+    statement,
     pendingMembers,
     adminSettings: buildAdminSettings(),
     cycleState: buildCycleState(period)

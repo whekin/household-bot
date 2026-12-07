@@ -7,6 +7,7 @@ export const miniAppQueryKeys = {
     ['miniapp', 'session', initData, joinToken ?? null] as const,
   dashboard: (initData: string, periodOverride?: string | null, todayOverride?: string | null) =>
     ['miniapp', 'dashboard', initData, periodOverride ?? null, todayOverride ?? null] as const,
+  balanceStatement: (initData: string) => ['miniapp', 'balance-statement', initData] as const,
   pendingMembers: (initData: string) => ['miniapp', 'pending-members', initData] as const,
   adminSettings: (initData: string) => ['miniapp', 'admin-settings', initData] as const,
   billingCycle: (initData: string, period?: string) =>
@@ -24,6 +25,9 @@ export async function invalidateHouseholdQueries(initData: string) {
   await Promise.all([
     miniAppQueryClient.invalidateQueries({
       queryKey: ['miniapp', 'dashboard', initData]
+    }),
+    miniAppQueryClient.invalidateQueries({
+      queryKey: miniAppQueryKeys.balanceStatement(initData)
     }),
     miniAppQueryClient.invalidateQueries({
       queryKey: miniAppQueryKeys.pendingMembers(initData)

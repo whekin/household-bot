@@ -9,6 +9,7 @@ import * as month from './month'
 import * as session from './session'
 import * as settings from './settings'
 import * as shell from './shell'
+import * as statement from './statement'
 
 export type Locale = 'en' | 'ru'
 
@@ -23,7 +24,8 @@ const en = {
   ...history.en,
   ...house.en,
   ...forms.en,
-  ...buys.en
+  ...buys.en,
+  ...statement.en
 }
 
 const ru: typeof en = {
@@ -37,7 +39,8 @@ const ru: typeof en = {
   ...history.ru,
   ...house.ru,
   ...forms.ru,
-  ...buys.ru
+  ...buys.ru,
+  ...statement.ru
 }
 
 export const dictionary: Record<Locale, typeof en> = { en, ru }

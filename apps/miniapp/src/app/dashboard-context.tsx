@@ -21,6 +21,7 @@ import {
   miniAppQueryKeys,
   type MiniAppAdminCycleState,
   type MiniAppAdminSettingsPayload,
+  type MiniAppBalanceStatement,
   type MiniAppDashboard,
   type MiniAppPendingMember
 } from '@/api'
@@ -36,6 +37,10 @@ type LedgerEntry = MiniAppDashboard['ledger'][number]
 type MemberLine = MiniAppDashboard['members'][number]
 
 type DashboardContextValue = {
+  /** Dev demo household: no requests, data comes from src/demo. */
+  isDemo: boolean
+  /** The demo household's balance statement; live screens fetch theirs. */
+  demoStatement: MiniAppBalanceStatement | null
   dashboard: MiniAppDashboard | null
   loading: boolean
   error: Error | null
@@ -216,6 +221,10 @@ export function DashboardProvider({
         miniAppQueryKeys.dashboard(initData, requestPeriodOverride, requestTodayOverride),
         next
       )
+      // The statement is counted from the same money; it reloads when next read.
+      void queryClient.invalidateQueries({
+        queryKey: miniAppQueryKeys.balanceStatement(initData)
+      })
       return true
     },
     [
@@ -261,6 +270,8 @@ export function DashboardProvider({
   }, [adminEnabled, initData, queryClient])
 
   const value: DashboardContextValue = {
+    isDemo,
+    demoStatement: demoState?.statement ?? null,
     dashboard,
     loading,
     error,

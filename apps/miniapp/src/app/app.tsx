@@ -11,6 +11,11 @@ import { ToastProvider } from '@/components/toast'
 import { ViewErrorBoundary } from '@/components/view-error-boundary'
 import { AddSheet, type AddChoice } from '@/features/add/add-sheet'
 import { HomeView } from '@/features/home/home-view'
+import {
+  launchStatementRoute,
+  statementHash,
+  type StatementRoute
+} from '@/features/statement/statement-route'
 import { I18nProvider, useI18n } from '@/i18n/context'
 import { AppNavContext, TAB_IDS, type TabId } from './app-nav'
 import { DashboardProvider, useDashboard } from './dashboard-context'
@@ -44,6 +49,11 @@ const PaymentEditor = lazy(() =>
 )
 const BuysSheet = lazy(() =>
   import('@/features/home/buys-sheet').then((module) => ({ default: module.BuysSheet }))
+)
+const StatementView = lazy(() =>
+  import('@/features/statement/statement-view').then((module) => ({
+    default: module.StatementView
+  }))
 )
 const RoutinesView = lazy(() =>
   import('@/features/routines/routines-view').then((module) => ({ default: module.RoutinesView }))
@@ -90,16 +100,20 @@ function ViewLoadError({
 function DashboardContent({
   tab,
   routinesOpen,
-  onCloseRoutines
+  onCloseRoutines,
+  statement,
+  onStatementChange
 }: {
   tab: TabId
   routinesOpen: boolean
   onCloseRoutines: () => void
+  statement: StatementRoute | null
+  onStatementChange: (route: StatementRoute | null) => void
 }) {
   const { dashboard, error, adminError, refreshing, refresh } = useDashboard()
   const { copy } = useI18n()
 
-  if (!routinesOpen && ((error && !dashboard) || (tab !== 'home' && adminError))) {
+  if (!routinesOpen && ((error && !dashboard) || (!statement && tab !== 'home' && adminError))) {
     return (
       <ViewLoadError
         title={copy.dashboardLoadErrorTitle}
@@ -109,7 +123,7 @@ function DashboardContent({
     )
   }
 
-  const view = routinesOpen ? 'routines' : tab
+  const view = routinesOpen ? 'routines' : statement ? 'statement' : tab
   return (
     <ViewErrorBoundary
       key={view}
@@ -119,6 +133,13 @@ function DashboardContent({
     >
       <Suspense fallback={<ViewLoading />}>
         {view === 'routines' ? <RoutinesView onBack={onCloseRoutines} /> : null}
+        {statement && view === 'statement' ? (
+          <StatementView
+            route={statement}
+            onRouteChange={onStatementChange}
+            onBack={() => onStatementChange(null)}
+          />
+        ) : null}
         {view === 'home' ? <HomeView /> : null}
         {view === 'month' ? <MonthView /> : null}
         {view === 'history' ? <HistoryView /> : null}
@@ -218,36 +239,58 @@ function SheetError({ onClose }: { onClose: () => void }) {
 
 function AuthenticatedApp() {
   const [routinesOpen, setRoutinesOpen] = useState(window.location.hash === '#routines')
+  // Opened on top of a tab, like routines; a bot link can open the app straight onto it.
+  const [statement, setStatement] = useState<StatementRoute | null>(launchStatementRoute)
   const [tab, setTab] = useState<TabId>(tabFromHash)
   const [addOpen, setAddOpen] = useState(false)
   const [buys, setBuys] = useState({ open: false, transfer: false })
 
+  const hash = routinesOpen
+    ? '#routines'
+    : statement
+      ? statementHash(statement)
+      : tab === 'home'
+        ? ''
+        : `#${tab}`
+  const screen = routinesOpen ? 'routines' : statement ? 'statement' : tab
   useEffect(() => {
-    const hash = routinesOpen ? '#routines' : tab === 'home' ? '' : `#${tab}`
     if (window.location.hash !== hash) {
       history.replaceState(null, '', `${window.location.pathname}${window.location.search}${hash}`)
     }
+  }, [hash])
+  useEffect(() => {
     window.scrollTo({ top: 0 })
-  }, [tab, routinesOpen])
+  }, [screen])
 
   const nav = useMemo(
     () => ({
       tab,
       navigate: (next: TabId) => {
         setRoutinesOpen(false)
+        setStatement(null)
         setTab(next)
       },
       openAdd: () => setAddOpen(true),
       openBuys: (options?: { transfer?: boolean }) =>
         setBuys({ open: true, transfer: options?.transfer ?? false }),
-      openRoutines: () => setRoutinesOpen(true)
+      openRoutines: () => {
+        setStatement(null)
+        setRoutinesOpen(true)
+      },
+      openStatement: (route?: Partial<StatementRoute>) => {
+        setBuys({ open: false, transfer: false })
+        setRoutinesOpen(false)
+        setStatement({ memberId: route?.memberId ?? null, period: route?.period ?? null })
+      }
     }),
     [tab]
   )
 
   return (
     <AppNavContext.Provider value={nav}>
-      <DashboardProvider loadAdminData={!routinesOpen && (tab === 'month' || tab === 'house')}>
+      <DashboardProvider
+        loadAdminData={!routinesOpen && !statement && (tab === 'month' || tab === 'house')}
+      >
         <div className="pb-[calc(96px+env(safe-area-inset-bottom))]">
           <AppHeader />
           <main className="mx-auto max-w-lg px-4 pt-3">
@@ -255,6 +298,8 @@ function AuthenticatedApp() {
               tab={tab}
               routinesOpen={routinesOpen}
               onCloseRoutines={() => setRoutinesOpen(false)}
+              statement={statement}
+              onStatementChange={setStatement}
             />
           </main>
         </div>

@@ -1,5 +1,7 @@
 import { createContext, useContext } from 'react'
 
+import type { StatementRoute } from '@/features/statement/statement-route'
+
 export type TabId = 'home' | 'month' | 'history' | 'house'
 
 export const TAB_IDS: readonly TabId[] = ['home', 'month', 'history', 'house']
@@ -10,6 +12,8 @@ type AppNav = {
   openAdd: () => void
   openBuys: (options?: { transfer?: boolean }) => void
   openRoutines: () => void
+  /** The balance statement; the viewer and their newest month unless told otherwise. */
+  openStatement: (route?: Partial<StatementRoute>) => void
 }
 
 export const AppNavContext = createContext<AppNav | null>(null)

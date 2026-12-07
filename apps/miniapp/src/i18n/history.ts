@@ -48,6 +48,8 @@ export const en = {
   pastMonthPeople: 'Everyone',
   pastMonthBuyers: 'Who bought for the house',
   pastMonthPersonLine: 'rent {rent} · utilities {utilities}',
+  pastMonthPeopleHint:
+    'On the right, what each person paid. Shared buys follow the statement; tap a person to open it.',
   pastMonthEarlier: 'Saved before detailed history existed, so some numbers are estimates.'
 }
 
@@ -100,5 +102,7 @@ export const ru: typeof en = {
   pastMonthPeople: 'Все',
   pastMonthBuyers: 'Кто покупал для дома',
   pastMonthPersonLine: 'аренда {rent} · коммуналка {utilities}',
+  pastMonthPeopleHint:
+    'Справа — сколько оплачено. Покупки — по выписке; нажмите на человека, чтобы её открыть.',
   pastMonthEarlier: 'Сохранено до подробной истории, часть цифр приблизительная.'
 }

@@ -1,3 +1,6 @@
+import { ChevronRight } from 'lucide-react'
+
+import type { MiniAppBalanceStatement } from '@/api'
 import { Avatar } from '@/components/avatar'
 import { KindDot } from '@/components/kind'
 import { formatMoney } from '@/components/money'
@@ -5,15 +8,26 @@ import { Sheet } from '@/components/ui/dialog'
 import { useI18n } from '@/i18n/context'
 import { cn } from '@/lib/cn'
 import { majorStringToMinor } from '@/lib/money'
+import { formatSignedMoney } from '@/features/statement/signed-money'
+import { monthSummary, statementMonth } from '@/features/statement/statement-model'
 import { cycleHistoryStatus, formatHistoryPeriod, type CycleHistoryEntry } from './past-months'
 
-/** A closed month as it was settled: totals, each person, and who bought for the house. */
+/**
+ * A closed month as it was settled: totals, each person's shares and payments, and
+ * who bought for the house. Each person's purchase figures come from the balance
+ * statement, and tapping them opens it on this month.
+ */
 export function PastMonthSheet({
   cycle,
-  onOpenChange
+  statement,
+  onOpenChange,
+  onOpenStatement
 }: {
   cycle: CycleHistoryEntry
+  /** Null while it loads, or if it failed: the purchase line is left out, nothing else. */
+  statement: MiniAppBalanceStatement | null
   onOpenChange: (open: boolean) => void
+  onOpenStatement: (memberId: string) => void
 }) {
   const { copy, locale } = useI18n()
   const status = cycleHistoryStatus(cycle)
@@ -74,35 +88,63 @@ export function PastMonthSheet({
           <ul className="divide-y divide-border">
             {cycle.members.map((member) => {
               const left = majorStringToMinor(member.remainingMajor)
+              const month = statement
+                ? statementMonth(statement, member.memberId, cycle.period)
+                : null
+              const summary = month ? monthSummary(month) : null
+              const part = (template: string, value: string | null) =>
+                value === null
+                  ? null
+                  : template.replace('{amount}', formatSignedMoney(value, cycle.currency))
               return (
-                <li key={member.memberId} className="flex items-center gap-3 py-2.5">
-                  <Avatar name={member.displayName} />
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-[15px] font-medium">
-                      {member.displayName}
+                <li key={member.memberId}>
+                  <button
+                    type="button"
+                    onClick={() => onOpenStatement(member.memberId)}
+                    className="flex w-full items-center gap-3 py-2.5 text-left"
+                  >
+                    <Avatar name={member.displayName} />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[15px] font-medium">
+                        {member.displayName}
+                      </span>
+                      <span className="block text-xs text-faint">
+                        {copy.pastMonthPersonLine
+                          .replace('{rent}', money(member.rentShareMajor))
+                          .replace('{utilities}', money(member.utilityShareMajor))}
+                      </span>
+                      {summary ? (
+                        <span className="mt-0.5 block text-xs text-buys-ink">
+                          {[
+                            part(copy.statementLinePurchases, summary.purchasesMajor),
+                            part(copy.statementLineDirect, summary.directMajor),
+                            part(copy.statementLineSettled, summary.settledMajor),
+                            part(copy.statementLineBalance, summary.closingMajor)
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </span>
+                      ) : null}
                     </span>
-                    <span className="block truncate text-xs text-faint">
-                      {copy.pastMonthPersonLine
-                        .replace('{rent}', money(member.rentShareMajor))
-                        .replace('{utilities}', money(member.utilityShareMajor))}
+                    <span className="text-right">
+                      <span className="block text-[15px] font-semibold tabular-nums">
+                        {money(member.paidMajor)}
+                      </span>
+                      <span
+                        className={cn('block text-xs', left > 0n ? 'text-danger' : 'text-buys-ink')}
+                      >
+                        {left > 0n
+                          ? copy.historyMonthLeft.replace('{amount}', money(member.remainingMajor))
+                          : copy.historyMonthAllPaid}
+                      </span>
                     </span>
-                  </span>
-                  <span className="text-right">
-                    <span className="block text-[15px] font-semibold tabular-nums">
-                      {money(member.netDueMajor)}
-                    </span>
-                    <span
-                      className={cn('block text-xs', left > 0n ? 'text-danger' : 'text-buys-ink')}
-                    >
-                      {left > 0n
-                        ? copy.historyMonthLeft.replace('{amount}', money(member.remainingMajor))
-                        : copy.historyMonthAllPaid}
-                    </span>
-                  </span>
+                    <ChevronRight className="size-4 shrink-0 text-faint" />
+                  </button>
                 </li>
               )
             })}
           </ul>
+          <p className="mt-1 text-xs text-faint">{copy.pastMonthPeopleHint}</p>
         </section>
 
         {cycle.purchaseContributors.length > 0 ? (

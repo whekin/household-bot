@@ -1,7 +1,8 @@
-import { Check, PenLine } from 'lucide-react'
+import { Check, PenLine, ScrollText } from 'lucide-react'
 import { useState } from 'react'
 
 import { closeMiniAppPaymentPeriod } from '@/api'
+import { useAppNav } from '@/app/app-nav'
 import { useDashboard } from '@/app/dashboard-context'
 import { useSession } from '@/app/session-context'
 import { Avatar } from '@/components/avatar'
@@ -46,6 +47,7 @@ export function MemberSheet({
   const { initData, handleMiniAppRequestError } = useSession()
   const { dashboard, effectiveIsAdmin, applyDashboard, refresh } = useDashboard()
   const { showToast } = useToast()
+  const nav = useAppNav()
   const [saving, setSaving] = useState(false)
 
   if (!dashboard) return null
@@ -199,6 +201,19 @@ export function MemberSheet({
               <dd className="tabular-nums">{formatMoney(target.remainingMajor, currency)}</dd>
             </div>
           </dl>
+          {showBreakdown ? (
+            <button
+              type="button"
+              onClick={() => {
+                onOpenChange(false)
+                nav.openStatement({ memberId: target.memberId })
+              }}
+              className="mt-3 flex items-center gap-1.5 text-[13px] font-semibold text-buys-ink"
+            >
+              <ScrollText className="size-3.5" />
+              {copy.memberSheetBuysStatement}
+            </button>
+          ) : null}
         </section>
 
         {canMark ? (

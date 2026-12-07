@@ -241,8 +241,6 @@ export interface MiniAppDashboard {
       displayName: string
       rentShareMajor: string
       utilityShareMajor: string
-      purchaseOffsetMajor: string
-      netDueMajor: string
       paidMajor: string
       remainingMajor: string
     }[]
@@ -302,6 +300,57 @@ export interface MiniAppDashboard {
     assigneeDisplayName: string | null
     canCancel: boolean
     canEdit: boolean
+  }[]
+}
+
+/** Amounts are signed major strings: plus raises what the member pays, minus lowers it. */
+export interface MiniAppBalanceStatementItem {
+  kind: 'purchase' | 'transfer' | 'settled_outside'
+  sourceId: string | null
+  title: string | null
+  amountMajor: string
+  /** The whole purchase and who paid it, when the ledger still lists it. */
+  purchaseAmountMajor: string | null
+  payerMemberId: string | null
+  payerDisplayName: string | null
+  occurredAt: string | null
+}
+
+export interface MiniAppBalanceStatementMonth {
+  period: string
+  openingMajor: string
+  closingMajor: string
+  /** Shares in others' purchases (+) minus what others owed for the member's own (−). */
+  purchasesMajor: string
+  transfersMajor: string
+  settledOutsideMajor: string
+  /** Closed months only: what the member paid against their own base share. */
+  settled: {
+    kind: 'utilities' | 'rent'
+    shareMajor: string
+    paidMajor: string
+    remainingMajor: string
+    /** −(paid + remaining − share): paying above the share settles purchases. */
+    amountMajor: string
+  } | null
+  items: readonly MiniAppBalanceStatementItem[]
+}
+
+/**
+ * Each member's purchase balance month by month. Per month, opening + purchases +
+ * transfers + settledOutside + settled.amount = closing; the last month is the open
+ * bill and its closing is the member's balance.
+ */
+export interface MiniAppBalanceStatement {
+  period: string
+  currency: 'USD' | 'GEL'
+  policy: 'utilities' | 'rent' | 'separate'
+  members: readonly {
+    memberId: string
+    displayName: string
+    balanceMajor: string
+    /** Oldest first. */
+    months: readonly MiniAppBalanceStatementMonth[]
   }[]
 }
 

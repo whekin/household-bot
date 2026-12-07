@@ -1,6 +1,7 @@
 import { ChevronRight } from 'lucide-react'
 import { useMemo, useState } from 'react'
 
+import { useAppNav } from '@/app/app-nav'
 import { useDashboard } from '@/app/dashboard-context'
 import { useReadySession } from '@/app/session-context'
 import { KindIcon } from '@/components/kind'
@@ -9,6 +10,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { PaymentEditor } from '@/features/forms/payment-form'
 import { PurchaseEditor } from '@/features/forms/purchase-form'
 import { UtilityEditor } from '@/features/forms/bill-form'
+import { useBalanceStatement } from '@/features/statement/use-balance-statement'
 import { useI18n } from '@/i18n/context'
 import { cn } from '@/lib/cn'
 import { formatFriendlyDate, formatTodayParts } from '@/lib/dates'
@@ -64,6 +66,9 @@ export function HistoryView() {
   const [detail, setDetail] = useState<LedgerEntry | null>(null)
   const [editing, setEditing] = useState<LedgerEntry | null>(null)
   const [pastMonth, setPastMonth] = useState<CycleHistoryEntry | null>(null)
+  const nav = useAppNav()
+  // Past months show purchase figures from the statement; it loads with this screen.
+  const { statement } = useBalanceStatement()
 
   const groups = useMemo(() => {
     if (!dashboard) return []
@@ -278,7 +283,15 @@ export function HistoryView() {
         />
       ) : null}
       {pastMonth ? (
-        <PastMonthSheet cycle={pastMonth} onOpenChange={(open) => !open && setPastMonth(null)} />
+        <PastMonthSheet
+          cycle={pastMonth}
+          statement={statement}
+          onOpenChange={(open) => !open && setPastMonth(null)}
+          onOpenStatement={(memberId) => {
+            setPastMonth(null)
+            nav.openStatement({ memberId, period: pastMonth.period })
+          }}
+        />
       ) : null}
     </div>
   )
