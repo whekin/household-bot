@@ -1,4 +1,4 @@
-import { Check, Copy, ExternalLink, PenLine, Undo2 } from 'lucide-react'
+import { Check, Copy, ExternalLink, PenLine, Undo2, Wallet } from 'lucide-react'
 import { useState } from 'react'
 
 import { deleteMiniAppUtilityVendorPayment, recordMiniAppUtilityVendorPayment } from '@/api'
@@ -7,18 +7,20 @@ import { useReadySession, useSession } from '@/app/session-context'
 import { Avatar } from '@/components/avatar'
 import { formatMoney } from '@/components/money'
 import { useToast } from '@/components/toast'
+import { AmountInput } from '@/components/ui/amount-input'
 import { Button } from '@/components/ui/button'
 import { Sheet } from '@/components/ui/dialog'
 import { useI18n } from '@/i18n/context'
 import { cn } from '@/lib/cn'
 import { formatFriendlyDate } from '@/lib/dates'
-import { majorStringToMinor } from '@/lib/money'
+import { majorStringToMinor, minorToMajorString, parseMoneyInput } from '@/lib/money'
 import { getTelegramWebApp, haptics } from '@/telegram/webapp'
 import type { MonthBill } from './month-model'
 
 /**
  * One utility bill: who pays which part, what is already marked paid, and the
- * small corrections — "I paid this part instead", undo a mark, edit the bill.
+ * small corrections — "I paid this part instead", "I paid this much of it", undo a
+ * mark, edit the bill.
  */
 export function BillSheet({
   bill,
@@ -41,9 +43,16 @@ export function BillSheet({
   const { showToast } = useToast()
   const [busy, setBusy] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
+  // Paid the provider an amount of one's own, not a part the plan names: the plan
+  // then splits what is left of the bill among the others.
+  const [ownAmount, setOwnAmount] = useState<string | null>(null)
   if (!dashboard) return null
   const currency = dashboard.currency
   const meId = session.member.id
+  const billLeftMinor = majorStringToMinor(bill.remainingMajor)
+  const ownMinor = ownAmount === null ? 0n : parseMoneyInput(ownAmount)
+  const ownTooMuch = ownMinor > billLeftMinor
+  const myPart = bill.assignees.find((assignee) => assignee.memberId === meId)
 
   async function run(key: string, action: () => Promise<void>) {
     if (!initData || busy) return
@@ -185,6 +194,67 @@ export function BillSheet({
             </ul>
           )}
         </section>
+
+        {planOpen && billLeftMinor > 0n ? (
+          ownAmount === null ? (
+            <Button
+              variant="secondary"
+              className="w-full"
+              onClick={() =>
+                setOwnAmount(
+                  myPart && majorStringToMinor(myPart.remainingMajor) > 0n
+                    ? myPart.remainingMajor
+                    : ''
+                )
+              }
+            >
+              <Wallet className="size-4" />
+              {copy.billSheetOwnPay}
+            </Button>
+          ) : (
+            <section className="space-y-2">
+              <AmountInput
+                label={copy.billSheetOwnPayAmount}
+                value={ownAmount}
+                currency={currency}
+                autoFocus
+                onChange={setOwnAmount}
+                footer={
+                  <p className={cn('text-xs', ownTooMuch ? 'text-danger' : 'text-faint')}>
+                    {copy.billSheetOwnPayLeft.replace(
+                      '{amount}',
+                      formatMoney(bill.remainingMajor, currency)
+                    )}
+                  </p>
+                }
+              />
+              <p className="px-1 text-xs text-faint">{copy.billSheetOwnPayHint}</p>
+              <Button
+                variant="primary"
+                className="w-full"
+                disabled={ownMinor <= 0n || ownTooMuch}
+                loading={busy === 'own'}
+                onClick={() =>
+                  void run('own', async () => {
+                    await recordMiniAppUtilityVendorPayment(initData ?? '', {
+                      utilityBillId: bill.id,
+                      payerMemberId: meId,
+                      amountMajor: minorToMajorString(ownMinor),
+                      period: dashboard.period
+                    })
+                    setOwnAmount(null)
+                  })
+                }
+              >
+                <Check className="size-4" strokeWidth={2.5} />
+                {copy.billSheetOwnPaySubmit.replace(
+                  '{amount}',
+                  formatMoney(minorToMajorString(ownMinor), currency)
+                )}
+              </Button>
+            </section>
+          )
+        ) : null}
 
         {effectiveIsAdmin && bill.vendorPayments.length > 0 ? (
           <section className="rounded-[24px] bg-card p-4">

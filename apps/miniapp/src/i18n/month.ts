@@ -57,7 +57,13 @@ export const en = {
   billSheetUndo: 'Undo',
   billSheetEdit: 'Edit bill',
   billSheetSaved: 'Saved',
-  billSheetLeft: '{amount} left'
+  billSheetLeft: '{amount} left',
+  billSheetOwnPay: 'I paid this bill myself',
+  billSheetOwnPayAmount: 'How much you paid the provider',
+  billSheetOwnPayLeft: '{amount} left on the bill',
+  billSheetOwnPayHint:
+    'The bot splits what is left of the bill among the others. Paid more than your share? The others owe you the difference, unless you make it a utilities contribution.',
+  billSheetOwnPaySubmit: 'Record {amount}'
 }
 
 export const ru: typeof en = {
@@ -118,5 +124,11 @@ export const ru: typeof en = {
   billSheetUndo: 'Отменить',
   billSheetEdit: 'Изменить счёт',
   billSheetSaved: 'Сохранено',
-  billSheetLeft: 'осталось {amount}'
+  billSheetLeft: 'осталось {amount}',
+  billSheetOwnPay: 'Оплатили этот счёт сами',
+  billSheetOwnPayAmount: 'Сколько вы заплатили поставщику',
+  billSheetOwnPayLeft: 'По счёту осталось {amount}',
+  billSheetOwnPayHint:
+    'Остаток счёта бот разделит между остальными. Заплатили больше своей доли — разницу вам вернут, если не оформить её взносом на коммуналку.',
+  billSheetOwnPaySubmit: 'Записать оплату {amount}'
 }
