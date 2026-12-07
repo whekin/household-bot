@@ -154,6 +154,8 @@ export interface MiniAppDashboard {
       vendorPaidMajor: string
       assignedThisCycleMajor: string
       projectedDeltaAfterPlanMajor: string
+      /** Rounding to whole lari moved this member's amount by this much; absent is none. */
+      roundingMajor?: string
     }[]
     vendorPayments?: readonly {
       id: string

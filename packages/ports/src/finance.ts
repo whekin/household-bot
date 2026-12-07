@@ -142,6 +142,8 @@ export interface FinanceUtilityBillingPlanMemberSummaryPayload {
   vendorPaidMinor: string
   assignedThisCycleMinor: string
   projectedDeltaAfterPlanMinor: string
+  /** Rounding split parts to whole units moved this member's amount by this much. */
+  roundingMinor?: string
 }
 
 export interface FinanceUtilityBillingPlanCarryForwardPayload {

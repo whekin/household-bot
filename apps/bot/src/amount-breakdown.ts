@@ -3,12 +3,13 @@ import { formatMoneyDisplay } from '@household/domain'
 import type { BotLocale } from './i18n'
 
 // How a utilities amount comes about, as one equation: share, then this bill's
-// purchases, then what carries over. The /bill picture and the unpaid digest both say
+// purchases, then what carries over, then rounding to whole lari. The /bill picture and the unpaid digest both say
 // it in these words, so the same number reads the same everywhere.
 
 const words = {
   ru: {
     contribution: 'взнос',
+    rounding: 'округление',
     share: 'Доля',
     utilitiesShare: 'Коммуналка: доля',
     purchases: 'покупки',
@@ -17,6 +18,7 @@ const words = {
   },
   en: {
     contribution: 'contribution',
+    rounding: 'rounding',
     share: 'Share',
     utilitiesShare: 'Utilities: share',
     purchases: 'purchases',
@@ -33,6 +35,8 @@ export function formatAmountBreakdown(input: {
   /** One's own contribution (+) or the others' part of someone else's (−). */
   contributionMinor?: bigint
   carryMinor: bigint
+  /** Rounding the amount to whole lari: up (+) or down (−). */
+  roundingMinor?: bigint
   /** Already paid toward the amount; left out when zero. */
   paidMinor?: bigint
   /** Names the bill, for when the line sits next to other kinds of payment. */
@@ -50,7 +54,8 @@ export function formatAmountBreakdown(input: {
     `${input.named ? t.utilitiesShare : t.share} ${money(input.shareMinor)}`,
     ...term(t.purchases, input.purchasesMinor),
     ...term(t.contribution, input.contributionMinor ?? 0n),
-    ...term(t.carry, input.carryMinor)
+    ...term(t.carry, input.carryMinor),
+    ...term(t.rounding, input.roundingMinor ?? 0n)
   ].join(' ')
   const paid = input.paidMinor ?? 0n
   return paid > 0n ? `${equation} · ${t.paid} ${money(paid)}` : equation

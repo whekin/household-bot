@@ -18,6 +18,7 @@ const ru = {
   nothing: 'платить нечего',
   carryNote:
     'Перенос — остаток с прошлых месяцев с учётом переводов и поправок. Минус уменьшает платёж.',
+  roundingNote: 'Суммы округлены до целых лари, разница учтётся в следующем месяце.',
   purchasesHeading: (count: number, total: string) => `Покупки в этом счёте · ${count} на ${total}`,
   equalHeading: 'Поровну на всех',
   otherHeading: 'Другие доли',
@@ -44,6 +45,7 @@ const en: typeof ru = {
   nothing: 'nothing to pay',
   carryNote:
     'Carried: what is left from earlier months, transfers and corrections included. A minus lowers the payment.',
+  roundingNote: 'Amounts are rounded to whole lari; the difference counts next month.',
   purchasesHeading: (count, total) => `Purchases in this bill · ${count} for ${total}`,
   equalHeading: 'Split equally',
   otherHeading: 'Other splits',

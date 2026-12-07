@@ -367,3 +367,192 @@ describe('computeUtilityBillingPlan', () => {
     expect(bobTotalAfter).toBe(bobInitialTotal)
   })
 })
+
+describe('whole units', () => {
+  const december = {
+    currency: 'GEL' as const,
+    members: [
+      member('alisa', 'Alisa', '112.96'),
+      member('dima', 'Dima', '134.39'),
+      member('ion', 'Ion', '123.94'),
+      member('stas', 'Stas', '32.36')
+    ],
+    bills: [
+      bill('gas', 'Gas', '280.66'),
+      bill('internet', 'Internet', '63.00'),
+      bill('electricity', 'Electricity', '57.49'),
+      bill('cleaning', 'Cleaning', '2.50')
+    ],
+    vendorPayments: []
+  }
+  const billTotals = (plan: ReturnType<typeof computeUtilityBillingPlan>) =>
+    plan.categories.reduce(
+      (totals, category) =>
+        totals.set(
+          category.utilityBillId,
+          (totals.get(category.utilityBillId) ?? 0n) + category.assignedAmount.amountMinor
+        ),
+      new Map<string, bigint>()
+    )
+  const payers = (plan: ReturnType<typeof computeUtilityBillingPlan>) =>
+    plan.categories.map((category) => `${category.utilityBillId}:${category.assignedMemberId}`)
+
+  test('everyone but one pays whole lari, on the same bills, and each bill adds up', () => {
+    const exact = computeUtilityBillingPlan(december)
+    const plan = computeUtilityBillingPlan({ ...december, wholeUnits: true })
+
+    expect(Object.fromEntries(assignedTotals(plan))).toEqual({
+      alisa: 11300n,
+      ion: 12400n,
+      stas: 3200n,
+      // Dima pays bills with tetri anyway, so the tetri stay with him.
+      dima: 13465n
+    })
+    expect(payers(plan)).toEqual(payers(exact))
+    expect(billTotals(plan)).toEqual(billTotals(exact))
+    expect(
+      Object.fromEntries(
+        plan.memberSummaries.map((summary) => [summary.memberId, summary.rounding.amountMinor])
+      )
+    ).toEqual({ alisa: 4n, dima: 26n, ion: 6n, stas: -36n })
+  })
+
+  test('the one taking the tetri is moved as little as the rest', () => {
+    const plan = computeUtilityBillingPlan({
+      currency: 'GEL',
+      members: ['a', 'b', 'c', 'd'].map((id) => member(id, id, '10.49')),
+      bills: [bill('gas', 'Gas', '41.96')],
+      vendorPayments: [],
+      wholeUnits: true
+    })
+    const roundings = plan.memberSummaries.map((summary) => summary.rounding.amountMinor)
+    expect(roundings.reduce((sum, value) => sum + value, 0n)).toBe(0n)
+    expect(roundings.every((value) => value >= -51n && value <= 51n)).toBe(true)
+    expect(billTotals(plan).get('gas')).toBe(4196n)
+  })
+
+  test('rounds what is left to pay, not the month', () => {
+    const plan = computeUtilityBillingPlan({
+      ...december,
+      vendorPayments: [
+        {
+          utilityBillId: 'gas',
+          billName: 'Gas',
+          payerMemberId: 'alisa',
+          amount: Money.fromMajor('100.00', 'GEL')
+        }
+      ],
+      wholeUnits: true
+    })
+    const alisa = plan.memberSummaries.find((summary) => summary.memberId === 'alisa')!
+    expect(alisa.assignedThisCycle.amountMinor).toBe(1300n)
+  })
+
+  test('a redraw after on-plan payments keeps the amounts, and no one owes tetri', () => {
+    const first = computeUtilityBillingPlan({ ...december, wholeUnits: true })
+    const gas = (memberId: string, major: string) => ({
+      utilityBillId: 'gas',
+      billName: 'Gas',
+      payerMemberId: memberId,
+      amount: Money.fromMajor(major, 'GEL')
+    })
+    const payments = [gas('alisa', '113.00'), gas('stas', '32.00')]
+    const prior = new Map(
+      first.memberSummaries.map((summary) => [summary.memberId, summary.rounding.amountMinor])
+    )
+    const totals = (plan: ReturnType<typeof computeUtilityBillingPlan>) =>
+      Object.fromEntries(
+        plan.memberSummaries.map((summary) => [
+          summary.memberId,
+          summary.vendorPaid.amountMinor + summary.assignedThisCycle.amountMinor
+        ])
+      )
+
+    const redrawn = computeUtilityBillingPlan({
+      ...december,
+      vendorPayments: payments,
+      wholeUnits: true,
+      priorRounding: prior
+    })
+    expect(totals(redrawn)).toEqual(totals(first))
+    expect(
+      redrawn.categories.some(
+        (c) => c.assignedMemberId === 'stas' && c.remainingAmount.amountMinor > 0n
+      )
+    ).toBe(false)
+
+    // Even with the earlier rounding lost, Stas's 0.36 rounds away rather than
+    // becoming a vendor payment of tetri.
+    const forgetful = computeUtilityBillingPlan({
+      ...december,
+      vendorPayments: payments,
+      wholeUnits: true
+    })
+    const stas = forgetful.memberSummaries.find((summary) => summary.memberId === 'stas')!
+    expect(stas.assignedThisCycle.amountMinor).toBe(0n)
+    expect(billTotals(forgetful).get('gas')).toBe(28066n)
+  })
+
+  test('stays exact unless asked', () => {
+    const plan = computeUtilityBillingPlan(december)
+    expect(assignedTotals(plan).get('alisa')).toBe(11296n)
+    expect(plan.memberSummaries.every((summary) => summary.rounding.amountMinor === 0n)).toBe(true)
+  })
+})
+
+describe('whole units across redraws', () => {
+  const pair = {
+    currency: 'GEL' as const,
+    members: [member('a', 'A', '10.36'), member('b', 'B', '10.36')],
+    bills: [bill('gas', 'Gas', '20.72')],
+    wholeUnits: true
+  }
+  const prior = (plan: ReturnType<typeof computeUtilityBillingPlan>) =>
+    new Map(plan.memberSummaries.map((summary) => [summary.memberId, summary.rounding.amountMinor]))
+  const amounts = (plan: ReturnType<typeof computeUtilityBillingPlan>) =>
+    Object.fromEntries(
+      plan.memberSummaries.map((summary) => [
+        summary.memberId,
+        summary.vendorPaid.amountMinor + summary.assignedThisCycle.amountMinor
+      ])
+    )
+  const paid = (memberId: string, major: string) => ({
+    utilityBillId: 'gas',
+    billName: 'Gas',
+    payerMemberId: memberId,
+    amount: Money.fromMajor(major, 'GEL')
+  })
+
+  test('a redraw after someone paid their rounded part asks them for nothing more', () => {
+    const first = computeUtilityBillingPlan({ ...pair, vendorPayments: [] })
+    const wholePayer = first.memberSummaries.find(
+      (summary) => summary.assignedThisCycle.amountMinor % 100n === 0n
+    )!.memberId
+    const other = wholePayer === 'a' ? 'b' : 'a'
+    const redrawn = computeUtilityBillingPlan({
+      ...pair,
+      vendorPayments: [paid(wholePayer, '10.00')],
+      priorRounding: prior(first)
+    })
+    expect(amounts(redrawn)).toEqual(amounts(first))
+    expect(
+      redrawn.memberSummaries.find((summary) => summary.memberId === wholePayer)!.assignedThisCycle
+        .amountMinor
+    ).toBe(0n)
+    expect(prior(redrawn)).toEqual(prior(first))
+    expect(amounts(redrawn)[other]).toBe(1072n)
+  })
+
+  test('a bill paid in full keeps the rounding it was paid by', () => {
+    const first = computeUtilityBillingPlan({ ...pair, vendorPayments: [] })
+    const settled = computeUtilityBillingPlan({
+      ...pair,
+      vendorPayments: first.memberSummaries.map((summary) =>
+        paid(summary.memberId, summary.assignedThisCycle.toMajorString())
+      ),
+      priorRounding: prior(first)
+    })
+    expect(settled.status).toBe('settled')
+    expect(prior(settled)).toEqual(prior(first))
+  })
+})

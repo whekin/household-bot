@@ -25,7 +25,11 @@ const column = { price: 44, each: 76 }
 
 function membersCard(view: BillImageView): SatoriNode {
   const t = billImageCopy[view.locale]
-  const explained = view.columns.purchases || view.columns.carry || view.columns.contribution
+  const explained =
+    view.columns.purchases ||
+    view.columns.carry ||
+    view.columns.contribution ||
+    view.columns.rounding
   return card([
     ...view.members.map((member, index) =>
       memberRow(
@@ -45,7 +49,8 @@ function membersCard(view: BillImageView): SatoriNode {
                 shareMinor: member.shareMinor,
                 purchasesMinor: member.purchasesMinor ?? 0n,
                 contributionMinor: member.contributionMinor,
-                carryMinor: member.carryMinor ?? 0n
+                carryMinor: member.carryMinor ?? 0n,
+                roundingMinor: member.roundingMinor
               })
             : null,
           note: member.note
@@ -53,7 +58,8 @@ function membersCard(view: BillImageView): SatoriNode {
         index === 0
       )
     ),
-    ...(view.columns.carry ? [note(t.carryNote)] : [])
+    ...(view.columns.carry ? [note(t.carryNote)] : []),
+    ...(view.columns.rounding ? [note(t.roundingNote)] : [])
   ])
 }
 

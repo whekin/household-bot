@@ -42,6 +42,8 @@ export interface UtilityBillingMemberSummary {
   vendorPaid: Money
   assignedThisCycle: Money
   projectedDeltaAfterPlan: Money
+  /** How far rounding split parts to whole units moved this member's amount. */
+  rounding: Money
 }
 
 export interface UtilityBillingPlanComputed {
@@ -229,6 +231,7 @@ function summarizeMembers(input: {
   members: readonly UtilityBillingTargetMember[]
   vendorPaidByMemberId: ReadonlyMap<string, bigint>
   assignedThisCycleByMemberId: ReadonlyMap<string, bigint>
+  roundingByMemberId?: ReadonlyMap<string, bigint>
 }): readonly UtilityBillingMemberSummary[] {
   return input.members.map((member) => {
     const vendorPaidMinor = input.vendorPaidByMemberId.get(member.memberId) ?? 0n
@@ -241,9 +244,119 @@ function summarizeMembers(input: {
       fairShare: member.fairShare,
       vendorPaid: Money.fromMinor(vendorPaidMinor, input.currency),
       assignedThisCycle: Money.fromMinor(assignedThisCycleMinor, input.currency),
-      projectedDeltaAfterPlan: Money.fromMinor(projectedDeltaAfterPlanMinor, input.currency)
+      projectedDeltaAfterPlan: Money.fromMinor(projectedDeltaAfterPlanMinor, input.currency),
+      rounding: Money.fromMinor(
+        input.roundingByMemberId?.get(member.memberId) ?? 0n,
+        input.currency
+      )
     }
   })
+}
+
+const WHOLE_UNIT_MINOR = 100n
+
+function compareRoundingScore(
+  left: readonly (number | bigint | string)[],
+  right: readonly (number | bigint | string)[]
+): number {
+  for (let index = 0; index < left.length; index += 1) {
+    if (left[index] === right[index]) continue
+    return left[index]! < right[index]! ? -1 : 1
+  }
+  return 0
+}
+
+function* combinations(options: readonly (readonly bigint[])[]): Generator<readonly bigint[]> {
+  if (options.length === 0) {
+    yield []
+    return
+  }
+  for (const head of options[0]!)
+    for (const tail of combinations(options.slice(1))) yield [head, ...tail]
+}
+
+/**
+ * People pay whole lari, not 112.96: on every split bill, all but one payer get a part
+ * that brings what they still pay this month to a whole number, and one payer takes
+ * the kopecks. Who pays which bill stays as the search chose it; each bill still adds
+ * up exactly. The difference from a fair share is no one's debt: it settles with the
+ * month, like any other plan deviation.
+ *
+ * The one taking the kopecks is whoever keeps everyone's difference smallest, then
+ * someone already paying a bill with kopecks. A bill no rounding keeps within one
+ * whole unit for everyone stays exact.
+ */
+function roundSplitParts(
+  assignments: readonly SearchAssignment[],
+  priorRounding: ReadonlyMap<string, bigint>
+): {
+  assignments: readonly SearchAssignment[]
+  roundingByMemberId: ReadonlyMap<string, bigint>
+} {
+  const parts = assignments.map((assignment) => ({ ...assignment }))
+  const rounding = new Map(priorRounding)
+  const totalOf = (memberId: string) =>
+    parts
+      .filter((part) => part.assignedMemberId === memberId)
+      .reduce((sum, part) => sum + part.assignedAmountMinor, 0n)
+
+  for (const billId of new Set(parts.map((part) => part.bill.utilityBillId))) {
+    const onBill = parts.filter((part) => part.bill.utilityBillId === billId)
+    if (onBill.length < 2) continue
+
+    // Fewest payments under one lari, then the smallest difference for anyone, then
+    // someone already paying tetri, then the smallest differences overall.
+    type Score = readonly [number, bigint, number, bigint, string]
+    let best: { score: Score; deltas: ReadonlyMap<(typeof parts)[number], bigint> } | null = null
+    for (const absorber of onBill) {
+      const others = onBill.filter((part) => part !== absorber)
+      const options = others.map((part) => {
+        const total = totalOf(part.assignedMemberId)
+        const remainder = ((total % WHOLE_UNIT_MINOR) + WHOLE_UNIT_MINOR) % WHOLE_UNIT_MINOR
+        if (remainder === 0n) return [0n]
+        // A part may round down to nothing: no one tops up a vendor by 0.36.
+        return [-remainder, WHOLE_UNIT_MINOR - remainder].filter(
+          (delta) => part.assignedAmountMinor + delta >= 0n
+        )
+      })
+      const elsewhere = parts
+        .filter((part) => part.assignedMemberId === absorber.assignedMemberId && part !== absorber)
+        .reduce((sum, part) => sum + part.assignedAmountMinor, 0n)
+      const kopecksAnyway = elsewhere % WHOLE_UNIT_MINOR !== 0n ? 0 : 1
+
+      for (const choice of combinations(options)) {
+        const absorberDelta = -choice.reduce((sum, delta) => sum + delta, 0n)
+        if (absorber.assignedAmountMinor + absorberDelta <= 0n) continue
+        const deltas = new Map(others.map((part, index) => [part, choice[index]!] as const))
+        deltas.set(absorber, absorberDelta)
+        const after = [...deltas].map(
+          ([part, delta]) => (rounding.get(part.assignedMemberId) ?? 0n) + delta
+        )
+        const score: Score = [
+          [...deltas].filter(([part, delta]) => {
+            const amount = part.assignedAmountMinor + delta
+            return amount > 0n && amount < WHOLE_UNIT_MINOR
+          }).length,
+          after.reduce((max, value) => maxMinor(max, absMinor(value)), 0n),
+          kopecksAnyway,
+          after.reduce((sum, value) => sum + absMinor(value), 0n),
+          absorber.assignedMemberId
+        ]
+        if (!best || compareRoundingScore(score, best.score) < 0) best = { score, deltas }
+      }
+    }
+
+    if (!best || best.score[1] > WHOLE_UNIT_MINOR) continue
+    for (const [part, delta] of best.deltas) {
+      part.assignedAmountMinor += delta
+      rounding.set(part.assignedMemberId, (rounding.get(part.assignedMemberId) ?? 0n) + delta)
+    }
+  }
+
+  return {
+    assignments: parts.filter((part) => part.assignedAmountMinor > 0n),
+    roundingByMemberId: rounding
+  }
 }
 
 function buildSearchBills(input: {
@@ -587,6 +700,13 @@ export function computeUtilityBillingPlan(input: {
   strategy?: UtilityBillingPlanStrategy
   preferredUtilityPayerMemberId?: string | null
   purchaseIds?: readonly string[]
+  /** Round split parts so people pay whole units; see roundSplitParts. */
+  wholeUnits?: boolean
+  /**
+   * The rounding the plan before this one asked for. It stands: someone may have paid
+   * the rounded amount already, and a redraw must not ask them for the tetri again.
+   */
+  priorRounding?: ReadonlyMap<string, bigint>
 }): UtilityBillingPlanComputed {
   const paidByBillId = candidatePaidByBill(
     input.bills,
@@ -605,11 +725,20 @@ export function computeUtilityBillingPlan(input: {
     bills: input.bills,
     paidByBillId
   })
+  const priorRounding = new Map(
+    input.wholeUnits
+      ? input.members.flatMap((member) => {
+          const minor = input.priorRounding?.get(member.memberId) ?? 0n
+          return minor === 0n ? [] : [[member.memberId, minor] as const]
+        })
+      : []
+  )
   const emptySummary = summarizeMembers({
     currency: input.currency,
     members: input.members,
     vendorPaidByMemberId,
-    assignedThisCycleByMemberId: new Map<string, bigint>()
+    assignedThisCycleByMemberId: new Map<string, bigint>(),
+    roundingByMemberId: priorRounding
   })
 
   if (searchBills.length === 0) {
@@ -632,14 +761,43 @@ export function computeUtilityBillingPlan(input: {
     }
   }
 
-  const best = searchAssignments({
+  let best = searchAssignments({
     currency: input.currency,
-    members: input.members,
+    // Earlier rounding is part of what each member is asked for.
+    members: input.members.map((member) => ({
+      ...member,
+      fairShare: Money.fromMinor(
+        member.fairShare.amountMinor + (priorRounding.get(member.memberId) ?? 0n),
+        input.currency
+      )
+    })),
     vendorPaidByMemberId,
     bills: searchBills,
     strategy: input.strategy ?? 'same_cycle',
     preferredUtilityPayerMemberId: input.preferredUtilityPayerMemberId ?? null
   })
+
+  const rounded = best && input.wholeUnits ? roundSplitParts(best.assignments, priorRounding) : null
+  if (best && rounded) {
+    const assignedThisCycleByMemberId = new Map<string, bigint>()
+    for (const assignment of rounded.assignments)
+      assignedThisCycleByMemberId.set(
+        assignment.assignedMemberId,
+        (assignedThisCycleByMemberId.get(assignment.assignedMemberId) ?? 0n) +
+          assignment.assignedAmountMinor
+      )
+    best = {
+      ...best,
+      assignments: rounded.assignments,
+      memberSummaries: summarizeMembers({
+        currency: input.currency,
+        members: input.members,
+        vendorPaidByMemberId,
+        assignedThisCycleByMemberId,
+        roundingByMemberId: rounded.roundingByMemberId
+      })
+    }
+  }
 
   if (!best) {
     return {
@@ -721,7 +879,10 @@ export function serializeUtilityBillingPlanPayload(
       fairShareMinor: toMinorString(summary.fairShare),
       vendorPaidMinor: toMinorString(summary.vendorPaid),
       assignedThisCycleMinor: toMinorString(summary.assignedThisCycle),
-      projectedDeltaAfterPlanMinor: toMinorString(summary.projectedDeltaAfterPlan)
+      projectedDeltaAfterPlanMinor: toMinorString(summary.projectedDeltaAfterPlan),
+      ...(summary.rounding.amountMinor !== 0n
+        ? { roundingMinor: toMinorString(summary.rounding) }
+        : {})
     })),
     purchaseIds: plan.purchaseIds
   }
@@ -852,7 +1013,8 @@ export function materializeUtilityBillingPlanRecord(
           projectedDeltaAfterPlan: Money.fromMinor(
             nextSummary.projectedDeltaAfterPlanMinor,
             currency
-          )
+          ),
+          rounding: Money.fromMinor(nextSummary.roundingMinor ?? '0', currency)
         }
       }
 
@@ -867,7 +1029,8 @@ export function materializeUtilityBillingPlanRecord(
         fairShare: Money.fromMinor(fairShareMinor, currency),
         vendorPaid: Money.fromMinor(vendorPaidMinor, currency),
         assignedThisCycle: Money.fromMinor(assignedVendorMinor - vendorPaidMinor, currency),
-        projectedDeltaAfterPlan: Money.fromMinor(assignedVendorMinor - fairShareMinor, currency)
+        projectedDeltaAfterPlan: Money.fromMinor(assignedVendorMinor - fairShareMinor, currency),
+        rounding: Money.zero(currency)
       }
     }),
     fairShareByMember: (payload.fairShareByMember ?? []).map((member) => ({

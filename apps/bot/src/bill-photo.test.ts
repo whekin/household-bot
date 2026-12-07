@@ -1,10 +1,11 @@
 import { describe, expect, test } from 'bun:test'
 
 import type { FinanceCommandService } from '@household/application'
-import { nowInstant } from '@household/domain'
+import { Money, nowInstant } from '@household/domain'
 import type { TelegramPaymentCardRecord } from '@household/ports'
 import type { InlineKeyboardMarkup } from 'grammy/types'
 
+import { formatAmountBreakdown } from './amount-breakdown'
 import { renderBillImage } from './bill-image'
 import { buildBillImageView } from './bill-image-content'
 import { buildBillPhotoContent } from './bill-photo'
@@ -15,7 +16,12 @@ describe('bill picture', () => {
   test('adds every member up: share, this bill’s purchases and the carry give the amount', () => {
     const view = buildBillImageView({ dashboard: utilitiesDashboard(), locale: 'ru' })!
 
-    expect(view.columns).toEqual({ purchases: true, carry: true, contribution: false })
+    expect(view.columns).toEqual({
+      purchases: true,
+      carry: true,
+      contribution: false,
+      rounding: false
+    })
     expect(
       view.members.map((member) => [member.name, member.purchasesMinor, member.carryMinor])
     ).toEqual([
@@ -79,6 +85,46 @@ describe('bill picture', () => {
     expect(view.members[1]!.note).toBeNull()
   })
 
+  test('names the rounding to whole lari as its own term', () => {
+    const source = utilitiesDashboard()
+    const plan = source.utilityBillingPlan!
+    const rounded = (memberId: string, minor: bigint) => {
+      const summary = plan.memberSummaries.find((entry) => entry.memberId === memberId)!
+      return {
+        ...summary,
+        assignedThisCycle: summary.assignedThisCycle.add(Money.fromMinor(minor, 'GEL')),
+        rounding: Money.fromMinor(minor, 'GEL')
+      }
+    }
+    const view = buildBillImageView({
+      dashboard: {
+        ...source,
+        utilityBillingPlan: {
+          ...plan,
+          memberSummaries: [rounded('a', 36n), rounded('b', -36n), rounded('c', 0n)]
+        }
+      },
+      locale: 'ru'
+    })!
+
+    expect(view.columns.rounding).toBe(true)
+    expect(view.members.map((member) => [member.roundingMinor, member.note])).toEqual([
+      [36n, null],
+      [-36n, null],
+      [0n, null]
+    ])
+    expect(
+      formatAmountBreakdown({
+        locale: 'ru',
+        currency: 'GEL',
+        shareMinor: view.members[0]!.shareMinor,
+        purchasesMinor: view.members[0]!.purchasesMinor!,
+        carryMinor: view.members[0]!.carryMinor!,
+        roundingMinor: view.members[0]!.roundingMinor
+      }).replaceAll('\u00a0', ' ')
+    ).toBe('Доля 100 ₾ + покупки 4 ₾ − перенос 1 ₾ + округление 0.36 ₾')
+  })
+
   test('shows a contribution to this bill apart from what carries over', () => {
     const source = utilitiesDashboard()
     const contribution = (memberId: string, amountMinor: bigint) => ({
@@ -122,7 +168,12 @@ describe('bill picture', () => {
       locale: 'ru'
     })!
 
-    expect(view.columns).toEqual({ purchases: false, carry: false, contribution: false })
+    expect(view.columns).toEqual({
+      purchases: false,
+      carry: false,
+      contribution: false,
+      rounding: false
+    })
     expect(view.purchases).toBeNull()
   })
 

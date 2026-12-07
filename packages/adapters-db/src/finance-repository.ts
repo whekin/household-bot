@@ -137,7 +137,10 @@ function mapUtilityBillingPlanPayload(raw: unknown): FinanceUtilityBillingPlanPa
               BigInt(String(entry.assignedVendorMinor ?? entry.vendorPaidMinor ?? '0')) -
               BigInt(String(entry.fairShareMinor ?? '0'))
             ).toString()
-          : String(entry.projectedDeltaAfterPlanMinor)
+          : String(entry.projectedDeltaAfterPlanMinor),
+      ...(entry.roundingMinor === undefined || entry.roundingMinor === null
+        ? {}
+        : { roundingMinor: String(entry.roundingMinor) })
     })),
     carryForwardCredits: arrayOfObjects(payload.carryForwardCredits).map((entry) => ({
       memberId: String(entry.memberId ?? ''),

@@ -59,7 +59,12 @@ export type HomeModel = {
   /** Windows that overlap the current period month, for the month strip. */
   windows: PaymentWindow[]
   myBills: MyUtilityBill[]
-  utilityBreakdown: { shareMajor: string; buysMajor: string; targetMajor: string } | null
+  utilityBreakdown: {
+    shareMajor: string
+    buysMajor: string
+    roundingMajor: string
+    targetMajor: string
+  } | null
   rentDestinations: readonly MiniAppRentPaymentDestination[]
   /** My shared-purchase balance. Positive: I owe the house. Negative: the house owes me. */
   buysBalanceMajor: string
@@ -268,12 +273,23 @@ export function buildHomeModel(input: {
   const buysMinor = majorStringToMinor(me?.purchaseOffsetMajor ?? '0.00')
   const policy = dashboard.paymentBalanceAdjustmentPolicy
   const shareMinor = majorStringToMinor(me?.utilityShareMajor ?? '0.00')
+  // The plan asks for whole lari; the difference settles next month.
+  const roundingMinor = majorStringToMinor(
+    dashboard.utilityBillingPlan?.memberSummaries.find((summary) => summary.memberId === memberId)
+      ?.roundingMajor ?? '0.00'
+  )
   const utilityBreakdown =
-    me && policy === 'utilities' && buysMinor !== 0n && owesKind('utilities')
+    me &&
+    policy === 'utilities' &&
+    (buysMinor !== 0n || roundingMinor !== 0n) &&
+    owesKind('utilities')
       ? {
           shareMajor: me.utilityShareMajor,
           buysMajor: me.purchaseOffsetMajor,
-          targetMajor: minorToMajorString(shareMinor + buysMinor > 0n ? shareMinor + buysMinor : 0n)
+          roundingMajor: minorToMajorString(roundingMinor),
+          targetMajor: minorToMajorString(
+            (shareMinor + buysMinor > 0n ? shareMinor + buysMinor : 0n) + roundingMinor
+          )
         }
       : null
 

@@ -8199,7 +8199,11 @@ describe('contributions', () => {
 
     const dashboard = (await service.generateDashboard('2026-04'))!
     expect(offsets(dashboard)).toEqual({ alice: -1501n, bob: 3001n, carol: -1500n })
-    expect(planAmounts(dashboard)).toEqual({ alice: 8499n, bob: 13001n, carol: 8500n })
+    // Whole lari: Alice and Bob are a tetri off their exact 84.99 and 130.01.
+    expect(planAmounts(dashboard)).toEqual({ alice: 8500n, bob: 13000n, carol: 8500n })
+    expect(
+      Object.fromEntries(dashboard.members.map((m) => [m.memberId, m.remaining.amountMinor]))
+    ).toEqual({ alice: 8500n, bob: 13000n, carol: 8500n })
     expect(findBalanceInconsistencies(dashboard)).toEqual([])
     const bob = buildBalanceStatement(dashboard).members.find((m) => m.memberId === 'bob')!
     expect(bob.months.at(-1)!.items).toEqual([

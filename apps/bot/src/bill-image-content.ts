@@ -20,6 +20,8 @@ export interface BillImageMember {
   contributionMinor: bigint
   /** The rest of the purchase balance, from before this bill; null when purchases go elsewhere. */
   carryMinor: bigint | null
+  /** The plan rounds parts to whole lari: how far that moved this member's amount. */
+  roundingMinor: bigint
   /** What the member pays toward this month's bills, paid or not. */
   amountMinor: bigint
   status: 'paid' | 'nothing' | null
@@ -43,7 +45,7 @@ export interface BillImageView {
   title: string
   subtitle: string
   members: readonly BillImageMember[]
-  columns: { purchases: boolean; carry: boolean; contribution: boolean }
+  columns: { purchases: boolean; carry: boolean; contribution: boolean; rounding: boolean }
   purchases: {
     count: number
     totalMinor: bigint
@@ -150,8 +152,14 @@ export function buildBillImageView(input: {
     const contributionMinor = withPurchases ? (contributionById.get(summary.memberId) ?? 0n) : 0n
     const carryMinor =
       purchasesMinor === null ? null : offsetMinor - purchasesMinor - contributionMinor
+    const roundingMinor = summary.rounding?.amountMinor ?? 0n
     const adds =
-      shareMinor + (purchasesMinor ?? 0n) + contributionMinor + (carryMinor ?? 0n) === amountMinor
+      shareMinor +
+        (purchasesMinor ?? 0n) +
+        contributionMinor +
+        (carryMinor ?? 0n) +
+        roundingMinor ===
+      amountMinor
     // The plan routes whole bills and clamps at zero, and it may be locked before a
     // late change: then the row needs the same words the text card uses.
     const explanation =
@@ -173,6 +181,7 @@ export function buildBillImageView(input: {
       purchasesMinor,
       contributionMinor,
       carryMinor,
+      roundingMinor,
       amountMinor,
       status:
         summary.assignedThisCycle.amountMinor <= 0n && summary.vendorPaid.amountMinor > 0n
@@ -218,7 +227,8 @@ export function buildBillImageView(input: {
     columns: {
       purchases: members.some((member) => (member.purchasesMinor ?? 0n) !== 0n),
       carry: members.some((member) => (member.carryMinor ?? 0n) !== 0n),
-      contribution: members.some((member) => member.contributionMinor !== 0n)
+      contribution: members.some((member) => member.contributionMinor !== 0n),
+      rounding: members.some((member) => member.roundingMinor !== 0n)
     },
     purchases:
       purchases.length === 0

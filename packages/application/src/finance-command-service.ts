@@ -855,6 +855,8 @@ export interface FinanceDashboardUtilityBillingPlan {
     vendorPaid: Money
     assignedThisCycle: Money
     projectedDeltaAfterPlan: Money
+    /** Rounding split parts to whole units moved this member's amount by this much. */
+    rounding?: Money
   }[]
   vendorPayments?: readonly {
     id: string
@@ -1668,7 +1670,8 @@ function serializeDashboardUtilityBillingPlan(
       fairShare: serializeMoney(summary.fairShare),
       vendorPaid: serializeMoney(summary.vendorPaid),
       assignedThisCycle: serializeMoney(summary.assignedThisCycle),
-      projectedDeltaAfterPlan: serializeMoney(summary.projectedDeltaAfterPlan)
+      projectedDeltaAfterPlan: serializeMoney(summary.projectedDeltaAfterPlan),
+      rounding: serializeMoney(summary.rounding ?? Money.zero(summary.fairShare.currency))
     }))
   }
 }
@@ -1797,6 +1800,17 @@ function serializeDashboard(dashboard: FinanceDashboard): FinanceAuditJsonObject
       }))
     }))
   }
+}
+
+/** The rounding a saved plan asked for, by member. */
+function priorRoundingOf(
+  plan: { payload: FinanceUtilityBillingPlanPayload } | null
+): ReadonlyMap<string, bigint> {
+  return new Map(
+    (plan?.payload.memberSummaries ?? []).map(
+      (summary) => [summary.memberId, BigInt(summary.roundingMinor ?? '0')] as const
+    )
+  )
 }
 
 function utilityPlanPayloadChanged(
@@ -2203,7 +2217,11 @@ async function ensureUtilityBillingPlan(input: {
           })),
           strategy: adjustmentPolicy === 'rent' ? 'whole_bills_first' : 'same_cycle',
           preferredUtilityPayerMemberId: input.settings.preferredUtilityPayerMemberId,
-          purchaseIds: input.purchaseIds ?? []
+          purchaseIds: input.purchaseIds ?? [],
+          // Lari are paid whole. Only the utilities policy settles the difference
+          // with the month, so the others keep exact parts.
+          wholeUnits: adjustmentPolicy === 'utilities' && input.cycle.currency === 'GEL',
+          priorRounding: priorRoundingOf(existingPlans.at(-1) ?? null)
         })
       })()
     : activePlan
@@ -2420,7 +2438,8 @@ function buildDashboardUtilityBillingPlan(input: {
         fairShare: summary.fairShare,
         vendorPaid: summary.vendorPaid,
         assignedThisCycle: summary.assignedThisCycle,
-        projectedDeltaAfterPlan: summary.projectedDeltaAfterPlan
+        projectedDeltaAfterPlan: summary.projectedDeltaAfterPlan,
+        rounding: summary.rounding
       }
     }),
     // Surfaced so a wrong "paid" mark can be found and undone; nothing else
@@ -3976,9 +3995,12 @@ async function buildFinanceDashboardOnce(
         (sum, payment) => sum + paymentConversions.get(payment.id)!.settlementAmount.amountMinor,
         0n
       )
-    const vendorPaidMinor =
-      ensuredUtilityPlan.computed?.memberSummaries.find((member) => member.memberId === memberId)
-        ?.vendorPaid.amountMinor ?? 0n
+    const planned = ensuredUtilityPlan.computed?.memberSummaries.find(
+      (member) => member.memberId === memberId
+    )
+    const vendorPaidMinor = planned?.vendorPaid.amountMinor ?? 0n
+    // The plan asks for whole lari; what a member owes this month is what it asks.
+    const netDue = line.netDue.add(planned?.rounding ?? Money.zero(cycle.currency))
     const paid = recordedPaid.add(
       Money.fromMinor(
         vendorPaidMinor > recordedUtilityPaidMinor
@@ -3997,9 +4019,9 @@ async function buildFinanceDashboardOnce(
       rentShare: line.rentShare,
       utilityShare: line.utilityShare,
       purchaseOffset: line.purchaseOffset,
-      netDue: line.netDue,
+      netDue,
       paid,
-      remaining: line.netDue.subtract(paid),
+      remaining: netDue.subtract(paid),
       overduePayments:
         overduePaymentsByMemberId.get(memberId)?.map((overdue) => ({
           kind: overdue.kind,
@@ -4356,7 +4378,9 @@ async function allocatePaymentPurchaseOverage(input: {
     // loop below still caps every purchase at its own outstanding. The caller must
     // pass actual money — a plan target here makes the predicate tautological and
     // clears purchase debt the payment never covered.
-    const plannedAmountMinor = plannedSummary.fairShare.amountMinor
+    // What the plan asks, rounded to whole lari: paying it is paying the plan.
+    const plannedAmountMinor =
+      plannedSummary.fairShare.amountMinor + (plannedSummary.rounding?.amountMinor ?? 0n)
     const paymentFundsPlan = input.paymentAmount.amountMinor >= plannedAmountMinor
 
     if (paymentFundsPlan) {
@@ -4775,10 +4799,12 @@ export function createFinanceCommandService(
       currency: cycle.currency,
       rateMicros: rateMicros.toString(),
       baseMinor: roundSuggestedPaymentMinor(kind, base.amountMinor).toString(),
-      targetMinor:
-        plan?.memberSummaries
-          .find((m) => m.memberId === memberId)
-          ?.fairShare.amountMinor.toString() ?? null,
+      targetMinor: (() => {
+        const summary = plan?.memberSummaries.find((m) => m.memberId === memberId)
+        return summary
+          ? (summary.fairShare.amountMinor + (summary.rounding?.amountMinor ?? 0n)).toString()
+          : null
+      })(),
       planId: plan?.id ?? null,
       debts
     }

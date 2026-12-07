@@ -30,6 +30,7 @@ const ru = {
   // Shared phrases
   rent: 'Аренда',
   utilities: 'Коммуналка',
+  rounding: (amount: string) => `Округление до целых лари: ${amount}, учтётся в следующем месяце`,
   purchases: 'Покупки',
   household: 'Дом',
   of: 'из',
@@ -138,6 +139,7 @@ const en: typeof ru = {
 
   rent: 'Rent',
   utilities: 'Utilities',
+  rounding: (amount: string) => `Rounded to whole lari: ${amount}, settles next month`,
   purchases: 'Purchases',
   household: 'Household',
   of: 'of',

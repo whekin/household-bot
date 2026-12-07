@@ -1547,6 +1547,16 @@ export function createFinanceCommandsService(options: {
       amount: member.purchaseOffset,
       currency
     })
+    // The month total includes the plan's rounding to whole lari; say so.
+    const rounding = input.dashboard.utilityBillingPlan?.memberSummaries.find(
+      (summary) => summary.memberId === input.memberId
+    )?.rounding
+    const roundingLine =
+      rounding && rounding.amountMinor !== 0n
+        ? t.rounding(
+            `${rounding.amountMinor > 0n ? '+' : '−'}${absoluteMoney(rounding, input.locale, currency)}`
+          )
+        : null
 
     return [
       `${owes ? '⏳' : '✅'} ${title}`,
@@ -1558,7 +1568,8 @@ export function createFinanceCommandsService(options: {
       ),
       `${t.rent}: ${money(member.rentShare, input.locale, currency)}`,
       `${t.utilities}: ${money(member.utilityShare, input.locale, currency)}`,
-      ...(purchaseLine ? [purchaseLine] : [])
+      ...(purchaseLine ? [purchaseLine] : []),
+      ...(roundingLine ? [roundingLine] : [])
     ].join('\n')
   }
 

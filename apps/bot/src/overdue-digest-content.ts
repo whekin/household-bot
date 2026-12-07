@@ -13,6 +13,7 @@ import type { InlineKeyboardMarkup } from 'grammy/types'
 import { formatAmountBreakdown } from './amount-breakdown'
 import { buildBillImageView } from './bill-image-content'
 import { escapeHtml } from './html'
+import { billImageCopy } from './i18n/bill-image'
 import type { BotLocale } from './i18n'
 import { overdueDigestCopy } from './i18n/overdue-digest'
 import { PAYMENT_REMINDER_PAID_CALLBACK_PREFIX } from './payment-reminder-content'
@@ -50,6 +51,7 @@ export interface UtilityBreakdown {
   purchasesMinor: bigint
   contributionMinor: bigint
   carryMinor: bigint
+  roundingMinor: bigint
   amountMinor: bigint
 }
 
@@ -76,6 +78,8 @@ export interface OverdueDigestImageView {
     detail: string | null
   }[]
   moreMembers: number
+  /** Said under the rows when an amount above was rounded to whole lari. */
+  note?: string | null
 }
 
 export interface OverdueDigestMessage {
@@ -162,6 +166,7 @@ function utilityBreakdowns(dashboard: FinanceDashboard): Map<string, UtilityBrea
       purchasesMinor: member.purchasesMinor,
       contributionMinor: member.contributionMinor,
       carryMinor: member.carryMinor,
+      roundingMinor: member.roundingMinor,
       amountMinor: member.amountMinor
     })
   }
@@ -233,6 +238,7 @@ function breakdownDetail(
     purchasesMinor: breakdown.purchasesMinor,
     contributionMinor: breakdown.contributionMinor,
     carryMinor: breakdown.carryMinor,
+    roundingMinor: breakdown.roundingMinor,
     paidMinor: breakdown.amountMinor - part.amount.amountMinor,
     named: member.parts.length > 1
   })
@@ -322,7 +328,12 @@ export function buildOverdueDigestMessage(
       moreChips: Math.max(0, member.parts.length - MAX_IMAGE_CHIPS),
       detail: breakdownDetail(member, digest.utilityBreakdowns.get(member.memberId), locale)
     })),
-    moreMembers: Math.max(0, digest.members.length - MAX_IMAGE_MEMBERS)
+    moreMembers: Math.max(0, digest.members.length - MAX_IMAGE_MEMBERS),
+    note: digest.members
+      .slice(0, MAX_IMAGE_MEMBERS)
+      .some((member) => (digest.utilityBreakdowns.get(member.memberId)?.roundingMinor ?? 0n) !== 0n)
+      ? billImageCopy[locale].roundingNote
+      : null
   }
 
   return { caption, photoCaption, replyMarkup, imageView }

@@ -203,7 +203,8 @@ export async function loadMiniAppDashboardPayload(input: {
             fairShareMajor: summary.fairShare.toMajorString(),
             vendorPaidMajor: summary.vendorPaid.toMajorString(),
             assignedThisCycleMajor: summary.assignedThisCycle.toMajorString(),
-            projectedDeltaAfterPlanMajor: summary.projectedDeltaAfterPlan.toMajorString()
+            projectedDeltaAfterPlanMajor: summary.projectedDeltaAfterPlan.toMajorString(),
+            roundingMajor: summary.rounding?.toMajorString() ?? '0.00'
           })),
           vendorPayments: (dashboard.utilityBillingPlan.vendorPayments ?? []).map((payment) => ({
             id: payment.id,

@@ -1,4 +1,4 @@
-import { card, chip, memberRow, page, renderPicture, total } from './image-kit'
+import { card, chip, memberRow, note, page, renderPicture, total } from './image-kit'
 import type { OverdueDigestImageView } from './overdue-digest-content'
 
 // The daily "still unpaid" picture: one row per member with what they owe, one chip
@@ -34,7 +34,8 @@ export async function renderOverdueDigestImage(
   const tree = page({ title: view.title, subtitle: view.dateLabel, tone: 'danger' }, [
     card([
       ...rows,
-      ...(view.moreMembers > 0 ? [memberRow({ name: `+${view.moreMembers}`, amount: '' })] : [])
+      ...(view.moreMembers > 0 ? [memberRow({ name: `+${view.moreMembers}`, amount: '' })] : []),
+      ...(view.note ? [note(view.note)] : [])
     ]),
     total(view.totalLabel, view.total)
   ])

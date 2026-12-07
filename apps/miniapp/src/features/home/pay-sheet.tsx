@@ -269,6 +269,8 @@ function WhyThisAmount({
   const { copy } = useI18n()
   const buysMinor = majorStringToMinor(breakdown.buysMajor)
   const absoluteBuys = minorToMajorString(buysMinor < 0n ? -buysMinor : buysMinor)
+  const roundingMinor = majorStringToMinor(breakdown.roundingMajor)
+  const absoluteRounding = minorToMajorString(roundingMinor < 0n ? -roundingMinor : roundingMinor)
 
   return (
     <details className="group mt-3 rounded-2xl bg-elevated px-3 py-2.5">
@@ -280,15 +282,26 @@ function WhyThisAmount({
           <dt className="text-muted-foreground">{copy.payWhyShare}</dt>
           <dd className="tabular-nums">{formatMoney(breakdown.shareMajor, currency)}</dd>
         </div>
-        <div className="flex justify-between gap-3">
-          <dt className="text-muted-foreground">
-            {buysMinor > 0n ? copy.payWhyBuysOwe : copy.payWhyBuysOwed}
-          </dt>
-          <dd className={cn('tabular-nums', buysMinor < 0n && 'text-buys-ink')}>
-            {buysMinor > 0n ? '+' : '−'}
-            {formatMoney(absoluteBuys, currency)}
-          </dd>
-        </div>
+        {buysMinor !== 0n ? (
+          <div className="flex justify-between gap-3">
+            <dt className="text-muted-foreground">
+              {buysMinor > 0n ? copy.payWhyBuysOwe : copy.payWhyBuysOwed}
+            </dt>
+            <dd className={cn('tabular-nums', buysMinor < 0n && 'text-buys-ink')}>
+              {buysMinor > 0n ? '+' : '−'}
+              {formatMoney(absoluteBuys, currency)}
+            </dd>
+          </div>
+        ) : null}
+        {roundingMinor !== 0n ? (
+          <div className="flex justify-between gap-3">
+            <dt className="text-muted-foreground">{copy.payWhyRounding}</dt>
+            <dd className="tabular-nums">
+              {roundingMinor > 0n ? '+' : '−'}
+              {formatMoney(absoluteRounding, currency)}
+            </dd>
+          </div>
+        ) : null}
         <div className="flex justify-between gap-3 border-t border-border pt-1.5 font-semibold">
           <dt>{copy.payWhyTotal}</dt>
           <dd className="tabular-nums">{formatMoney(breakdown.targetMajor, currency)}</dd>
