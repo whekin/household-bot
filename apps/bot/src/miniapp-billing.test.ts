@@ -2154,6 +2154,62 @@ describe('utility billing action handlers', () => {
     expect((await post({ amountMajor: '80.66', requestId })).status).toBe(400)
   })
 
+  test('a bill payment tells the household which bill, how much and what is left', async () => {
+    const repository = onboardingRepository()
+    const financeService = createFinanceServiceStub()
+    const audit = createAuditNotificationServiceStub()
+    financeService.recordUtilityVendorPayment = async () => ({
+      period: '2026-03',
+      settledJustNow: false,
+      plan: null,
+      beyondMinor: 7830n,
+      giftMinor: 7830n,
+      replayed: false,
+      saved: {
+        billName: 'Gas',
+        amount: Money.fromMinor(8066n, 'GEL'),
+        billLeft: Money.fromMinor(20000n, 'GEL')
+      }
+    })
+    const handler = createMiniAppRecordUtilityVendorPaymentHandler({
+      allowedOrigins: ['http://localhost:5173'],
+      botToken: 'test-bot-token',
+      onboardingService: createHouseholdOnboardingService({ repository }),
+      financeServiceForHousehold: () => financeService,
+      auditNotificationService: audit.service
+    })
+
+    const response = await handler.handler(
+      new Request('http://localhost/api/miniapp/billing/utilities/vendor-payment', {
+        method: 'POST',
+        headers: { origin: 'http://localhost:5173', 'content-type': 'application/json' },
+        body: JSON.stringify({
+          initData: initData(),
+          utilityBillId: 'utility-1',
+          amountMajor: '80.66',
+          requestId: '00000000-0000-4000-8000-0000000000d2',
+          beyondShare: 'gift',
+          expectedBeyondMinor: '7830'
+        })
+      })
+    )
+
+    expect(response.status).toBe(200)
+    expect(audit.events).toHaveLength(1)
+    expect(audit.events[0]).toMatchObject({
+      eventType: 'utility_vendor_payment.recorded',
+      metadata: {
+        billName: 'Gas',
+        amountMinor: '8066',
+        currency: 'GEL',
+        billLeftMinor: '20000',
+        giftMinor: '7830',
+        period: '2026-03',
+        payerDisplayName: expect.any(String)
+      }
+    })
+  })
+
   test('custom vendor payment supports admin acting for another member', async () => {
     const repository = onboardingRepository()
     const financeService = createFinanceServiceStub()

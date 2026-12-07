@@ -4888,6 +4888,13 @@ export interface FinanceCommandService {
     giftMinor: bigint
     /** True when this was a retry of a request already saved: nothing new was written. */
     replayed: boolean
+    /** What this request saved, for telling the household; absent on a retry. */
+    saved?: {
+      billName: string
+      amount: Money
+      /** What is still to be paid on the bill after this payment. */
+      billLeft: Money
+    }
   } | null>
   recordUtilityReimbursement(input: {
     fromMemberId: string
@@ -7132,17 +7139,25 @@ export function createFinanceCommandService(
         )
       }
       const giftMinor = contribution?.amountMinor ?? 0n
+      const saved = {
+        billName: bill.billName,
+        amount: Money.fromMinor(amount.amountMinor, dashboard.currency),
+        billLeft: Money.fromMinor(
+          remainingBillMinor > amount.amountMinor ? remainingBillMinor - amount.amountMinor : 0n,
+          dashboard.currency
+        )
+      }
 
       if (!fact) {
         // Saved by another request with the same key: report what that one saved.
-        const saved = requestKey
+        const earlier = requestKey
           ? (await repository.listUtilityVendorPaymentFactsForCycle(cycle.id)).find(
               (entry) => entry.idempotencyKey === requestKey
             )
           : undefined
-        const savedGift = saved
+        const savedGift = earlier
           ? ((await repository.listContributions()).find(
-              (entry) => entry.vendorPaymentFactId === saved.id
+              (entry) => entry.vendorPaymentFactId === earlier.id
             )?.amountMinor ?? 0n)
           : 0n
         return {
@@ -7181,7 +7196,8 @@ export function createFinanceCommandService(
           plan: coveredNow ? { ...nextPlan!, status: 'settled' } : nextPlan,
           beyondMinor,
           giftMinor,
-          replayed: false
+          replayed: false,
+          saved
         }
       }
 
@@ -7207,7 +7223,8 @@ export function createFinanceCommandService(
         plan: nextDashboard?.utilityBillingPlan ?? null,
         beyondMinor,
         giftMinor,
-        replayed: false
+        replayed: false,
+        saved
       }
     },
 

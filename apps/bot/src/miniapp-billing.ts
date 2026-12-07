@@ -274,6 +274,53 @@ async function authenticateMemberSession(
   }
 }
 
+/**
+ * The month as the household sees it, for audit metadata only: computed without
+ * saving anything (a plain build may store a redrawn plan), and never failing the write.
+ */
+async function readDashboardForAudit(service: FinanceCommandService) {
+  try {
+    return await service.previewUtilityBillingPlanRefresh()
+  } catch {
+    return null
+  }
+}
+
+/** A bill of the current month as the household sees it, read before it changes. */
+async function currentUtilityBill(service: FinanceCommandService, billId: string) {
+  const dashboard = await readDashboardForAudit(service)
+  const entry = dashboard?.ledger.find((item) => item.kind === 'utility' && item.id === billId)
+  return dashboard && entry
+    ? { billName: entry.title, amount: entry.amount, period: dashboard.period }
+    : null
+}
+
+/** A payment to a bill's provider in the current month, read before it is taken back. */
+async function currentVendorPayment(service: FinanceCommandService, vendorPaymentId: string) {
+  const dashboard = await readDashboardForAudit(service)
+  const payment = dashboard?.utilityBillingPlan?.vendorPayments?.find(
+    (item) => item.id === vendorPaymentId
+  )
+  return dashboard && payment ? { ...payment, period: dashboard.period } : null
+}
+
+/** Money for audit metadata, so the notice can format it. */
+const moneyMetadata = (amount: { amountMinor: bigint; currency: string }) => ({
+  amountMinor: amount.amountMinor.toString(),
+  currency: amount.currency
+})
+const previousMoneyMetadata = (amount: { amountMinor: bigint; currency: string }) => ({
+  previousAmountMinor: amount.amountMinor.toString(),
+  previousCurrency: amount.currency
+})
+
+async function memberName(service: FinanceCommandService, memberId: string) {
+  return (
+    (await service.listMembers().catch(() => [])).find((member) => member.id === memberId)
+      ?.displayName ?? null
+  )
+}
+
 async function authorizePurchaseMutation(input: {
   service: FinanceCommandService
   member: NonNullable<MiniAppSessionResult['member']>
@@ -1433,6 +1480,7 @@ export function createMiniAppUpdateUtilityBillHandler(options: {
 
         const payload = await readUtilityBillUpdatePayload(request)
         const service = options.financeServiceForHousehold(auth.member.householdId)
+        const before = await currentUtilityBill(service, payload.billId)
         const result = await service.updateUtilityBill(
           payload.billId,
           payload.billName,
@@ -1455,7 +1503,14 @@ export function createMiniAppUpdateUtilityBillHandler(options: {
             billId: result.billId,
             billName: payload.billName,
             amountMinor: result.amount.amountMinor.toString(),
-            currency: result.currency
+            currency: result.currency,
+            ...(before
+              ? {
+                  period: before.period,
+                  previousBillName: before.billName,
+                  ...previousMoneyMetadata(before.amount)
+                }
+              : {})
           }
         })
         const cycleState = await service.getAdminCycleState()
@@ -1515,6 +1570,7 @@ export function createMiniAppDeleteUtilityBillHandler(options: {
 
         const payload = await readUtilityBillDeletePayload(request)
         const service = options.financeServiceForHousehold(auth.member.householdId)
+        const before = await currentUtilityBill(service, payload.billId)
         const deleted = await service.deleteUtilityBill(payload.billId)
 
         if (!deleted) {
@@ -1529,7 +1585,14 @@ export function createMiniAppDeleteUtilityBillHandler(options: {
           eventType: 'utility_bill.deleted',
           summaryText: `${auth.member.displayName} deleted utility bill`,
           metadata: {
-            billId: payload.billId
+            billId: payload.billId,
+            ...(before
+              ? {
+                  billName: before.billName,
+                  period: before.period,
+                  ...moneyMetadata(before.amount)
+                }
+              : {})
           }
         })
         const cycleState = await service.getAdminCycleState()
@@ -1766,17 +1829,21 @@ export function createMiniAppUpdatePurchaseHandler(options: {
           category: 'purchase_events',
           eventType: 'purchase.updated',
           summaryText: `${auth.member.displayName} updated purchase: ${payload.description} ${formatUserFacingMoney(updated.amount.toMajorString(), updated.currency)}`,
-          metadata: await buildPurchaseAuditMetadata({
-            householdConfigurationRepository: options.householdConfigurationRepository,
-            householdId: auth.member.householdId,
-            authMember: auth.member,
-            purchaseId: updated.purchaseId,
-            description: payload.description,
-            amountMinor: updated.amount.amountMinor,
-            currency: updated.currency,
-            payerMemberId,
-            split: payload.split
-          })
+          metadata: {
+            ...(await buildPurchaseAuditMetadata({
+              householdConfigurationRepository: options.householdConfigurationRepository,
+              householdId: auth.member.householdId,
+              authMember: auth.member,
+              purchaseId: updated.purchaseId,
+              description: payload.description,
+              amountMinor: updated.amount.amountMinor,
+              currency: updated.currency,
+              payerMemberId,
+              split: payload.split
+            })),
+            previousDescription: authorization.purchase.description,
+            ...previousMoneyMetadata(authorization.purchase)
+          }
         })
         await recordMiniAppPurchaseTopicNotice({
           service: options.purchaseTopicNoticeService,
@@ -1865,6 +1932,7 @@ export function createMiniAppDeletePurchaseHandler(options: {
           return authorization
         }
 
+        const before = authorization.purchase
         const deleted = await service.deletePurchase(payload.purchaseId)
 
         if (!deleted) {
@@ -1879,7 +1947,9 @@ export function createMiniAppDeletePurchaseHandler(options: {
           eventType: 'purchase.deleted',
           summaryText: `${auth.member.displayName} deleted purchase`,
           metadata: {
-            purchaseId: payload.purchaseId
+            purchaseId: payload.purchaseId,
+            description: before.description,
+            ...moneyMetadata(before)
           }
         })
         await recordMiniAppPurchaseTopicNotice({
@@ -1974,6 +2044,7 @@ export function createMiniAppPurchaseBillHandler(options: {
         }
 
         const service = options.financeServiceForHousehold(auth.member.householdId)
+        const purchase = await service.getPurchase(purchaseId).catch(() => null)
         const result = await service.setPurchaseBill({
           purchaseId,
           intoOpenBill: payload.intoOpenBill
@@ -1996,7 +2067,11 @@ export function createMiniAppPurchaseBillHandler(options: {
           category: 'purchase_events',
           eventType: 'purchase.bill_changed',
           summaryText: `${auth.member.displayName} moved a purchase to the ${result.billingPeriod} bill`,
-          metadata: { purchaseId, billingPeriod: result.billingPeriod }
+          metadata: {
+            purchaseId,
+            billingPeriod: result.billingPeriod,
+            ...(purchase ? { description: purchase.description, ...moneyMetadata(purchase) } : {})
+          }
         })
         await recordMiniAppPurchaseTopicNotice({
           service: options.purchaseTopicNoticeService,
@@ -2542,6 +2617,7 @@ export function createMiniAppUpdatePaymentHandler(options: {
         }
 
         const service = options.financeServiceForHousehold(auth.member.householdId)
+        const before = await service.getPayment(payload.paymentId).catch(() => null)
         const payment = await service.updatePayment(
           payload.paymentId,
           payload.memberId,
@@ -2565,9 +2641,19 @@ export function createMiniAppUpdatePaymentHandler(options: {
           metadata: {
             paymentId: payment.paymentId,
             memberId: payload.memberId,
+            memberDisplayName: await memberName(service, payload.memberId),
             kind: payload.kind,
             amountMinor: payment.amount.amountMinor.toString(),
-            currency: payment.currency
+            currency: payment.currency,
+            ...(before
+              ? {
+                  period: before.cyclePeriod ?? null,
+                  ...previousMoneyMetadata(before),
+                  ...(before.memberId !== payload.memberId
+                    ? { previousMemberDisplayName: await memberName(service, before.memberId) }
+                    : {})
+                }
+              : {})
           }
         })
         return miniAppJsonResponse({ ok: true, authorized: true }, 200, origin)
@@ -2619,6 +2705,7 @@ export function createMiniAppDeletePaymentHandler(options: {
         }
 
         const service = options.financeServiceForHousehold(auth.member.householdId)
+        const before = await service.getPayment(payload.paymentId).catch(() => null)
         const deleted = await service.deletePayment(payload.paymentId)
 
         if (!deleted) {
@@ -2633,7 +2720,16 @@ export function createMiniAppDeletePaymentHandler(options: {
           eventType: 'payment.deleted',
           summaryText: `${auth.member.displayName} deleted payment`,
           metadata: {
-            paymentId: payload.paymentId
+            paymentId: payload.paymentId,
+            ...(before
+              ? {
+                  memberId: before.memberId,
+                  memberDisplayName: await memberName(service, before.memberId),
+                  kind: before.kind,
+                  period: before.cyclePeriod ?? null,
+                  ...moneyMetadata(before)
+                }
+              : {})
           }
         })
         return miniAppJsonResponse({ ok: true, authorized: true }, 200, origin)
@@ -2813,6 +2909,7 @@ export function createMiniAppDeleteUtilityVendorPaymentHandler(options: {
 
         const payload = await readUtilityVendorPaymentDeletePayload(request)
         const service = options.financeServiceForHousehold(auth.member.householdId)
+        const before = await currentVendorPayment(service, payload.vendorPaymentId)
         // Admins remove any mark; anyone else their own, while the month is open.
         const deleted = await service.deleteUtilityVendorPaymentFact(payload.vendorPaymentId, {
           memberId: auth.member.id,
@@ -2831,7 +2928,17 @@ export function createMiniAppDeleteUtilityVendorPaymentHandler(options: {
           eventType: 'utility_vendor_payment.deleted',
           summaryText: `${auth.member.displayName} removed a utility payment mark`,
           metadata: {
-            vendorPaymentId: payload.vendorPaymentId
+            vendorPaymentId: payload.vendorPaymentId,
+            ...(before
+              ? {
+                  billName: before.billName,
+                  payerMemberId: before.payerMemberId,
+                  payerDisplayName: before.payerDisplayName,
+                  period: before.period,
+                  giftMinor: before.gift.amountMinor.toString(),
+                  ...moneyMetadata(before.amount)
+                }
+              : {})
           }
         })
 
@@ -2920,12 +3027,21 @@ export function createMiniAppRecordUtilityVendorPaymentHandler(options: {
             metadata: {
               utilityBillId: payload.utilityBillId,
               payerMemberId,
-              amountMajor: payload.amountMajor ?? null,
-              currency: payload.currency ?? null,
+              payerDisplayName:
+                payerMemberId === auth.member.id
+                  ? auth.member.displayName
+                  : await memberName(service, payerMemberId),
               period: result.period,
               planVersion: result.plan?.version ?? null,
               planStatus: result.plan?.status ?? null,
-              giftMinor: result.giftMinor.toString()
+              giftMinor: result.giftMinor.toString(),
+              ...(result.saved
+                ? {
+                    billName: result.saved.billName,
+                    ...moneyMetadata(result.saved.amount),
+                    billLeftMinor: result.saved.billLeft.amountMinor.toString()
+                  }
+                : {})
             }
           })
 

@@ -82,18 +82,26 @@ const copy = {
       `${kind}${month ? ` за ${month}` : ''} оплачена`,
     paidForCapitalized: (kind: string, month: string | null) =>
       `${capitalize(kind)}${month ? ` за ${month}` : ''} оплачена`,
-    paymentChanged: (kindGenitive: string | null) =>
-      kindGenitive ? `оплата ${kindGenitive} изменена` : 'оплата изменена',
-    paymentRemoved: (kindGenitive: string | null) =>
-      kindGenitive ? `оплата ${kindGenitive} удалена` : 'оплата удалена',
+    paymentChanged: (kindGenitive: string | null, month: string | null) =>
+      `оплата${kindGenitive ? ` ${kindGenitive}` : ''}${month ? ` за ${month}` : ''} изменена`,
+    paymentRemoved: (kindGenitive: string | null, month: string | null) =>
+      `оплата${kindGenitive ? ` ${kindGenitive}` : ''}${month ? ` за ${month}` : ''} удалена`,
     purchaseFallback: 'общая покупка',
     purchaseChanged: 'покупка изменена',
     purchaseRemoved: 'покупка удалена',
-    billAdded: 'новый счёт',
-    billChanged: 'счёт изменён',
-    billRemoved: 'счёт удалён',
-    billPaid: 'счёт оплачен',
-    billPaymentRemoved: 'оплата счёта удалена',
+    purchaseMoved: (month: string | null) =>
+      month ? `покупка перенесена в счёт за ${month}` : 'покупка перенесена в другой счёт',
+    billAdded: (month: string | null) => (month ? `новый счёт за ${month}` : 'новый счёт'),
+    billChanged: (month: string | null) => (month ? `счёт за ${month} изменён` : 'счёт изменён'),
+    billRemoved: (month: string | null) => (month ? `счёт за ${month} удалён` : 'счёт удалён'),
+    billPayment: (bill: string | null, month: string | null) =>
+      `оплата${bill ? ` по счёту «${bill}»` : ' счёта'}${month ? ` за ${month}` : ''}`,
+    billPaymentRemoved: (bill: string | null, month: string | null) =>
+      `оплата${bill ? ` по счёту «${bill}»` : ' счёта'}${month ? ` за ${month}` : ''} удалена`,
+    giftToOthers: (amount: string) => `подарок остальным ${amount}`,
+    giftRemoved: (amount: string) => `вместе с подарком ${amount}`,
+    billLeft: (amount: string) => `по счёту осталось ${amount}`,
+    billCovered: 'счёт оплачен полностью',
     rentNow: (amount: string, fromMonth: string | null) =>
       `аренда теперь ${amount}${fromMonth ? ` с ${fromMonth}` : ''}`,
     monthOpened: (month: string) => `открыт месяц — ${month}`,
@@ -123,16 +131,26 @@ const copy = {
     paidFor: (kind: string, month: string | null) => `${kind}${month ? ` for ${month}` : ''} paid`,
     paidForCapitalized: (kind: string, month: string | null) =>
       `${capitalize(kind)}${month ? ` for ${month}` : ''} paid`,
-    paymentChanged: (kind: string | null) => (kind ? `${kind} payment changed` : 'payment changed'),
-    paymentRemoved: (kind: string | null) => (kind ? `${kind} payment removed` : 'payment removed'),
+    paymentChanged: (kind: string | null, month: string | null) =>
+      `${kind ? `${kind} payment` : 'payment'}${month ? ` for ${month}` : ''} changed`,
+    paymentRemoved: (kind: string | null, month: string | null) =>
+      `${kind ? `${kind} payment` : 'payment'}${month ? ` for ${month}` : ''} removed`,
     purchaseFallback: 'shared purchase',
     purchaseChanged: 'purchase edited',
     purchaseRemoved: 'purchase removed',
-    billAdded: 'new bill',
-    billChanged: 'bill edited',
-    billRemoved: 'bill removed',
-    billPaid: 'bill paid',
-    billPaymentRemoved: 'bill payment removed',
+    purchaseMoved: (month: string | null) =>
+      month ? `purchase moved to the ${month} bill` : 'purchase moved to another bill',
+    billAdded: (month: string | null) => (month ? `new bill for ${month}` : 'new bill'),
+    billChanged: (month: string | null) => (month ? `bill for ${month} edited` : 'bill edited'),
+    billRemoved: (month: string | null) => (month ? `bill for ${month} removed` : 'bill removed'),
+    billPayment: (bill: string | null, month: string | null) =>
+      `${bill ? `“${bill}”` : 'bill'} payment${month ? ` for ${month}` : ''}`,
+    billPaymentRemoved: (bill: string | null, month: string | null) =>
+      `${bill ? `“${bill}”` : 'bill'} payment${month ? ` for ${month}` : ''} removed`,
+    giftToOthers: (amount: string) => `${amount} given to the others`,
+    giftRemoved: (amount: string) => `with its ${amount} gift`,
+    billLeft: (amount: string) => `${amount} left on the bill`,
+    billCovered: 'bill paid in full',
     rentNow: (amount: string, fromMonth: string | null) =>
       `rent is now ${amount}${fromMonth ? ` from ${fromMonth}` : ''}`,
     monthOpened: (month: string) => `opened ${month}`,
@@ -205,6 +223,37 @@ function moneyOf(locale: SupportedLocale, record: Record<string, unknown>): stri
     return formatMoneyDisplay(minor, currency, locale)
   }
   return metadataString(record, 'amountText')
+}
+
+/** "250 ₾ → 280.66 ₾" when the amount changed, else just the amount. */
+function moneyChange(locale: SupportedLocale, metadata: Record<string, unknown>): string | null {
+  const after = moneyOf(locale, metadata)
+  const currency = metadataString(metadata, 'previousCurrency')
+  const minor = metadataString(metadata, 'previousAmountMinor')
+  const before = currency && minor ? formatMoneyDisplay(BigInt(minor), currency, locale) : null
+  return before && after && before !== after ? `${before} → ${after}` : after
+}
+
+/** "Газ → Газ (Вода)" when the name changed, else just the name. */
+function textChange(after: string | null, before: string | null): string | null {
+  return before && after && before !== after ? `${before} → ${after}` : after
+}
+
+/** A positive minor amount from metadata, formatted in the record's currency. */
+function positiveMoney(
+  locale: SupportedLocale,
+  metadata: Record<string, unknown>,
+  key: string
+): string | null {
+  const currency = metadataString(metadata, 'currency')
+  const raw = metadataString(metadata, key)
+  if (!currency || !raw) return null
+  try {
+    const minor = BigInt(raw)
+    return minor > 0n ? formatMoneyDisplay(minor, currency, locale) : null
+  } catch {
+    return null
+  }
 }
 
 function sumMoney(locale: SupportedLocale, records: readonly Record<string, unknown>[]) {
@@ -377,14 +426,23 @@ function renderLine(context: RenderContext, fallback: string): string {
     case 'utility_plan.resolved':
     case 'utility_plan.settled':
       return renderUtilityPlanLine(context)
-    case 'payment.updated':
+    case 'payment.updated': {
+      const member = metadataString(metadata, 'memberDisplayName') ?? actor
+      const previousMember = metadataString(metadata, 'previousMemberDisplayName')
       return joinParts([
-        `${actor}: ${t.paymentChanged(kindGenitive(t, kind))}`,
-        metadataString(metadata, 'memberDisplayName'),
-        money
+        `${textChange(member, previousMember)}: ${t.paymentChanged(kindGenitive(t, kind), month)}`,
+        moneyChange(locale, metadata),
+        member !== actor ? `✍️ ${actor}` : null
       ])
-    case 'payment.deleted':
-      return joinParts([`${actor}: ${t.paymentRemoved(kindGenitive(t, kind))}`, money])
+    }
+    case 'payment.deleted': {
+      const member = metadataString(metadata, 'memberDisplayName') ?? actor
+      return joinParts([
+        `${member}: ${t.paymentRemoved(kindGenitive(t, kind), month)}`,
+        money,
+        member !== actor ? `✍️ ${actor}` : null
+      ])
+    }
     case 'purchase.added':
     case 'purchase.created':
     case 'purchase.confirmed': {
@@ -396,19 +454,54 @@ function renderLine(context: RenderContext, fallback: string): string {
       ])
     }
     case 'purchase.updated':
-      return joinParts([`${actor}: ${t.purchaseChanged}`, description, money])
+      return joinParts([
+        `${actor}: ${t.purchaseChanged}`,
+        textChange(description, metadataString(metadata, 'previousDescription')),
+        moneyChange(locale, metadata)
+      ])
     case 'purchase.deleted':
       return joinParts([`${actor}: ${t.purchaseRemoved}`, description, money])
+    case 'purchase.bill_changed': {
+      const target = metadataString(metadata, 'billingPeriod')
+      return joinParts([
+        `${actor}: ${t.purchaseMoved(target ? formatMonthDisplay(target, locale) : null)}`,
+        description,
+        money
+      ])
+    }
     case 'utility_bill.added':
-      return joinParts([`${actor}: ${t.billAdded}`, billName, money])
+      return joinParts([`${actor}: ${t.billAdded(month)}`, billName, money])
     case 'utility_bill.updated':
-      return joinParts([`${actor}: ${t.billChanged}`, billName, money])
+      return joinParts([
+        `${actor}: ${t.billChanged(month)}`,
+        textChange(billName, metadataString(metadata, 'previousBillName')),
+        moneyChange(locale, metadata)
+      ])
     case 'utility_bill.deleted':
-      return joinParts([`${actor}: ${t.billRemoved}`, billName])
-    case 'utility_vendor_payment.recorded':
-      return joinParts([`${actor}: ${t.billPaid}`, billName, money])
-    case 'utility_vendor_payment.deleted':
-      return joinParts([`${actor}: ${t.billPaymentRemoved}`, billName])
+      return joinParts([`${actor}: ${t.billRemoved(month)}`, billName, money])
+    case 'utility_vendor_payment.recorded': {
+      const payer = metadataString(metadata, 'payerDisplayName') ?? actor
+      const gift = positiveMoney(locale, metadata, 'giftMinor')
+      const leftRaw = metadataString(metadata, 'billLeftMinor')
+      const left = leftRaw ? positiveMoney(locale, metadata, 'billLeftMinor') : null
+      return joinParts([
+        `${payer}: ${t.billPayment(billName, month)}`,
+        money,
+        gift ? t.giftToOthers(gift) : null,
+        left ? t.billLeft(left) : leftRaw ? t.billCovered : null,
+        payer !== actor ? `✍️ ${actor}` : null
+      ])
+    }
+    case 'utility_vendor_payment.deleted': {
+      const payer = metadataString(metadata, 'payerDisplayName') ?? actor
+      const gift = positiveMoney(locale, metadata, 'giftMinor')
+      return joinParts([
+        `${payer}: ${t.billPaymentRemoved(billName, month)}`,
+        money,
+        gift ? t.giftRemoved(gift) : null,
+        payer !== actor ? `✍️ ${actor}` : null
+      ])
+    }
     case 'rent.updated': {
       const period = metadataString(metadata, 'period')
       return `${actor}: ${t.rentNow(

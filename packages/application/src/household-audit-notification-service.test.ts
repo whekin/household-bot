@@ -324,7 +324,7 @@ describe('renderAuditNotification', () => {
           period: '2026-07'
         }
       }).compactText
-    ).toBe('💡 Stas: new bill · Electricity · 35.84 ₾')
+    ).toBe('💡 Stas: new bill for July · Electricity · 35.84 ₾')
 
     expect(
       renderAuditNotification({
@@ -345,6 +345,133 @@ describe('renderAuditNotification', () => {
         metadata: { purchaseId: 'p-1' }
       }).compactText
     ).toBe('🗑 Стас: покупка удалена')
+  })
+
+  test('says what was paid, removed or changed, with the amounts', () => {
+    const line = (
+      eventType: string,
+      metadata: Record<string, unknown>,
+      actorDisplayName = 'Стас'
+    ) =>
+      renderAuditNotification({
+        locale: 'ru',
+        actorDisplayName,
+        eventType,
+        fallbackSummaryText: 'fallback',
+        metadata
+      }).compactText
+
+    // A bill paid to its provider: which bill, how much, the gift, what is left.
+    expect(
+      line(
+        'utility_vendor_payment.recorded',
+        {
+          payerDisplayName: 'Стас',
+          billName: 'Газ (Вода)',
+          period: '2026-12',
+          amountMinor: '8066',
+          currency: 'GEL',
+          giftMinor: '7830',
+          billLeftMinor: '20000'
+        },
+        'Стас'
+      )
+    ).toBe(
+      '💡 Стас: оплата по счёту «Газ (Вода)» за декабрь · 80.66 ₾ · подарок остальным 78.30 ₾ · по счёту осталось 200 ₾'
+    )
+    expect(
+      line(
+        'utility_vendor_payment.recorded',
+        {
+          payerDisplayName: 'Ион',
+          billName: 'Интернет',
+          period: '2026-12',
+          amountMinor: '6300',
+          currency: 'GEL',
+          giftMinor: '0',
+          billLeftMinor: '0'
+        },
+        'Стас'
+      )
+    ).toBe(
+      '💡 Ион: оплата по счёту «Интернет» за декабрь · 63 ₾ · счёт оплачен полностью · ✍️ Стас'
+    )
+
+    expect(
+      line('utility_vendor_payment.deleted', {
+        payerDisplayName: 'Стас',
+        billName: 'Газ (Вода)',
+        period: '2026-12',
+        amountMinor: '8066',
+        currency: 'GEL',
+        giftMinor: '7830'
+      })
+    ).toBe(
+      '🗑 Стас: оплата по счёту «Газ (Вода)» за декабрь удалена · 80.66 ₾ · вместе с подарком 78.30 ₾'
+    )
+
+    expect(
+      line('payment.updated', {
+        memberDisplayName: 'Ион',
+        kind: 'rent',
+        period: '2026-12',
+        amountMinor: '40000',
+        currency: 'GEL',
+        previousAmountMinor: '45500',
+        previousCurrency: 'GEL'
+      })
+    ).toBe('✏️ Ион: оплата аренды за декабрь изменена · 455 ₾ → 400 ₾ · ✍️ Стас')
+
+    expect(
+      line('payment.deleted', {
+        memberDisplayName: 'Стас',
+        kind: 'utilities',
+        period: '2026-12',
+        amountMinor: '236',
+        currency: 'GEL'
+      })
+    ).toBe('🗑 Стас: оплата коммуналки за декабрь удалена · 2.36 ₾')
+
+    expect(
+      line('utility_bill.updated', {
+        billName: 'Газ (Вода)',
+        previousBillName: 'Газ',
+        period: '2026-12',
+        amountMinor: '28066',
+        currency: 'GEL',
+        previousAmountMinor: '25000',
+        previousCurrency: 'GEL'
+      })
+    ).toBe('✏️ Стас: счёт за декабрь изменён · Газ → Газ (Вода) · 250 ₾ → 280.66 ₾')
+
+    expect(
+      line('utility_bill.deleted', {
+        billName: 'Уборка',
+        period: '2026-12',
+        amountMinor: '250',
+        currency: 'GEL'
+      })
+    ).toBe('🗑 Стас: счёт за декабрь удалён · Уборка · 2.50 ₾')
+
+    expect(
+      line('purchase.updated', {
+        description: 'Масло',
+        previousDescription: 'Масло',
+        amountMinor: '650',
+        currency: 'GEL',
+        previousAmountMinor: '595',
+        previousCurrency: 'GEL'
+      })
+    ).toBe('✏️ Стас: покупка изменена · Масло · 5.95 ₾ → 6.50 ₾')
+
+    expect(
+      line('purchase.bill_changed', {
+        billingPeriod: '2027-01',
+        description: 'Масло',
+        amountMinor: '650',
+        currency: 'GEL'
+      })
+    ).toBe('🛒 Стас: покупка перенесена в счёт за январь · Масло · 6.50 ₾')
   })
 
   test('celebrates a fully paid month', () => {
