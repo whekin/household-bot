@@ -752,3 +752,19 @@ test.each([
   expect(f.metrics().ocrCalls).toBe(0)
   expect(f.imports).toHaveLength(0)
 })
+
+test('a lower balance before any payment says how to keep someone’s own top-up', async () => {
+  const f = setup()
+  f.setSnapshot({
+    bills: [{ id: 'g', billName: 'Gas (Water)', amountMinor: '5030', currency: 'GEL' }]
+  })
+  await f.bot.handleUpdate(photo({ reply: 'utility' }) as never)
+  expect(f.messages().join()).toContain('сначала запишите его оплату, потом сохраняйте баланс')
+
+  const higher = setup()
+  higher.setSnapshot({
+    bills: [{ id: 'g', billName: 'Gas (Water)', amountMinor: '1000', currency: 'GEL' }]
+  })
+  await higher.bot.handleUpdate(photo({ reply: 'utility' }) as never)
+  expect(higher.messages().join()).not.toContain('сначала запишите его оплату')
+})

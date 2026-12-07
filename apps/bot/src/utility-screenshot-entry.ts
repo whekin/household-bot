@@ -8,7 +8,7 @@ import {
   type UtilityBillImportPreview,
   type UtilityBillImportService
 } from '@household/application'
-import { BillingPeriod, nowInstant } from '@household/domain'
+import { BillingPeriod, Money, nowInstant } from '@household/domain'
 import type { Logger } from '@household/observability'
 import type {
   HouseholdConfigurationRepository,
@@ -182,6 +182,22 @@ function previewText(draft: Draft, locale: BotLocale): string {
     lines.push('', copy.alreadySaved)
   if (draft.preview?.existingPayments && draft.preview.changes.length && !draft.preview.blocked)
     lines.push('', copy.keepsPayments)
+  // A lower balance with nothing paid yet may be someone's own top-up. Saved first, it
+  // reads as a cheaper bill shared by all; their payment, recorded first, keeps the bill.
+  if (
+    draft.preview &&
+    !draft.preview.existingPayments &&
+    !draft.preview.blocked &&
+    draft.preview.changes.some((change) => {
+      const previous = draft.preview?.previousAmounts[change.billName]
+      return (
+        change.billId !== null &&
+        previous !== undefined &&
+        BigInt(change.amountMinor) < Money.fromMajor(previous, 'GEL').amountMinor
+      )
+    })
+  )
+    lines.push('', copy.lowerThanBefore)
   if (draft.preview?.preservedBills.length)
     lines.push('', copy.preservedBills(draft.preview.preservedBills))
   for (const difference of draft.preview?.balanceDifferences ?? []) {

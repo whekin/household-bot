@@ -88,6 +88,8 @@ const ru = {
   } satisfies Record<BlockedReason, string>,
   alreadySaved: 'Эти суммы уже сохранены — дублей не будет.',
   keepsPayments: 'Записанные оплаты останутся, остаток к оплате пересчитаем.',
+  lowerThanBefore:
+    'Сумма меньше прежней. Если кто-то уже доплатил разницу и это надо учесть, сначала запишите его оплату, потом сохраняйте баланс.',
   preservedBills: (billNames: readonly string[]) =>
     `Счета с оплатами не меняем: ${escapeHtml(billNames.join(', '))}.`,
   difference: (billName: string, expectedMajor: string, observedMajor: string) =>
@@ -202,6 +204,8 @@ const en: typeof ru = {
   },
   alreadySaved: 'These amounts are already saved — nothing will be duplicated.',
   keepsPayments: 'Recorded payments stay; what is left to pay gets recalculated.',
+  lowerThanBefore:
+    'This is less than before. If someone already paid the difference and it should count, record their payment first, then save the balance.',
   preservedBills: (billNames) =>
     `Bills with payments stay as they are: ${escapeHtml(billNames.join(', '))}.`,
   difference: (billName, expectedMajor, observedMajor) =>
