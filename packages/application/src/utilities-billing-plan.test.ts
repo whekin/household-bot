@@ -405,7 +405,7 @@ describe('whole units', () => {
       alisa: 11300n,
       ion: 12400n,
       stas: 3200n,
-      // Dima pays bills with tetri anyway, so the tetri stay with him.
+      // One part per split bill keeps the tetri: here, Dima's.
       dima: 13465n
     })
     expect(payers(plan)).toEqual(payers(exact))
@@ -491,6 +491,33 @@ describe('whole units', () => {
     const stas = forgetful.memberSummaries.find((summary) => summary.memberId === 'stas')!
     expect(stas.assignedThisCycle.amountMinor).toBe(0n)
     expect(billTotals(forgetful).get('gas')).toBe(28066n)
+  })
+
+  test('on a split bill, the part closest to a whole number comes out whole', () => {
+    // Electricity 57.49 split between Ion (44.84, 0.16 from whole) and Dima (12.65,
+    // 0.35 from whole). Dima's month, 15.15, is nearer a whole number than Ion's
+    // 107.84, but people pay parts, not months: Ion's part rounds, Dima's takes tetri.
+    const plan = computeUtilityBillingPlan({
+      currency: 'GEL',
+      members: [member('dima', 'Dima', '15.15'), member('ion', 'Ion', '107.84')],
+      bills: [
+        bill('internet', 'Internet', '63.00'),
+        bill('electricity', 'Electricity', '57.49'),
+        bill('cleaning', 'Cleaning', '2.50')
+      ],
+      vendorPayments: [],
+      wholeUnits: true
+    })
+    const parts = (billId: string) =>
+      Object.fromEntries(
+        plan.categories
+          .filter((category) => category.utilityBillId === billId)
+          .map((category) => [category.assignedMemberId, category.assignedAmount.amountMinor])
+      )
+
+    expect(parts('internet')).toEqual({ ion: 6300n })
+    expect(parts('cleaning')).toEqual({ dima: 250n })
+    expect(parts('electricity')).toEqual({ ion: 4500n, dima: 1249n })
   })
 
   test('stays exact unless asked', () => {

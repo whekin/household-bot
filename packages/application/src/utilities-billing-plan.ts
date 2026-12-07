@@ -276,15 +276,13 @@ function* combinations(options: readonly (readonly bigint[])[]): Generator<reado
 }
 
 /**
- * People pay whole lari, not 112.96: on every split bill, all but one payer get a part
- * that brings what they still pay this month to a whole number, and one payer takes
- * the kopecks. Who pays which bill stays as the search chose it; each bill still adds
- * up exactly. The difference from a fair share is no one's debt: it settles with the
- * month, like any other plan deviation.
- *
- * The one taking the kopecks is whoever keeps everyone's difference smallest, then
- * someone already paying a bill with kopecks. A bill no rounding keeps within one
- * whole unit for everyone stays exact.
+ * People pay whole lari, not 44.84: on every split bill, all parts but one are rounded
+ * to a whole number, each moved as little as the one-lari limit below allows, and the
+ * part farthest from a whole number takes the kopecks. Each
+ * part is a transfer someone types, so it is the part that comes out whole. Who pays
+ * which bill stays as the search chose it; each bill still adds up exactly. The
+ * difference from a fair share is no one's debt: it settles with the month, like any
+ * other plan deviation, and no one's is let past one whole unit.
  */
 function roundSplitParts(
   assignments: readonly SearchAssignment[],
@@ -295,24 +293,21 @@ function roundSplitParts(
 } {
   const parts = assignments.map((assignment) => ({ ...assignment }))
   const rounding = new Map(priorRounding)
-  const totalOf = (memberId: string) =>
-    parts
-      .filter((part) => part.assignedMemberId === memberId)
-      .reduce((sum, part) => sum + part.assignedAmountMinor, 0n)
 
   for (const billId of new Set(parts.map((part) => part.bill.utilityBillId))) {
     const onBill = parts.filter((part) => part.bill.utilityBillId === billId)
     if (onBill.length < 2) continue
 
-    // Fewest payments under one lari, then the smallest difference for anyone, then
-    // someone already paying tetri, then the smallest differences overall.
-    type Score = readonly [number, bigint, number, bigint, string]
+    // Fewest payments under one lari, then the rounded parts moved least (the one
+    // farthest from a whole number takes the kopecks); on a tie, someone already
+    // paying tetri takes them; then the smallest differences overall.
+    type Score = readonly [number, bigint, number, bigint, bigint, string]
     let best: { score: Score; deltas: ReadonlyMap<(typeof parts)[number], bigint> } | null = null
     for (const absorber of onBill) {
       const others = onBill.filter((part) => part !== absorber)
       const options = others.map((part) => {
-        const total = totalOf(part.assignedMemberId)
-        const remainder = ((total % WHOLE_UNIT_MINOR) + WHOLE_UNIT_MINOR) % WHOLE_UNIT_MINOR
+        const remainder =
+          ((part.assignedAmountMinor % WHOLE_UNIT_MINOR) + WHOLE_UNIT_MINOR) % WHOLE_UNIT_MINOR
         if (remainder === 0n) return [0n]
         // A part may round down to nothing: no one tops up a vendor by 0.36.
         return [-remainder, WHOLE_UNIT_MINOR - remainder].filter(
@@ -332,13 +327,17 @@ function roundSplitParts(
         const after = [...deltas].map(
           ([part, delta]) => (rounding.get(part.assignedMemberId) ?? 0n) + delta
         )
+        const widest = after.reduce((max, value) => maxMinor(max, absMinor(value)), 0n)
+        // No one is moved off their share by more than one whole unit.
+        if (widest > WHOLE_UNIT_MINOR) continue
         const score: Score = [
           [...deltas].filter(([part, delta]) => {
             const amount = part.assignedAmountMinor + delta
             return amount > 0n && amount < WHOLE_UNIT_MINOR
           }).length,
-          after.reduce((max, value) => maxMinor(max, absMinor(value)), 0n),
+          choice.reduce((max, delta) => maxMinor(max, absMinor(delta)), 0n),
           kopecksAnyway,
+          widest,
           after.reduce((sum, value) => sum + absMinor(value), 0n),
           absorber.assignedMemberId
         ]
@@ -346,7 +345,7 @@ function roundSplitParts(
       }
     }
 
-    if (!best || best.score[1] > WHOLE_UNIT_MINOR) continue
+    if (!best) continue
     for (const [part, delta] of best.deltas) {
       part.assignedAmountMinor += delta
       rounding.set(part.assignedMemberId, (rounding.get(part.assignedMemberId) ?? 0n) + delta)
