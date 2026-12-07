@@ -1,3 +1,5 @@
+import type { Api } from 'grammy'
+
 import { getBotTranslations, type BotLocale } from './i18n'
 import type { TelegramCommandName } from './i18n/types'
 
@@ -402,4 +404,29 @@ export function formatTelegramHelpText(
         ]
       : [])
   ].join('\n')
+}
+
+/** The languages Telegram's command menu is set for; `default` covers every other one. */
+const COMMAND_MENU_LANGUAGES: readonly { languageCode: BotLocale | null; locale: BotLocale }[] = [
+  { languageCode: null, locale: 'en' },
+  { languageCode: 'en', locale: 'en' },
+  { languageCode: 'ru', locale: 'ru' }
+]
+
+/**
+ * Sets Telegram's command menu from this catalog. Telegram keeps whatever menu was
+ * set last, so without this a deploy that drops a command still offers it.
+ */
+export async function syncTelegramCommandMenu(
+  api: Pick<Api, 'setMyCommands'>,
+  options: TelegramCommandScopeOptions = {}
+): Promise<void> {
+  for (const language of COMMAND_MENU_LANGUAGES) {
+    for (const scope of getTelegramCommandScopes(language.locale, options)) {
+      await api.setMyCommands([...scope.commands], {
+        scope: { type: scope.scope },
+        ...(language.languageCode ? { language_code: language.languageCode } : {})
+      })
+    }
+  }
 }

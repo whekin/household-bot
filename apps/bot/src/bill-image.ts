@@ -31,11 +31,22 @@ function membersCard(view: BillImageView): SatoriNode {
     view.columns.contribution ||
     view.columns.rounding
   return card([
-    ...view.members.map((member, index) =>
-      memberRow(
+    ...view.members.map((member, index) => {
+      const money = (minor: bigint) => formatMoneyDisplay(minor, view.currency, view.locale)
+      // The member's own bill leads; what they gave the others is said beside it.
+      const contribution =
+        member.ownContributionMinor > 0n
+          ? t.ownContribution(money(member.ownContributionMinor), money(member.amountMinor))
+          : null
+      return memberRow(
         {
           name: member.name,
-          amount: formatMoneyDisplay(member.amountMinor, view.currency, view.locale),
+          // The plan clamps and rounds, so the amount can fall short of the contribution.
+          amount: money(
+            member.amountMinor > member.ownContributionMinor
+              ? member.amountMinor - member.ownContributionMinor
+              : 0n
+          ),
           status:
             member.status === 'paid'
               ? { label: t.paid, tone: 'buys' }
@@ -53,11 +64,11 @@ function membersCard(view: BillImageView): SatoriNode {
                 roundingMinor: member.roundingMinor
               })
             : null,
-          note: member.note
+          note: [contribution, member.note].filter(Boolean).join(' · ') || null
         },
         index === 0
       )
-    ),
+    }),
     ...(view.columns.carry ? [note(t.carryNote)] : []),
     ...(view.columns.rounding ? [note(t.roundingNote)] : [])
   ])

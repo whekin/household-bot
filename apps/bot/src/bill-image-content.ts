@@ -16,13 +16,15 @@ export interface BillImageMember {
   shareMinor: bigint
   /** What this bill's purchases add (+) or take off (−); null when purchases go elsewhere. */
   purchasesMinor: bigint | null
-  /** Contributions to this bill: one's own (+) or the others' part of someone else's (−). */
+  /** The others' part of someone else's contribution to this bill (−). */
   contributionMinor: bigint
+  /** What the member gave toward the others' part of this bill; outside their own amount. */
+  ownContributionMinor: bigint
   /** The rest of the purchase balance, from before this bill; null when purchases go elsewhere. */
   carryMinor: bigint | null
   /** The plan rounds parts to whole lari: how far that moved this member's amount. */
   roundingMinor: bigint
-  /** What the member pays toward this month's bills, paid or not. */
+  /** What the member pays toward this month's bills, paid or not, their own contribution included. */
   amountMinor: bigint
   status: 'paid' | 'nothing' | null
   /** Why the columns do not add up to the amount, when they do not. */
@@ -55,6 +57,30 @@ export interface BillImageView {
     other: readonly BillImagePurchase[]
     hidden: { count: number; totalMinor: bigint } | null
   } | null
+}
+
+/**
+ * What each member gave toward the others' part of the open month's bill: a gift with a
+ * bill payment, or a contribution on its own. Only members who gave are listed, and none
+ * when the household settles balances in rent: then the utilities plan does not hold it.
+ */
+export function ownContributionsByMember(dashboard: FinanceDashboard): Map<string, bigint> {
+  const own = new Map<string, bigint>()
+  if (dashboard.paymentBalanceAdjustmentPolicy !== 'utilities') return own
+  for (const movement of dashboard.balanceMovements ?? []) {
+    if (
+      movement.kind !== 'contribution' ||
+      movement.period !== dashboard.period ||
+      movement.byMemberId !== movement.memberId
+    ) {
+      continue
+    }
+    own.set(movement.memberId, (own.get(movement.memberId) ?? 0n) + movement.amountMinor)
+  }
+  for (const [memberId, amountMinor] of own) {
+    if (amountMinor <= 0n) own.delete(memberId)
+  }
+  return own
 }
 
 /** Each member's share of one purchase, the payer's own part included; null for not charged. */
@@ -137,11 +163,13 @@ export function buildBillImageView(input: {
   const contributionById = new Map<string, bigint>()
   for (const movement of dashboard.balanceMovements ?? []) {
     if (movement.kind !== 'contribution' || movement.period !== dashboard.period) continue
+    if (movement.byMemberId === movement.memberId) continue
     contributionById.set(
       movement.memberId,
       (contributionById.get(movement.memberId) ?? 0n) + movement.amountMinor
     )
   }
+  const ownContributionById = ownContributionsByMember(dashboard)
 
   const members = plan.memberSummaries.map((summary): BillImageMember => {
     const member = memberById.get(summary.memberId)
@@ -150,8 +178,13 @@ export function buildBillImageView(input: {
     const offsetMinor = member?.purchaseOffset.amountMinor ?? 0n
     const purchasesMinor = withPurchases ? (netById.get(summary.memberId) ?? 0n) : null
     const contributionMinor = withPurchases ? (contributionById.get(summary.memberId) ?? 0n) : 0n
+    // A contribution moves the plan like a purchase balance, so the amount holds it; the
+    // row shows the member's own bill and the contribution beside it.
+    const ownContributionMinor = ownContributionById.get(summary.memberId) ?? 0n
     const carryMinor =
-      purchasesMinor === null ? null : offsetMinor - purchasesMinor - contributionMinor
+      purchasesMinor === null
+        ? null
+        : offsetMinor - purchasesMinor - contributionMinor - ownContributionMinor
     const roundingMinor = summary.rounding?.amountMinor ?? 0n
     const adds =
       shareMinor +
@@ -159,7 +192,7 @@ export function buildBillImageView(input: {
         contributionMinor +
         (carryMinor ?? 0n) +
         roundingMinor ===
-      amountMinor
+      amountMinor - ownContributionMinor
     // The plan routes whole bills and clamps at zero, and it may be locked before a
     // late change: then the row needs the same words the text card uses.
     const explanation =
@@ -180,6 +213,7 @@ export function buildBillImageView(input: {
       shareMinor,
       purchasesMinor,
       contributionMinor,
+      ownContributionMinor,
       carryMinor,
       roundingMinor,
       amountMinor,

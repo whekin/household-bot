@@ -164,7 +164,8 @@ function utilityBreakdowns(dashboard: FinanceDashboard): Map<string, UtilityBrea
       currency: dashboard.currency,
       shareMinor: member.shareMinor,
       purchasesMinor: member.purchasesMinor,
-      contributionMinor: member.contributionMinor,
+      // What is owed holds the member's own contribution, so the equation does too.
+      contributionMinor: member.contributionMinor + member.ownContributionMinor,
       carryMinor: member.carryMinor,
       roundingMinor: member.roundingMinor,
       amountMinor: member.amountMinor

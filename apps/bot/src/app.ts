@@ -111,6 +111,7 @@ import { createFinanceServiceRegistry } from './runtime/finance-service-registry
 import { createBotRepositoryClients } from './runtime/repositories'
 import { createScheduledDispatchRuntime } from './runtime/scheduled-dispatch-runtime'
 import { createAnonymousFeedbackServiceRegistry } from './runtime/anonymous-feedback-registry'
+import { syncTelegramCommandMenu } from './telegram-commands'
 
 export interface BotRuntimeApp {
   readonly fetch: (request: Request) => Promise<Response>
@@ -143,19 +144,24 @@ export async function createBotRuntimeApp(): Promise<BotRuntimeApp> {
     paymentCards: paymentCardRepositoryClient,
     overduePaymentDigests: overduePaymentDigestRepositoryClient
   } = repositoryClients
+  const commandOptions = {
+    homeMenuAvailable: Boolean(householdConfigurationRepositoryClient),
+    miniAppAvailable: Boolean(runtime.miniAppUrl),
+    anonymousFeedbackAvailable: runtime.anonymousFeedbackEnabled,
+    financeCommandsAvailable: runtime.financeCommandsEnabled,
+    setupCommandsAvailable: Boolean(householdConfigurationRepositoryClient)
+  }
   const bot = createTelegramBot(
     runtime.telegramBotToken,
     getLogger('telegram'),
     householdConfigurationRepositoryClient?.repository,
-    {
-      homeMenuAvailable: Boolean(householdConfigurationRepositoryClient),
-      miniAppAvailable: Boolean(runtime.miniAppUrl),
-      anonymousFeedbackAvailable: runtime.anonymousFeedbackEnabled,
-      financeCommandsAvailable: runtime.financeCommandsEnabled,
-      setupCommandsAvailable: Boolean(householdConfigurationRepositoryClient)
-    }
+    commandOptions
   )
   bot.botInfo = await bot.api.getMe()
+  // In the background: a slow or failing Telegram call must not hold up startup.
+  void syncTelegramCommandMenu(bot.api, commandOptions).catch((error) =>
+    logger.warn({ event: 'telegram.command_menu_sync_failed', error }, 'Command menu not updated')
+  )
   const webhookHandler = webhookCallback(bot, 'std/http', {
     onTimeout: 'return'
   })

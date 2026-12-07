@@ -3,6 +3,7 @@ import { describe, expect, test } from 'bun:test'
 import type { FinanceDashboard } from '@household/application'
 import { Money } from '@household/domain'
 
+import { buildBillImageView } from './bill-image-content'
 import { buildBillingReminderPromptContent } from './billing-reminder-prompt-content'
 import { buildPaymentInstructionContent } from './payment-instruction-content'
 import {
@@ -197,6 +198,75 @@ describe('payment reminder content', () => {
     expect(content.text).toContain('   • Electricity · 15.64 ₾ осталось · 11.70 ₾ уже оплачено')
     expect(content.text).toContain('Осталось 120 ₾\n\n⏳ <b>Alice &lt;A&gt;</b> · 120 ₾\n')
   })
+  test('shows a member own bill apart from what they gave the others', () => {
+    const gel = (minor: bigint) => Money.fromMinor(minor, 'GEL')
+    const base = dashboard()
+    const plan = base.utilityBillingPlan!
+    const paid: FinanceDashboard = {
+      ...base,
+      utilityBillingPlan: {
+        ...plan,
+        categories: [{ ...plan.categories[0]!, remainingAmount: gel(0n), paidAmount: gel(12000n) }],
+        memberSummaries: [
+          { ...plan.memberSummaries[0]!, vendorPaid: gel(12000n), assignedThisCycle: gel(0n) }
+        ]
+      },
+      paymentPeriods: base.paymentPeriods!.map((period) => ({
+        ...period,
+        kinds: period.kinds.map((kind) =>
+          kind.kind === 'utilities'
+            ? { ...kind, totalPaid: gel(12000n), totalRemaining: gel(5000n), unresolvedMembers: [] }
+            : kind
+        )
+      })),
+      balanceMovements: [
+        {
+          memberId: 'alice',
+          period: '2026-05',
+          kind: 'contribution',
+          sourceId: 'gift-1',
+          title: null,
+          byMemberId: 'alice',
+          sourceAmountMinor: 10000n,
+          amountMinor: 10000n
+        },
+        {
+          memberId: 'bob',
+          period: '2026-05',
+          kind: 'contribution',
+          sourceId: 'gift-1',
+          title: null,
+          byMemberId: 'alice',
+          sourceAmountMinor: 10000n,
+          amountMinor: -10000n
+        }
+      ]
+    }
+    const card = (locale: 'ru' | 'en') =>
+      buildScheduledPaymentReminderContent({
+        locale,
+        kind: 'utilities',
+        dispatchKind: 'utilities',
+        period: '2026-05',
+        viewMode: 'compact',
+        dashboard: paid
+      }).text
+
+    // 120 paid: their own 20 and 100 given to the others, each said on its own.
+    expect(card('ru')).toContain(
+      '✅ <s>Alice &lt;A&gt;</s>\n   свой счёт 20 ₾ + взнос 100 ₾\n   ✅ Gas &lt;main&gt; · 120 ₾'
+    )
+    expect(card('en')).toContain('   own bill 20 ₾ + contribution 100 ₾')
+
+    const view = buildBillImageView({ dashboard: paid, locale: 'ru' })!
+    expect(view.members[0]).toMatchObject({
+      memberId: 'alice',
+      amountMinor: 12000n,
+      ownContributionMinor: 10000n,
+      contributionMinor: 0n
+    })
+  })
+
   test('keeps bulk admin actions out of every public payment card', () => {
     for (const buildContent of [
       buildScheduledPaymentReminderContent,

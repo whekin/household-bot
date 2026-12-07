@@ -16,6 +16,7 @@ const ru = {
   amount: 'Итого',
   paid: 'оплачено',
   nothing: 'платить нечего',
+  ownContribution: (amount: string, total: string) => `+ взнос ${amount} · всего ${total}`,
   carryNote:
     'Перенос — остаток с прошлых месяцев с учётом переводов и поправок. Минус уменьшает платёж.',
   roundingNote: 'Суммы округлены до целых лари, разница учтётся в следующем месяце.',
@@ -43,6 +44,7 @@ const en: typeof ru = {
   amount: 'Total',
   paid: 'paid',
   nothing: 'nothing to pay',
+  ownContribution: (amount, total) => `+ contribution ${amount} · ${total} in all`,
   carryNote:
     'Carried: what is left from earlier months, transfers and corrections included. A minus lowers the payment.',
   roundingNote: 'Amounts are rounded to whole lari; the difference counts next month.',

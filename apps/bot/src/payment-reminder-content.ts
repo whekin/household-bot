@@ -3,6 +3,7 @@ import { formatDayDisplay, formatMoneyDisplay, formatMonthDisplay, Money } from 
 import type { FinancePaymentKind } from '@household/ports'
 import type { InlineKeyboardMarkup } from 'grammy/types'
 
+import { ownContributionsByMember } from './bill-image-content'
 import { escapeHtml } from './html'
 import { getBotTranslations, type BotLocale } from './i18n'
 import { financeViewCopy } from './i18n/finance-views'
@@ -134,6 +135,7 @@ function utilitiesByMemberLines(input: {
   const utilityShareById = new Map(
     input.dashboard.members.map((member) => [member.memberId, member.utilityShare])
   )
+  const ownContributionById = ownContributionsByMember(input.dashboard)
   const categoriesByMember = new Map<string, (typeof categories)[number][]>()
   for (const category of categories) {
     categoriesByMember.set(category.assignedMemberId, [
@@ -214,6 +216,24 @@ function utilitiesByMemberLines(input: {
             total.amountMinor <= 0n ? copy.nothingToPayNow : moneyText(total, input.locale)
           )}`
     )
+    // A contribution is part of what the member pays but not of their own bill: say both.
+    const ownContribution = ownContributionById.get(memberId) ?? 0n
+    const planSummary = planSummaryById.get(memberId)
+    if (ownContribution > 0n && planSummary) {
+      const currency = input.dashboard.currency
+      const ownBill =
+        planSummary.vendorPaid.amountMinor +
+        planSummary.assignedThisCycle.amountMinor -
+        ownContribution
+      lines.push(
+        `   ${escapeHtml(
+          copy.ownBillAndContribution(
+            moneyText(Money.fromMinor(ownBill > 0n ? ownBill : 0n, currency), input.locale),
+            moneyText(Money.fromMinor(ownContribution, currency), input.locale)
+          )
+        )}`
+      )
+    }
     for (const category of input.withBillLines ? memberCategories : []) {
       const paidMinor = category.assignedAmount.amountMinor - category.remainingAmount.amountMinor
       const paidByMember = isPaidByThisMember(category)

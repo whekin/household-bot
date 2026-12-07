@@ -5,6 +5,7 @@ import {
   formatAssistantCommandCatalog,
   formatTelegramHelpText,
   getTelegramCommandScopes,
+  syncTelegramCommandMenu,
   TELEGRAM_COMMAND_CATALOG
 } from './telegram-commands'
 
@@ -248,5 +249,31 @@ describe('telegram command catalog', () => {
       'bind',
       'invite'
     ])
+  })
+})
+
+describe('syncTelegramCommandMenu', () => {
+  test('replaces every menu Telegram shows with the current catalog', async () => {
+    const calls: { commands: string[]; scope?: string; language?: string }[] = []
+    await syncTelegramCommandMenu({
+      setMyCommands: async (commands, other) => {
+        calls.push({
+          commands: commands.map((command) => command.command),
+          ...(other?.scope ? { scope: other.scope.type } : {}),
+          ...(other?.language_code ? { language: other.language_code } : {})
+        })
+        return true
+      }
+    })
+
+    // Four scopes, each for the default language, English and Russian.
+    expect(calls).toHaveLength(12)
+    expect(calls).toContainEqual({ commands: ['home', 'help'], scope: 'default' })
+    expect(calls).toContainEqual({
+      commands: ['home', 'bill', 'help', 'setup', 'bind', 'invite'],
+      scope: 'all_chat_administrators',
+      language: 'ru'
+    })
+    expect(calls.flatMap((call) => call.commands)).not.toContain('bill_full')
   })
 })

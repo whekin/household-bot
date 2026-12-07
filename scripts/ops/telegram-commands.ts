@@ -1,6 +1,6 @@
 import {
   getTelegramCommandScopes,
-  type ScopedTelegramCommands,
+  syncTelegramCommandMenu,
   type TelegramCommandScopeOptions
 } from '../../apps/bot/src/telegram-commands'
 import type { BotLocale } from '../../apps/bot/src/i18n'
@@ -96,44 +96,26 @@ function appendLanguageCode(params: URLSearchParams, target: CommandLanguageTarg
   }
 }
 
-async function setCommandsForLanguage(
-  botToken: string,
-  language: CommandLanguageConfig,
-  options: TelegramCommandScopeOptions
-): Promise<readonly ScopedTelegramCommands[]> {
-  const scopes = getTelegramCommandScopes(language.locale, options)
-
-  for (const scopeConfig of scopes) {
-    const params = new URLSearchParams({
-      commands: JSON.stringify(scopeConfig.commands)
-    })
-
-    appendScope(params, {
-      type: scopeConfig.scope
-    })
-    appendLanguageCode(params, language.target)
-
-    await telegramRequest(botToken, 'setMyCommands', params)
-  }
-
-  return scopes
-}
-
 async function setCommands(botToken: string): Promise<void> {
-  const results = []
   const options = runtimeCommandScopeOptions(process.env)
-
-  for (const language of COMMAND_LANGUAGES) {
-    const scopes = await setCommandsForLanguage(botToken, language, options)
-    results.push({
-      language: language.target,
-      locale: language.locale,
-      scopes: scopes.map((scope) => ({
-        scope: scope.scope,
-        commandCount: scope.commands.length
-      }))
-    })
+  // The same sync the bot runs at startup, so the two never drift.
+  const api: Parameters<typeof syncTelegramCommandMenu>[0] = {
+    async setMyCommands(commands, other) {
+      const params = new URLSearchParams({ commands: JSON.stringify(commands) })
+      if (other?.scope) params.set('scope', JSON.stringify(other.scope))
+      if (other?.language_code) params.set('language_code', other.language_code)
+      return telegramRequest<true>(botToken, 'setMyCommands', params)
+    }
   }
+  await syncTelegramCommandMenu(api, options)
+  const results = COMMAND_LANGUAGES.map((language) => ({
+    language: language.target,
+    locale: language.locale,
+    scopes: getTelegramCommandScopes(language.locale, options).map((scope) => ({
+      scope: scope.scope,
+      commandCount: scope.commands.length
+    }))
+  }))
 
   console.log(JSON.stringify({ ok: true, results }, null, 2))
 }
