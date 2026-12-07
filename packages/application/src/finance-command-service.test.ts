@@ -5089,8 +5089,405 @@ describe('createFinanceCommandService', () => {
       .filter((fact) => fact.payerMemberId === 'alice' && !fact.paymentRecordId)
       .reduce((sum, fact) => sum + fact.amountMinor, 0n)
     expect(recordedMinor + unlinkedMinor).toBe(paidToProvider)
-    // The record holds all of it, so what pays purchase debts is worked out from it all.
-    expect(unlinkedMinor).toBe(0n)
+    // The payment off the plan stays on its own, so its payer can still take it back.
+    expect(unlinkedMinor).toBe(3000n)
+    expect(result?.plan).toBeTruthy()
+  })
+
+  test('resolveUtilityBillAsPlanned closing the rest counts a payment record made first', async () => {
+    const repository = new FinanceRepositoryStub()
+    repository.members = [
+      {
+        id: 'alice',
+        telegramUserId: '1',
+        displayName: 'Alice',
+        rentShareWeight: 1,
+        isAdmin: true
+      },
+      {
+        id: 'bob',
+        telegramUserId: '2',
+        displayName: 'Bob',
+        rentShareWeight: 1,
+        isAdmin: false
+      }
+    ]
+    repository.openCycleRecord = {
+      id: 'cycle-2026-04',
+      period: '2026-04',
+      currency: 'GEL'
+    }
+    repository.latestCycleRecord = repository.openCycleRecord
+    repository.cycles = [repository.openCycleRecord]
+    repository.rentRule = { amountMinor: 70000n, currency: 'USD' }
+    repository.memberPresenceDays = [
+      { memberId: 'alice', period: '2026-04', daysPresent: 30 },
+      { memberId: 'bob', period: '2026-04', daysPresent: 30 }
+    ]
+    repository.utilityBills = [
+      {
+        id: 'bill-gas',
+        cycleId: 'cycle-2026-04',
+        billName: 'Gas',
+        amountMinor: 20000n,
+        currency: 'GEL',
+        createdByMemberId: 'alice',
+        createdAt: instantFromIso('2026-04-01T09:00:00.000Z')
+      }
+    ]
+
+    const service = createService(repository)
+    await service.generateDashboard('2026-04')
+
+    // Paid 40 by transfer first: a record with no provider payment behind it.
+    repository.paymentRecords = [
+      {
+        id: 'payment-transfer',
+        cycleId: 'cycle-2026-04',
+        cyclePeriod: '2026-04',
+        memberId: 'alice',
+        kind: 'utilities',
+        amountMinor: 4000n,
+        currency: 'GEL',
+        recordedAt: instantFromIso('2026-04-03T09:00:00.000Z')
+      }
+    ]
+
+    const result = await service.resolveUtilityBillAsPlanned({
+      memberId: 'alice',
+      periodArg: '2026-04'
+    })
+
+    // The close paid the rest of the share to the provider; the record it adds covers
+    // only what the transfer did not.
+    const paidToProvider = repository.utilityVendorPaymentFacts
+      .filter((fact) => fact.payerMemberId === 'alice')
+      .reduce((sum, fact) => sum + fact.amountMinor, 0n)
+    expect(paidToProvider).toBeGreaterThan(4000n)
+    expect(repository.addedPaymentRecords).toHaveLength(1)
+    expect(repository.addedPaymentRecords[0]?.amountMinor).toBe(paidToProvider - 4000n)
+    expect(
+      repository.utilityVendorPaymentFacts.every((fact) => fact.paymentRecordId !== null)
+    ).toBe(true)
+    expect(result?.plan).toBeTruthy()
+  })
+
+  test('resolveUtilityBillAsPlanned closing the rest puts its payment into the record that already covers it', async () => {
+    const repository = new FinanceRepositoryStub()
+    repository.members = [
+      {
+        id: 'alice',
+        telegramUserId: '1',
+        displayName: 'Alice',
+        rentShareWeight: 1,
+        isAdmin: true
+      },
+      {
+        id: 'bob',
+        telegramUserId: '2',
+        displayName: 'Bob',
+        rentShareWeight: 1,
+        isAdmin: false
+      }
+    ]
+    repository.openCycleRecord = {
+      id: 'cycle-2026-04',
+      period: '2026-04',
+      currency: 'GEL'
+    }
+    repository.latestCycleRecord = repository.openCycleRecord
+    repository.cycles = [repository.openCycleRecord]
+    repository.rentRule = { amountMinor: 70000n, currency: 'USD' }
+    repository.memberPresenceDays = [
+      { memberId: 'alice', period: '2026-04', daysPresent: 30 },
+      { memberId: 'bob', period: '2026-04', daysPresent: 30 }
+    ]
+    repository.utilityBills = [
+      {
+        id: 'bill-gas',
+        cycleId: 'cycle-2026-04',
+        billName: 'Gas',
+        amountMinor: 20000n,
+        currency: 'GEL',
+        createdByMemberId: 'alice',
+        createdAt: instantFromIso('2026-04-01T09:00:00.000Z')
+      }
+    ]
+
+    const service = createService(repository)
+    const initialDashboard = await service.generateDashboard('2026-04')
+    const aliceAssignedMinor =
+      initialDashboard?.utilityBillingPlan?.categories
+        .filter((category) => category.assignedMemberId === 'alice')
+        .reduce((sum, category) => sum + category.assignedAmount.amountMinor, 0n) ?? 0n
+
+    // A plain record that already covers the share, then a confirmed provider payment
+    // with its own record, and a payment off the plan.
+    repository.paymentRecords = [
+      {
+        id: 'payment-plain',
+        cycleId: 'cycle-2026-04',
+        cyclePeriod: '2026-04',
+        memberId: 'alice',
+        kind: 'utilities',
+        amountMinor: aliceAssignedMinor,
+        currency: 'GEL',
+        recordedAt: instantFromIso('2026-04-02T09:00:00.000Z')
+      },
+      {
+        id: 'payment-confirmation',
+        cycleId: 'cycle-2026-04',
+        cyclePeriod: '2026-04',
+        memberId: 'alice',
+        kind: 'utilities',
+        amountMinor: 3000n,
+        currency: 'GEL',
+        recordedAt: instantFromIso('2026-04-03T09:00:00.000Z')
+      }
+    ]
+    const fact = (id: string, amountMinor: bigint, matched: boolean, record: string | null) => ({
+      id,
+      cycleId: 'cycle-2026-04',
+      utilityBillId: 'bill-gas',
+      billName: 'Gas',
+      payerMemberId: 'alice',
+      amountMinor,
+      currency: 'GEL' as const,
+      plannedForMemberId: matched ? 'alice' : null,
+      planVersion: matched ? 1 : null,
+      matchedPlan: matched,
+      paymentRecordId: record,
+      recordedByMemberId: 'alice',
+      recordedAt: instantFromIso('2026-04-03T09:00:00.000Z'),
+      createdAt: instantFromIso('2026-04-03T09:00:00.000Z')
+    })
+    repository.utilityVendorPaymentFacts = [
+      fact('fact-confirmed', 3000n, true, 'payment-confirmation'),
+      fact('fact-off-plan', 1000n, false, null)
+    ]
+
+    const result = await service.resolveUtilityBillAsPlanned({
+      memberId: 'alice',
+      periodArg: '2026-04'
+    })
+
+    // The plain record already covers the rest: no new record, and the close's
+    // payment goes into it, not into the confirmation, which holds its own payment.
+    expect(repository.addedPaymentRecords).toHaveLength(0)
+    const inserted = repository.utilityVendorPaymentFacts.filter(
+      (entry) => entry.id !== 'fact-confirmed' && entry.id !== 'fact-off-plan'
+    )
+    expect(inserted.length).toBeGreaterThan(0)
+    expect(inserted.every((entry) => entry.paymentRecordId === 'payment-plain')).toBe(true)
+    // The payment off the plan stays on its own.
+    expect(
+      repository.utilityVendorPaymentFacts.find((entry) => entry.id === 'fact-off-plan')
+        ?.paymentRecordId
+    ).toBeNull()
+    expect(result?.plan).toBeTruthy()
+  })
+
+  test('resolveUtilityBillAsPlanned closing the rest keeps a plan payment made beside a plain record', async () => {
+    const repository = new FinanceRepositoryStub()
+    repository.members = [
+      {
+        id: 'alice',
+        telegramUserId: '1',
+        displayName: 'Alice',
+        rentShareWeight: 1,
+        isAdmin: true
+      },
+      {
+        id: 'bob',
+        telegramUserId: '2',
+        displayName: 'Bob',
+        rentShareWeight: 1,
+        isAdmin: false
+      }
+    ]
+    repository.openCycleRecord = {
+      id: 'cycle-2026-04',
+      period: '2026-04',
+      currency: 'GEL'
+    }
+    repository.latestCycleRecord = repository.openCycleRecord
+    repository.cycles = [repository.openCycleRecord]
+    repository.rentRule = { amountMinor: 70000n, currency: 'USD' }
+    repository.memberPresenceDays = [
+      { memberId: 'alice', period: '2026-04', daysPresent: 30 },
+      { memberId: 'bob', period: '2026-04', daysPresent: 30 }
+    ]
+    repository.utilityBills = [
+      {
+        id: 'bill-gas',
+        cycleId: 'cycle-2026-04',
+        billName: 'Gas',
+        amountMinor: 20000n,
+        currency: 'GEL',
+        createdByMemberId: 'alice',
+        createdAt: instantFromIso('2026-04-01T09:00:00.000Z')
+      }
+    ]
+
+    const service = createService(repository)
+    const initialDashboard = await service.generateDashboard('2026-04')
+    const aliceAssignedMinor =
+      initialDashboard?.utilityBillingPlan?.categories
+        .filter((category) => category.assignedMemberId === 'alice')
+        .reduce((sum, category) => sum + category.assignedAmount.amountMinor, 0n) ?? 0n
+
+    // Paid the whole share by transfer, and 30 to the provider on the plan as well.
+    repository.paymentRecords = [
+      {
+        id: 'payment-plain',
+        cycleId: 'cycle-2026-04',
+        cyclePeriod: '2026-04',
+        memberId: 'alice',
+        kind: 'utilities',
+        amountMinor: aliceAssignedMinor,
+        currency: 'GEL',
+        recordedAt: instantFromIso('2026-04-02T09:00:00.000Z')
+      }
+    ]
+    repository.utilityVendorPaymentFacts = [
+      {
+        id: 'fact-on-plan',
+        cycleId: 'cycle-2026-04',
+        utilityBillId: 'bill-gas',
+        billName: 'Gas',
+        payerMemberId: 'alice',
+        amountMinor: 3000n,
+        currency: 'GEL',
+        plannedForMemberId: 'alice',
+        planVersion: 1,
+        matchedPlan: true,
+        paymentRecordId: null,
+        recordedByMemberId: 'alice',
+        recordedAt: instantFromIso('2026-04-03T09:00:00.000Z'),
+        createdAt: instantFromIso('2026-04-03T09:00:00.000Z')
+      }
+    ]
+    const counted = () =>
+      [...repository.paymentRecords, ...repository.addedPaymentRecords]
+        .filter((record) => record.memberId === 'alice' && record.kind === 'utilities')
+        .reduce((sum, record) => sum + record.amountMinor, 0n) +
+      repository.utilityVendorPaymentFacts
+        .filter((entry) => entry.payerMemberId === 'alice' && !entry.paymentRecordId)
+        .reduce((sum, entry) => sum + entry.amountMinor, 0n)
+    const before = counted()
+
+    const result = await service.resolveUtilityBillAsPlanned({
+      memberId: 'alice',
+      periodArg: '2026-04'
+    })
+
+    // The transfer pays for the rest; the 30 stays counted, now inside a record.
+    expect(counted()).toBe(before)
+    expect(repository.addedPaymentRecords.map((record) => record.amountMinor)).toEqual([3000n])
+    expect(repository.utilityVendorPaymentFacts.every((entry) => entry.paymentRecordId)).toBe(true)
+    expect(result?.plan).toBeTruthy()
+  })
+
+  test('resolveUtilityBillAsPlanned closing the rest again after a failed close counts its payments once', async () => {
+    const repository = new FinanceRepositoryStub()
+    repository.members = [
+      {
+        id: 'alice',
+        telegramUserId: '1',
+        displayName: 'Alice',
+        rentShareWeight: 1,
+        isAdmin: true
+      },
+      {
+        id: 'bob',
+        telegramUserId: '2',
+        displayName: 'Bob',
+        rentShareWeight: 1,
+        isAdmin: false
+      }
+    ]
+    repository.openCycleRecord = {
+      id: 'cycle-2026-04',
+      period: '2026-04',
+      currency: 'GEL'
+    }
+    repository.latestCycleRecord = repository.openCycleRecord
+    repository.cycles = [repository.openCycleRecord]
+    repository.rentRule = { amountMinor: 70000n, currency: 'USD' }
+    repository.memberPresenceDays = [
+      { memberId: 'alice', period: '2026-04', daysPresent: 30 },
+      { memberId: 'bob', period: '2026-04', daysPresent: 30 }
+    ]
+    repository.utilityBills = [
+      {
+        id: 'bill-gas',
+        cycleId: 'cycle-2026-04',
+        billName: 'Gas',
+        amountMinor: 20000n,
+        currency: 'GEL',
+        createdByMemberId: 'alice',
+        createdAt: instantFromIso('2026-04-01T09:00:00.000Z')
+      }
+    ]
+
+    const service = createService(repository)
+    const initialDashboard = await service.generateDashboard('2026-04')
+    const aliceAssignedMinor =
+      initialDashboard?.utilityBillingPlan?.categories
+        .filter((category) => category.assignedMemberId === 'alice')
+        .reduce((sum, category) => sum + category.assignedAmount.amountMinor, 0n) ?? 0n
+
+    // Paid the whole share by transfer.
+    repository.paymentRecords = [
+      {
+        id: 'payment-plain',
+        cycleId: 'cycle-2026-04',
+        cyclePeriod: '2026-04',
+        memberId: 'alice',
+        kind: 'utilities',
+        amountMinor: aliceAssignedMinor,
+        currency: 'GEL',
+        recordedAt: instantFromIso('2026-04-02T09:00:00.000Z')
+      }
+    ]
+    repository.utilityVendorPaymentFacts = []
+    const counted = () =>
+      [...repository.paymentRecords, ...repository.addedPaymentRecords]
+        .filter((record) => record.memberId === 'alice' && record.kind === 'utilities')
+        .reduce((sum, record) => sum + record.amountMinor, 0n) +
+      repository.utilityVendorPaymentFacts
+        .filter((entry) => entry.payerMemberId === 'alice' && !entry.paymentRecordId)
+        .reduce((sum, entry) => sum + entry.amountMinor, 0n)
+    const before = counted()
+
+    // The first close saves its provider payments, then fails before linking them.
+    const attach = repository.attachUtilityVendorPaymentFactsToPayment.bind(repository)
+    let failOnce = true
+    repository.attachUtilityVendorPaymentFactsToPayment = async (input) => {
+      if (failOnce) {
+        failOnce = false
+        throw new Error('connection lost')
+      }
+      return attach(input)
+    }
+    await expect(
+      service.resolveUtilityBillAsPlanned({ memberId: 'alice', periodArg: '2026-04' })
+    ).rejects.toThrow('connection lost')
+    expect(repository.utilityVendorPaymentFacts.length).toBeGreaterThan(0)
+
+    const result = await service.resolveUtilityBillAsPlanned({
+      memberId: 'alice',
+      periodArg: '2026-04'
+    })
+
+    // The retry finds them: the transfer covers them, nothing is added.
+    expect(counted()).toBe(before)
+    expect(repository.addedPaymentRecords).toEqual([])
+    expect(
+      repository.utilityVendorPaymentFacts.every(
+        (entry) => entry.paymentRecordId === 'payment-plain'
+      )
+    ).toBe(true)
     expect(result?.plan).toBeTruthy()
   })
 
@@ -8684,6 +9081,21 @@ describe('contributions', () => {
       const dashboard = (await service.generateDashboard('2026-04'))!
       expect(planAmounts(dashboard)).toEqual({ alice: 0n, bob: 30000n, carol: 0n })
       expect(findBalanceInconsistencies(dashboard)).toEqual([])
+    })
+
+    test('a closed month takes no more bill payments', async () => {
+      const repository = seedApril()
+      const service = createService(repository)
+      await service.generateDashboard('2026-04')
+      repository.cycles = repository.cycles.map((cycle) => ({
+        ...cycle,
+        closedAt: instantFromIso('2026-05-01T00:00:00Z')
+      }))
+
+      await expect(pay(service, { amountArg: '100.00' })).rejects.toMatchObject({
+        code: 'closed'
+      })
+      expect(repository.utilityVendorPaymentFacts).toEqual([])
     })
 
     test('only who paid takes a payment back; an admin may too', async () => {

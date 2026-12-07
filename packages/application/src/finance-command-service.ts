@@ -5477,18 +5477,95 @@ export function createFinanceCommandService(
             .sort((a, b) => b.recordedAt.toString().localeCompare(a.recordedAt.toString()))[0]
         : undefined)
     // Payment records and the provider payments outside them are separate money. The
-    // record takes in this member's provider payments not yet in a record, so it holds
-    // all they put into the bill (what pays purchase debts is worked out from it), and
-    // each payment still counts once.
+    // record takes in this member's plan payments not yet in a record, so it holds
+    // what they put into the plan (what pays purchase debts is worked out from it),
+    // and each payment still counts once. A payment off the plan or carrying a gift
+    // stays on its own, so its payer can still take it back.
+    const giftFactIds = new Set(
+      (await repository.listContributions())
+        .map((entry) => entry.vendorPaymentFactId)
+        .filter((id): id is string => Boolean(id))
+    )
+    // A close that failed after saving its provider payments left them unlinked: they
+    // are the rest this close pays, not money paid beside it.
+    const closeFactKeyPrefix = `close-payment-period:${dependencies.householdId}:${input.cycle.id}:utility-vendor:${input.utilityPlan.id}:`
+    const isEarlierCloseFact = (fact: (typeof input.existingVendorFacts)[number]) =>
+      !fact.paymentRecordId &&
+      fact.payerMemberId === input.memberId &&
+      Boolean(fact.idempotencyKey?.startsWith(closeFactKeyPrefix))
+    const earlierCloseFacts = input.existingVendorFacts.filter(isEarlierCloseFact)
+    const earlierCloseMinor = (
+      await Promise.all(
+        earlierCloseFacts.map((fact) => normalizeAmount(fact.amountMinor, fact.currency))
+      )
+    ).reduce((n, a) => n + a, 0n)
     const unlinkedOwnFacts = input.existingVendorFacts.filter(
-      (fact) => !fact.paymentRecordId && fact.payerMemberId === input.memberId
+      (fact) =>
+        !fact.paymentRecordId &&
+        fact.payerMemberId === input.memberId &&
+        utilityFactMatchesPlan(fact, input.utilityPlan) &&
+        !giftFactIds.has(fact.id) &&
+        !isEarlierCloseFact(fact)
     )
     const unlinkedOwnMinor = (
       await Promise.all(
         unlinkedOwnFacts.map((fact) => normalizeAmount(fact.amountMinor, fact.currency))
       )
     ).reduce((n, a) => n + a, 0n)
-    const effectivePaymentAmountMinor = insertedMatchedPlanPaidMinor + unlinkedOwnMinor
+    // Money already in records with no provider payment behind it (a transfer, a
+    // payment an admin entered) is part of what this close pays for: the plan counts
+    // only provider payments, so the inserted rest still includes it.
+    const linkedOwnMinor = (
+      await Promise.all(
+        input.existingVendorFacts
+          .filter((fact) => fact.paymentRecordId && fact.payerMemberId === input.memberId)
+          .map((fact) => normalizeAmount(fact.amountMinor, fact.currency))
+      )
+    ).reduce((n, a) => n + a, 0n)
+    const plainRecordMinor =
+      existingUtilityPaymentMinor > linkedOwnMinor
+        ? existingUtilityPaymentMinor - linkedOwnMinor
+        : 0n
+    // That plain money pays only for the rest inserted now; the plan payments taken in
+    // are money of their own.
+    const effectivePaymentAmountMinor =
+      unlinkedOwnMinor +
+      (insertedMatchedPlanPaidMinor + earlierCloseMinor > plainRecordMinor
+        ? insertedMatchedPlanPaidMinor + earlierCloseMinor - plainRecordMinor
+        : 0n)
+    const factIdsToCover = [
+      ...new Set([
+        ...insertedFactIds,
+        ...earlierCloseFacts.map((fact) => fact.id),
+        ...unlinkedOwnFacts.map((fact) => fact.id)
+      ])
+    ]
+    // When records already hold enough plain money, the facts go into the latest
+    // record with plain money left in it: never a rounding record, nor a confirmation
+    // whose money is its own provider payment.
+    const linkedMinorByRecordId = new Map<string, bigint>()
+    for (const fact of input.existingVendorFacts) {
+      if (!fact.paymentRecordId || fact.payerMemberId !== input.memberId) continue
+      linkedMinorByRecordId.set(
+        fact.paymentRecordId,
+        (linkedMinorByRecordId.get(fact.paymentRecordId) ?? 0n) +
+          (await normalizeAmount(fact.amountMinor, fact.currency))
+      )
+    }
+    const ownRecordsLatestFirst = input.existingPaymentRecords
+      .filter((record) => record.memberId === input.memberId && record.kind === 'utilities')
+      .toSorted((a, b) => b.recordedAt.toString().localeCompare(a.recordedAt.toString()))
+    let plainHolder: (typeof ownRecordsLatestFirst)[number] | undefined
+    for (const record of ownRecordsLatestFirst) {
+      if (record.isRoundingAdjustment) continue
+      const plainMinor =
+        (await normalizeAmount(record.amountMinor, record.currency)) -
+        (linkedMinorByRecordId.get(record.id) ?? 0n)
+      if (plainMinor > 0n) {
+        plainHolder = record
+        break
+      }
+    }
     // Allocate against the money the member actually put into this cycle, never the
     // plan target: when the cycle's bills are smaller than the member's adjusted
     // target, the target overstates the payment and purchase debt clears for free.
@@ -5550,12 +5627,22 @@ export function createFinanceCommandService(
           allocations: allocationResult.allocations
         })
       }
-      await repository.attachUtilityVendorPaymentFactsToPayment({
-        factIds: [...new Set([...insertedFactIds, ...unlinkedOwnFacts.map((fact) => fact.id)])],
-        paymentRecordId: payment.id
-      })
-      await reconcilePaymentPurchaseAllocations(payment.id)
     }
+    // Every fact this close covers goes into a record, or it would count on its own
+    // on top of the money that covers it.
+    const linkTarget =
+      effectivePaymentAmountMinor > 0n
+        ? payment
+        : (plainHolder ??
+          payment ??
+          ownRecordsLatestFirst.find((record) => !record.isRoundingAdjustment) ??
+          ownRecordsLatestFirst[0])
+    if (linkTarget && factIdsToCover.length > 0)
+      await repository.attachUtilityVendorPaymentFactsToPayment({
+        factIds: factIdsToCover,
+        paymentRecordId: linkTarget.id
+      })
+    if (payment) await reconcilePaymentPurchaseAllocations(payment.id)
 
     return {
       resolvedBillIds: [...new Set(insertedBillIds)],
@@ -6914,6 +7001,10 @@ export function createFinanceCommandService(
           }
         }
       }
+      // A closed month's balances are final: a payment found late is recorded as a
+      // payment now, not added to that month.
+      if (cycle.closedAt)
+        throw new BillPaymentError('That month is closed; record it as a payment', 'closed')
 
       const assignedAmounts =
         dashboard.utilityBillingPlan?.categories.filter(

@@ -83,8 +83,6 @@ export type MonthModel = {
   billsTotalMajor: string
   /** Plan lines can still be paid or redrawn. */
   planOpen: boolean
-  /** The month is the open one: its payments can still be taken back. */
-  monthOpen: boolean
   earlier: EarlierDebt[]
 }
 
@@ -273,9 +271,6 @@ export function buildMonthModel(input: {
     missingBills,
     billsTotalMajor: minorToMajorString(minorSum(bills.map((bill) => bill.amountMajor))),
     planOpen: Boolean(plan && plan.status !== 'settled'),
-    monthOpen:
-      (dashboard.paymentPeriods ?? []).find((summary) => summary.period === dashboard.period)
-        ?.isCurrentPeriod ?? true,
     earlier
   }
 }

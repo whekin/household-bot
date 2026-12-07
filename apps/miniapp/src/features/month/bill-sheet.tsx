@@ -23,7 +23,6 @@ import type { MonthBill } from './month-model'
 export function BillSheet({
   bill,
   planOpen,
-  monthOpen,
   editable,
   onOpenChange,
   onEdit,
@@ -31,8 +30,6 @@ export function BillSheet({
 }: {
   bill: MonthBill
   planOpen: boolean
-  /** A closed month keeps its payments. */
-  monthOpen: boolean
   /** Admins can fix a bill until utilities are settled. */
   editable: boolean
   onOpenChange: (open: boolean) => void
@@ -215,7 +212,6 @@ export function BillSheet({
                         </span>
                       </span>
                       {confirming !== payment.id &&
-                      monthOpen &&
                       (effectiveIsAdmin || !payment.fromPaymentRecord) ? (
                         <Button
                           size="sm"
