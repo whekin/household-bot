@@ -25,6 +25,7 @@ import {
   type PurchaseBalancePolicy
 } from './purchase-balance-line'
 import { buildBillPhotoContent } from './bill-photo'
+import { BILL_VIEW_CALLBACK_PREFIX, billViewRow, type BillView } from './bill-view-row'
 import { serializeUtilityResolutionAssignments } from './audit-metadata'
 import { escapeHtml } from './html'
 import { resolveReplyLocale } from './bot-locale'
@@ -48,7 +49,6 @@ type FinanceBillPlanForBot = NonNullable<
 type InlineCallbackButton = { text: string; callback_data: string }
 
 const BILL_SHOW_CALLBACK_PREFIX = 'bill:show:'
-const BILL_VIEW_CALLBACK_PREFIX = 'bill:view:'
 const PERSONAL_BILL_SHOW_CALLBACK_PREFIX = 'my_bill:show:'
 const BILL_RESOLVE_CALLBACK_PREFIX = 'bill:resolve:'
 const STATUS_SHOW_CALLBACK_PREFIX = 'status:show:'
@@ -57,9 +57,6 @@ const STATUS_BALANCES_CALLBACK_PREFIX = 'status:balances:'
 const HOME_BALANCE_SHOW_CALLBACK_PREFIX = 'home:bal:'
 const BILL_SHOW_PENDING_ACTION = 'bill_command'
 const BILL_PENDING_ACTION_TTL_MS = 1000 * 60 * 60
-
-/** Which of the three /bill views a message shows, so its switch row offers the other two. */
-type BillView = 'household' | 'full' | 'viewer' | 'mine'
 
 function callbackPrefixPattern(prefix: string): RegExp {
   return new RegExp(`^${prefix}`)
@@ -713,28 +710,6 @@ function buildRentAccountCopyButtonRows(input: {
     rows.push(buttons.slice(index, index + 2))
   }
   return rows
-}
-
-function billViewRow(locale: BotLocale, current: BillView): InlineCallbackButton[] {
-  const t = financeViewCopy[locale]
-  const household = {
-    text: t.householdBillButton,
-    callback_data: `${BILL_VIEW_CALLBACK_PREFIX}household`
-  }
-  const mine = { text: t.myBillButton, callback_data: `${BILL_VIEW_CALLBACK_PREFIX}mine` }
-
-  switch (current) {
-    case 'household':
-      return [mine, { text: t.detailsButton, callback_data: `${BILL_VIEW_CALLBACK_PREFIX}full` }]
-    case 'full':
-    case 'viewer':
-      return [household, mine]
-    case 'mine':
-      return [
-        household,
-        { text: t.detailsButton, callback_data: TELEGRAM_HOME_MY_BILL_FULL_CALLBACK }
-      ]
-  }
 }
 
 export function createFinanceCommandsService(options: {

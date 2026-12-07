@@ -419,10 +419,15 @@ export function registerHouseholdAgent(bot: Bot, options: HouseholdAgentOptions)
       const memoryTurns = options.memoryStore?.get(memoryKey).turns ?? []
 
       const replyToMessage = ctx.msg?.reply_to_message
+      // A reply to a picture (the /bill or reminder statement) carries its caption.
       const replyToText =
         replyToMessage && 'text' in replyToMessage && typeof replyToMessage.text === 'string'
           ? replyToMessage.text
-          : null
+          : replyToMessage &&
+              'caption' in replyToMessage &&
+              typeof replyToMessage.caption === 'string'
+            ? replyToMessage.caption
+            : null
 
       // Private chats are always addressed to the bot; the wake gate only
       // guards group topics where members talk to each other.

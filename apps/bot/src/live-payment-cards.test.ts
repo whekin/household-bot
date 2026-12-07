@@ -3,6 +3,7 @@ import { describe, expect, test } from 'bun:test'
 import type { FinanceCommandService, FinanceDashboard } from '@household/application'
 import { Money, nowInstant } from '@household/domain'
 import type { TelegramPaymentCardRecord, TelegramPaymentCardRepository } from '@household/ports'
+import type { InlineKeyboardMarkup } from 'grammy/types'
 
 import { createLivePaymentCardService } from './live-payment-cards'
 
@@ -147,6 +148,13 @@ describe('live payment cards', () => {
     // Nothing is left to pay, so the card no longer offers the paid button.
     expect(edits.every((edit) => !JSON.stringify(edit.replyMarkup).includes('pr:p:'))).toBe(true)
     expect(edits[0]?.text).toBe(edits[1]?.text)
-    expect(edits[0]?.replyMarkup).toEqual(edits[1]?.replyMarkup)
+    // The /bill card keeps its switch row under the shared content; the reminder has none.
+    const billRows = (edits[0]!.replyMarkup as InlineKeyboardMarkup).inline_keyboard
+    const reminderRows = (edits[1]!.replyMarkup as InlineKeyboardMarkup).inline_keyboard
+    expect(billRows.slice(0, -1)).toEqual(reminderRows)
+    expect(billRows.at(-1)).toEqual([
+      { text: 'Мой счёт', callback_data: 'bill:view:mine' },
+      { text: 'Подробнее', callback_data: 'bill:view:full' }
+    ])
   })
 })

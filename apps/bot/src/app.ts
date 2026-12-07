@@ -49,6 +49,8 @@ import {
   createMiniAppDeleteFactHandler,
   createMiniAppUpsertUtilityCategoryHandler
 } from './miniapp-admin'
+import { createBalanceCheckService } from './balance-check'
+import { createMiniAppBalanceStatementHandler } from './miniapp-balance-statement'
 import { createMiniAppDashboardHandler } from './miniapp-dashboard'
 import { withMiniAppTiming } from './miniapp-timing'
 import {
@@ -471,6 +473,14 @@ export async function createBotRuntimeApp(): Promise<BotRuntimeApp> {
           logger: getLogger('plan-change-notice')
         })
       : null
+  const balanceCheckService =
+    householdConfigurationRepositoryClient && financeServiceRegistry
+      ? createBalanceCheckService({
+          householdConfigurationRepository: householdConfigurationRepositoryClient.repository,
+          financeServiceForHousehold,
+          logger: getLogger('balance-check')
+        })
+      : null
   let builtInRemindersReconciled = false
   const runBackgroundTick = async () => {
     if (!builtInRemindersReconciled && scheduledDispatchService) {
@@ -494,6 +504,10 @@ export async function createBotRuntimeApp(): Promise<BotRuntimeApp> {
     await runIsolatedJob(
       'plan_change_notices',
       planChangeNoticeService ? () => planChangeNoticeService.tick() : undefined
+    )
+    await runIsolatedJob(
+      'balance_check',
+      balanceCheckService ? () => balanceCheckService.tick() : undefined
     )
   }
 
@@ -674,6 +688,7 @@ export async function createBotRuntimeApp(): Promise<BotRuntimeApp> {
           adHocNotificationRepository: adHocNotificationRepositoryClient.repository,
           householdConfigurationRepository: householdConfigurationRepositoryClient.repository,
           sendTopicMessage: (input) => telegramTransport.sendTopicMessage(input),
+          sendTopicPhoto: (input) => telegramTransport.sendTopicPhoto(input),
           sendDirectMessage: async (input) => {
             await telegramTransport.sendDirectMessage(input)
           },
@@ -840,6 +855,15 @@ export async function createBotRuntimeApp(): Promise<BotRuntimeApp> {
               }
             : {}),
           logger: getLogger('miniapp-dashboard')
+        })
+      : undefined,
+    miniAppBalanceStatement: householdOnboardingService
+      ? createMiniAppBalanceStatementHandler({
+          allowedOrigins: runtime.miniAppAllowedOrigins,
+          botToken: runtime.telegramBotToken,
+          financeServiceForHousehold,
+          onboardingService: householdOnboardingService,
+          logger: getLogger('miniapp-balance-statement')
         })
       : undefined,
     miniAppUpdateNotification:

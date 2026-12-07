@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 
 import type {
+  FinanceDashboard,
   HouseholdAuditNotificationService,
   ScheduledDispatchService
 } from '@household/application'
@@ -13,7 +14,9 @@ import type {
   ScheduledDispatchRecord
 } from '@household/ports'
 
+import type { LivePaymentCardService } from './live-payment-cards'
 import { createScheduledDispatchHandler } from './scheduled-dispatch-handler'
+import { utilitiesDashboard } from './utilities-dashboard.test-fixture'
 
 function scheduledDispatch(
   input: Partial<ScheduledDispatchRecord> &
@@ -885,6 +888,135 @@ describe('createScheduledDispatchHandler', () => {
       expect(h.audit.events).toHaveLength(1)
       expect(h.directTexts).toEqual([])
       expect(h.markedDispatches).toEqual(['dispatch-rent'])
+    })
+  })
+
+  describe('the utilities reminder', () => {
+    function harness(dashboard: FinanceDashboard) {
+      const dispatch = scheduledDispatch({
+        id: 'dispatch-utilities',
+        householdId: 'household-1',
+        kind: 'utilities',
+        period: '2026-12'
+      })
+      const audit = createAuditNotificationServiceStub()
+      const photos: Array<{ threadId: string | null; caption: string; replyMarkup?: unknown }> = []
+      const registered: Parameters<LivePaymentCardService['register']>[0][] = []
+      const markedDispatches: string[] = []
+      const service: ScheduledDispatchService = {
+        scheduleAdHocNotification: async () => dispatch,
+        cancelAdHocNotification: async () => {},
+        reconcileHouseholdBuiltInDispatches: async () => {},
+        reconcileAllBuiltInDispatches: async () => {},
+        listDueDispatches: async () => [dispatch],
+        getDispatchById: async () => dispatch,
+        claimDispatch: async () => true,
+        releaseDispatch: async () => {},
+        markDispatchSent: async (dispatchId) => {
+          markedDispatches.push(dispatchId)
+          return dispatch
+        }
+      }
+      const handler = createScheduledDispatchHandler({
+        scheduledDispatchService: service,
+        adHocNotificationRepository: {
+          async getNotificationById() {
+            throw new Error('not used')
+          },
+          async markNotificationSent() {
+            throw new Error('not used')
+          }
+        },
+        householdConfigurationRepository: {
+          async getHouseholdChatByHouseholdId(): Promise<HouseholdTelegramChatRecord | null> {
+            return {
+              householdId: 'household-1',
+              householdName: 'Kojori',
+              telegramChatId: 'chat-1',
+              telegramChatType: 'supergroup',
+              title: 'Kojori',
+              defaultLocale: 'ru'
+            }
+          },
+          async getHouseholdTopicBinding(): Promise<HouseholdTopicBindingRecord | null> {
+            return {
+              householdId: 'household-1',
+              role: 'reminders',
+              telegramThreadId: '501',
+              topicName: 'Reminders'
+            }
+          },
+          async getHouseholdBillingSettings() {
+            throw new Error('not used')
+          },
+          async listHouseholdMembers(): Promise<readonly HouseholdMemberRecord[]> {
+            return []
+          }
+        },
+        financeServiceForHousehold: () => ({ generateDashboard: async () => dashboard }) as never,
+        auditNotificationService: audit.service,
+        livePaymentCardService: {
+          register: async (input) => {
+            registered.push(input)
+          },
+          refresh: async () => []
+        },
+        sendTopicMessage: async () => {
+          throw new Error('text goes through the audit feed')
+        },
+        sendTopicPhoto: async (input) => {
+          photos.push(input)
+          return { telegramMessageId: 'photo-1' }
+        },
+        sendDirectMessage: async () => {
+          throw new Error('not used')
+        }
+      })
+      async function run() {
+        const response = await handler.handleDueDispatches(
+          new Request('http://localhost/jobs/dispatch-due?limit=10', { method: 'POST' })
+        )
+        const payload = (await response.json()) as { results: Array<{ outcome: string }> }
+        return payload.results.map((result) => result.outcome)
+      }
+      return { run, audit, photos, registered, markedDispatches }
+    }
+
+    test('is the bill picture once the plan exists, and refreshes as one', async () => {
+      const h = harness(utilitiesDashboard())
+
+      expect(await h.run()).toEqual(['sent'])
+      expect(h.audit.events).toEqual([])
+      expect(h.photos).toHaveLength(1)
+      expect(h.photos[0]!.threadId).toBe('501')
+      expect(h.photos[0]!.caption).toContain('Коммуналка за декабрь')
+      // Members still reply to it with bill screenshots.
+      expect(h.photos[0]!.caption).toContain('Счета можно внести ответом на это сообщение')
+      expect(JSON.stringify(h.photos[0]!.replyMarkup)).toContain('pr:p:utilities:2026-12')
+      expect(h.registered).toEqual([
+        {
+          householdId: 'household-1',
+          kind: 'utilities',
+          period: '2026-12',
+          surface: 'reminder-photo',
+          locale: 'ru',
+          telegramChatId: 'chat-1',
+          telegramThreadId: '501',
+          telegramMessageId: 'photo-1'
+        }
+      ])
+      expect(h.markedDispatches).toEqual(['dispatch-utilities'])
+    }, 30_000)
+
+    test('stays text while there is no plan yet', async () => {
+      const h = harness({ ...utilitiesDashboard(), utilityBillingPlan: null })
+
+      expect(await h.run()).toEqual(['sent'])
+      expect(h.photos).toEqual([])
+      expect(h.audit.events).toHaveLength(1)
+      expect(h.audit.events[0]!.deliveryTopicRole).toBe('reminders')
+      expect(h.registered.map((card) => card.surface)).toEqual(['reminder'])
+      expect(h.markedDispatches).toEqual(['dispatch-utilities'])
     })
   })
 })

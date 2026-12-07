@@ -14,6 +14,7 @@ import type {
 import type { InlineKeyboardMarkup } from 'grammy/types'
 
 import { buildTopicNotificationText } from './ad-hoc-notifications'
+import { buildBillPhotoContent, type BillPhotoContent } from './bill-photo'
 import type { LivePaymentCardService } from './live-payment-cards'
 import type { PaymentInstructionPublisher } from './payment-instruction-publisher'
 import { buildScheduledReminderMessageContent } from './scheduled-reminder-content'
@@ -36,6 +37,12 @@ function builtInReminderType(kind: 'utilities' | 'rent_warning' | 'rent_due'): R
     case 'rent_due':
       return 'rent-due'
   }
+}
+
+interface DeliveredReminder {
+  chatId: string
+  threadId: string | null
+  messageId: string
 }
 
 function parsePositiveInteger(
@@ -76,6 +83,16 @@ export function createScheduledDispatchHandler(options: {
     parseMode?: 'HTML'
     replyMarkup?: InlineKeyboardMarkup
   }) => Promise<{ telegramMessageId: string } | void>
+  /** Sends the utilities reminder as a picture; without it the reminder is text. */
+  sendTopicPhoto?: (input: {
+    householdId: string
+    chatId: string
+    threadId: string | null
+    photo: Uint8Array
+    caption: string
+    parseMode: 'HTML'
+    replyMarkup?: InlineKeyboardMarkup
+  }) => Promise<{ telegramMessageId: string }>
   sendDirectMessage: (input: { telegramUserId: string; text: string }) => Promise<void>
   financeServiceForHousehold?: (householdId: string) => FinanceCommandService
   paymentInstructionPublisher?: PaymentInstructionPublisher
@@ -313,111 +330,184 @@ export function createScheduledDispatchHandler(options: {
         )
       }
 
-      const content = buildScheduledReminderMessageContent({
-        locale: chat.defaultLocale,
-        reminderType: builtInReminderType(dispatch.kind),
-        period,
-        ...(dashboard ? { dashboard } : {}),
-        ...(options.miniAppUrl
-          ? {
-              miniAppUrl: options.miniAppUrl
-            }
-          : {}),
-        ...(options.botUsername
-          ? {
-              botUsername: options.botUsername
-            }
-          : {})
-      })
+      // With a utilities plan the reminder is the /bill statement picture. Without one,
+      // usual on the reminder day before any bill is entered, it stays the text prompt.
+      const photo =
+        dispatch.kind === 'utilities' &&
+        options.sendTopicPhoto &&
+        dashboard?.utilityBillingPlan &&
+        dashboard.utilityBillingPlan.categories.length > 0
+          ? await buildBillPhotoContent({
+              locale: chat.defaultLocale,
+              period,
+              dashboard,
+              ...(options.miniAppUrl ? { miniAppUrl: options.miniAppUrl } : {}),
+              ...(options.botUsername ? { botUsername: options.botUsername } : {})
+            }).catch((error: unknown) => {
+              options.logger?.warn(
+                {
+                  event: 'scheduled_dispatch.photo_failed',
+                  householdId: dispatch.householdId,
+                  dispatchId: dispatch.id,
+                  period,
+                  error
+                },
+                'Could not draw the utilities reminder picture; sending text'
+              )
+              return null
+            })
+          : null
 
-      let deliveredMessage:
-        | {
-            chatId: string
-            threadId: string | null
-            messageId: string
-          }
-        | undefined
-      if (options.auditNotificationService) {
-        const event = await options.auditNotificationService.recordEvent({
-          householdId: dispatch.householdId,
-          actorMemberId: null,
-          actorDisplayName: 'System',
-          eventType: `period.${dispatch.kind}`,
-          category: 'period_events',
-          summaryText: content.text,
-          metadata: {
-            dispatchId: dispatch.id,
-            kind: dispatch.kind,
-            period
-          },
-          ...(content.parseMode ? { parseMode: content.parseMode } : {}),
-          ...(content.parseMode
+      const reminderType = builtInReminderType(dispatch.kind)
+      const deliverText = async (): Promise<DeliveredReminder | undefined> => {
+        const content = buildScheduledReminderMessageContent({
+          locale: chat.defaultLocale,
+          reminderType,
+          period,
+          ...(dashboard ? { dashboard } : {}),
+          ...(options.miniAppUrl
             ? {
-                preserveSummaryText: true as const
+                miniAppUrl: options.miniAppUrl
               }
             : {}),
-          deliveryTopicRole: 'reminders',
-          ...(content.replyMarkup
+          ...(options.botUsername
             ? {
-                replyMarkup: content.replyMarkup
+                botUsername: options.botUsername
               }
             : {})
         })
-        if (event?.deliveredTelegramChatId && event.deliveredTelegramMessageId) {
-          deliveredMessage = {
-            chatId: event.deliveredTelegramChatId,
-            threadId: event.deliveredTelegramThreadId,
-            messageId: event.deliveredTelegramMessageId
+
+        let deliveredMessage: DeliveredReminder | undefined
+        if (options.auditNotificationService) {
+          const event = await options.auditNotificationService.recordEvent({
+            householdId: dispatch.householdId,
+            actorMemberId: null,
+            actorDisplayName: 'System',
+            eventType: `period.${dispatch.kind}`,
+            category: 'period_events',
+            summaryText: content.text,
+            metadata: {
+              dispatchId: dispatch.id,
+              kind: dispatch.kind,
+              period
+            },
+            ...(content.parseMode ? { parseMode: content.parseMode } : {}),
+            ...(content.parseMode
+              ? {
+                  preserveSummaryText: true as const
+                }
+              : {}),
+            deliveryTopicRole: 'reminders',
+            ...(content.replyMarkup
+              ? {
+                  replyMarkup: content.replyMarkup
+                }
+              : {})
+          })
+          if (event?.deliveredTelegramChatId && event.deliveredTelegramMessageId) {
+            deliveredMessage = {
+              chatId: event.deliveredTelegramChatId,
+              threadId: event.deliveredTelegramThreadId,
+              messageId: event.deliveredTelegramMessageId
+            }
           }
         }
-      }
-      // The audit feed swallows send errors and skips disabled categories, and a
-      // reminder it did not deliver must not be marked sent. Sending directly
-      // throws on failure, which releases the dispatch for the next tick.
-      if (!deliveredMessage) {
-        if (options.auditNotificationService) {
-          options.logger?.warn(
-            {
-              event: 'scheduled_dispatch.audit_delivery_missing',
-              householdId: dispatch.householdId,
-              dispatchId: dispatch.id,
-              kind: dispatch.kind
-            },
-            'Audit feed did not deliver the reminder; sending it directly'
-          )
-        }
-        const sent = await options.sendTopicMessage({
-          householdId: dispatch.householdId,
-          chatId: chat.telegramChatId,
-          threadId: reminderTopic?.telegramThreadId ?? null,
-          text: content.text,
-          ...(content.parseMode ? { parseMode: content.parseMode } : {}),
-          ...(content.replyMarkup
-            ? {
-                replyMarkup: content.replyMarkup
-              }
-            : {})
-        })
-        if (sent?.telegramMessageId) {
-          deliveredMessage = {
+        // The audit feed swallows send errors and skips disabled categories, and a
+        // reminder it did not deliver must not be marked sent. Sending directly
+        // throws on failure, which releases the dispatch for the next tick.
+        if (!deliveredMessage) {
+          if (options.auditNotificationService) {
+            options.logger?.warn(
+              {
+                event: 'scheduled_dispatch.audit_delivery_missing',
+                householdId: dispatch.householdId,
+                dispatchId: dispatch.id,
+                kind: dispatch.kind
+              },
+              'Audit feed did not deliver the reminder; sending it directly'
+            )
+          }
+          const sent = await options.sendTopicMessage({
+            householdId: dispatch.householdId,
             chatId: chat.telegramChatId,
             threadId: reminderTopic?.telegramThreadId ?? null,
-            messageId: sent.telegramMessageId
+            text: content.text,
+            ...(content.parseMode ? { parseMode: content.parseMode } : {}),
+            ...(content.replyMarkup
+              ? {
+                  replyMarkup: content.replyMarkup
+                }
+              : {})
+          })
+          if (sent?.telegramMessageId) {
+            deliveredMessage = {
+              chatId: chat.telegramChatId,
+              threadId: reminderTopic?.telegramThreadId ?? null,
+              messageId: sent.telegramMessageId
+            }
           }
         }
+        return deliveredMessage
       }
 
-      if (dashboard && deliveredMessage && options.livePaymentCardService) {
-        await options.livePaymentCardService.register({
+      // The picture goes straight to the reminders topic: the audit feed only sends text.
+      // A failed send throws, and the caller falls back to the text reminder.
+      const deliverPhoto = async (
+        content: BillPhotoContent,
+        sendTopicPhoto: NonNullable<typeof options.sendTopicPhoto>
+      ): Promise<DeliveredReminder> => {
+        const threadId = reminderTopic?.telegramThreadId ?? null
+        const sent = await sendTopicPhoto({
           householdId: dispatch.householdId,
-          kind: dispatch.kind === 'utilities' ? 'utilities' : 'rent',
-          period,
-          surface: 'reminder',
-          locale: chat.defaultLocale,
-          telegramChatId: deliveredMessage.chatId,
-          telegramThreadId: deliveredMessage.threadId,
-          telegramMessageId: deliveredMessage.messageId
+          chatId: chat.telegramChatId,
+          threadId,
+          photo: content.photo,
+          caption: content.caption,
+          parseMode: content.parseMode,
+          ...(content.replyMarkup ? { replyMarkup: content.replyMarkup } : {})
         })
+        return { chatId: chat.telegramChatId, threadId, messageId: sent.telegramMessageId }
+      }
+
+      // A picture Telegram refuses must not hold the reminder back: send the text.
+      let deliveredAsPhoto = false
+      let deliveredMessage: DeliveredReminder | undefined
+      if (photo && options.sendTopicPhoto) {
+        try {
+          deliveredMessage = await deliverPhoto(photo, options.sendTopicPhoto)
+          deliveredAsPhoto = true
+        } catch (error) {
+          options.logger?.warn(
+            { event: 'scheduler.reminder_photo_failed', dispatchId, error },
+            'Could not send the reminder picture; sending text instead'
+          )
+        }
+      }
+      if (!deliveredAsPhoto) {
+        deliveredMessage = await deliverText()
+      }
+
+      // The reminder is out: from here a failure must not release the dispatch, or the
+      // next tick would send it again.
+      if (dashboard && deliveredMessage && options.livePaymentCardService) {
+        try {
+          await options.livePaymentCardService.register({
+            householdId: dispatch.householdId,
+            kind: dispatch.kind === 'utilities' ? 'utilities' : 'rent',
+            period,
+            // Refresh redraws a photo card as a picture; a text edit would fail on it.
+            surface: deliveredAsPhoto ? 'reminder-photo' : 'reminder',
+            locale: chat.defaultLocale,
+            telegramChatId: deliveredMessage.chatId,
+            telegramThreadId: deliveredMessage.threadId,
+            telegramMessageId: deliveredMessage.messageId
+          })
+        } catch (error) {
+          options.logger?.error(
+            { event: 'scheduler.reminder_card_register_failed', dispatchId, error },
+            'Reminder sent, but its live card was not registered'
+          )
+        }
       }
 
       await options.scheduledDispatchService.markDispatchSent(dispatch.id, currentNow)

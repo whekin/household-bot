@@ -56,7 +56,8 @@ async function safeEditCallbackMessage(
   content: PaymentReminderMessageContent,
   logger?: Logger
 ): Promise<void> {
-  // A /bill photo card is redrawn, picture and all, by the live card refresh.
+  // A photo card (/bill or the utilities reminder) is redrawn, picture and all, by the
+  // live card refresh; editing it as text would fail.
   const message = ctx.callbackQuery?.message
   if (message && 'photo' in message && message.photo) {
     return

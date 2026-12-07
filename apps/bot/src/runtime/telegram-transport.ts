@@ -1,10 +1,19 @@
-import type { Bot } from 'grammy'
+import { InputFile, type Bot } from 'grammy'
 
 export interface TelegramTopicMessageInput {
   chatId: string
   threadId: string | null
   text: string
   parseMode?: 'HTML'
+  replyMarkup?: unknown
+}
+
+export interface TelegramTopicPhotoInput {
+  chatId: string
+  threadId: string | null
+  photo: Uint8Array
+  caption: string
+  parseMode: 'HTML'
   replyMarkup?: unknown
 }
 
@@ -19,6 +28,7 @@ export interface TelegramDirectMessageInput {
 
 export interface TelegramTransport {
   sendTopicMessage(input: TelegramTopicMessageInput): Promise<TelegramTopicMessageResult>
+  sendTopicPhoto(input: TelegramTopicPhotoInput): Promise<TelegramTopicMessageResult>
   sendDirectMessage(input: TelegramDirectMessageInput): Promise<void>
 }
 
@@ -43,6 +53,24 @@ export function createTelegramTransport(bot: Bot): TelegramTransport {
             }
           : {})
       })
+
+      return {
+        telegramMessageId: String(message.message_id)
+      }
+    },
+
+    async sendTopicPhoto(input) {
+      const threadId = input.threadId ? Number(input.threadId) : undefined
+      const message = await bot.api.sendPhoto(
+        input.chatId,
+        new InputFile(input.photo, 'bill.png'),
+        {
+          caption: input.caption,
+          parse_mode: input.parseMode,
+          ...(threadId && Number.isInteger(threadId) ? { message_thread_id: threadId } : {}),
+          ...(input.replyMarkup ? { reply_markup: input.replyMarkup as never } : {})
+        }
+      )
 
       return {
         telegramMessageId: String(message.message_id)

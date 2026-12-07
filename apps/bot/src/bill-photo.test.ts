@@ -1,187 +1,19 @@
 import { describe, expect, test } from 'bun:test'
 
-import type { FinanceCommandService, FinanceDashboard } from '@household/application'
-import { Money, nowInstant } from '@household/domain'
+import type { FinanceCommandService } from '@household/application'
+import { nowInstant } from '@household/domain'
 import type { TelegramPaymentCardRecord } from '@household/ports'
+import type { InlineKeyboardMarkup } from 'grammy/types'
 
 import { renderBillImage } from './bill-image'
 import { buildBillImageView } from './bill-image-content'
 import { buildBillPhotoContent } from './bill-photo'
 import { createLivePaymentCardService } from './live-payment-cards'
-
-const gel = (major: string) => Money.fromMajor(major, 'GEL')
-const zero = Money.zero('GEL')
-
-type LedgerEntry = FinanceDashboard['ledger'][number]
-
-function purchase(input: {
-  id: string
-  title: string
-  amount: string
-  payer: string
-  // The other members' shares; the payer keeps the rest.
-  others: Record<string, string>
-  billingPeriod?: string
-  occurredAt: string
-}): LedgerEntry {
-  return {
-    id: input.id,
-    kind: 'purchase',
-    title: input.title,
-    memberId: input.payer,
-    payerMemberId: input.payer,
-    amount: gel(input.amount),
-    currency: 'GEL',
-    displayAmount: gel(input.amount),
-    displayCurrency: 'GEL',
-    fxRateMicros: null,
-    fxEffectiveDate: null,
-    actorDisplayName: null,
-    occurredAt: input.occurredAt,
-    paymentKind: null,
-    billingPeriod: input.billingPeriod ?? '2026-12',
-    originalShareByMember: Object.entries(input.others).map(([memberId, amount]) => ({
-      memberId,
-      amount: gel(amount)
-    }))
-  }
-}
-
-/**
- * Three members, 100 ₾ utilities share each. This bill's purchases: soap 30 ₾ by C
- * split three ways, a shower head 14 ₾ by C with B, Georgian-titled soap 9 ₾ by A split
- * three ways. A carries −1 from before and C +1. C has paid already.
- */
-function dashboard(
-  overrides: { policy?: FinanceDashboard['paymentBalanceAdjustmentPolicy'] } = {}
-) {
-  const summary = (memberId: string, displayName: string, fair: string, paid = false) => ({
-    memberId,
-    displayName,
-    fairShare: gel(fair),
-    vendorPaid: paid ? gel(fair) : zero,
-    assignedThisCycle: paid ? zero : gel(fair),
-    projectedDeltaAfterPlan: zero
-  })
-  const member = (memberId: string, displayName: string, offset: string) =>
-    ({
-      memberId,
-      displayName,
-      utilityShare: gel('100'),
-      purchaseOffset: gel(offset)
-    }) as FinanceDashboard['members'][number]
-
-  return {
-    period: '2026-12',
-    currency: 'GEL',
-    paymentBalanceAdjustmentPolicy: overrides.policy ?? 'utilities',
-    billingStage: 'utilities',
-    utilityBillingPlan: {
-      id: 'plan-1',
-      version: 1,
-      status: 'active',
-      dueDate: '2026-12-05',
-      updatedFromVersion: null,
-      reason: null,
-      categories: [
-        {
-          utilityBillId: 'gas',
-          billName: 'Gas',
-          billTotal: gel('300'),
-          assignedAmount: gel('223'),
-          remainingAmount: gel('223'),
-          assignedMemberId: 'a',
-          assignedDisplayName: 'Алиса',
-          paidAmount: zero,
-          isFullAssignment: false,
-          splitGroupId: null
-        }
-      ],
-      memberSummaries: [
-        summary('a', 'Алиса', '103'),
-        summary('b', 'Борис', '120'),
-        summary('c', 'Вера', '77', true)
-      ]
-    },
-    members: [member('a', 'Алиса', '3'), member('b', 'Борис', '20'), member('c', 'Вера', '-23')],
-    paymentPeriods: [
-      {
-        period: '2026-12',
-        utilityTotal: gel('300'),
-        hasOverdueBalance: false,
-        isCurrentPeriod: true,
-        kinds: [
-          {
-            kind: 'utilities',
-            totalDue: gel('300'),
-            totalPaid: gel('77'),
-            totalRemaining: gel('223'),
-            unresolvedMembers: [
-              {
-                memberId: 'a',
-                displayName: 'Алиса',
-                suggestedAmount: gel('103'),
-                baseDue: gel('103'),
-                paid: zero,
-                remaining: gel('103'),
-                effectivelySettled: false
-              },
-              {
-                memberId: 'b',
-                displayName: 'Борис',
-                suggestedAmount: gel('120'),
-                baseDue: gel('120'),
-                paid: zero,
-                remaining: gel('120'),
-                effectivelySettled: false
-              }
-            ]
-          }
-        ]
-      }
-    ],
-    ledger: [
-      purchase({
-        id: 'p1',
-        title: 'Мыло',
-        amount: '30',
-        payer: 'c',
-        others: { a: '10', b: '10' },
-        occurredAt: '2026-11-03T10:00:00Z'
-      }),
-      purchase({
-        id: 'p2',
-        title: 'Насадка на душ',
-        amount: '14',
-        payer: 'c',
-        others: { b: '7' },
-        occurredAt: '2026-11-04T10:00:00Z'
-      }),
-      purchase({
-        id: 'p3',
-        title: 'საპონი',
-        amount: '9',
-        payer: 'a',
-        others: { b: '3', c: '3' },
-        occurredAt: '2026-11-05T10:00:00Z'
-      }),
-      // Recorded after the bill closed: it waits for January.
-      purchase({
-        id: 'p4',
-        title: 'Лампочка',
-        amount: '8',
-        payer: 'b',
-        others: { a: '2.67', c: '2.66' },
-        billingPeriod: '2027-01',
-        occurredAt: '2026-12-02T10:00:00Z'
-      })
-    ]
-  } as unknown as FinanceDashboard
-}
+import { gel, utilitiesDashboard } from './utilities-dashboard.test-fixture'
 
 describe('bill picture', () => {
   test('adds every member up: share, this bill’s purchases and the carry give the amount', () => {
-    const view = buildBillImageView({ dashboard: dashboard(), locale: 'ru' })!
+    const view = buildBillImageView({ dashboard: utilitiesDashboard(), locale: 'ru' })!
 
     expect(view.columns).toEqual({ purchases: true, carry: true })
     expect(
@@ -202,7 +34,10 @@ describe('bill picture', () => {
   })
 
   test('lists only this bill’s purchases, equal splits apart from the rest', () => {
-    const purchases = buildBillImageView({ dashboard: dashboard(), locale: 'ru' })!.purchases!
+    const purchases = buildBillImageView({
+      dashboard: utilitiesDashboard(),
+      locale: 'ru'
+    })!.purchases!
 
     expect(purchases.count).toBe(3)
     expect(purchases.totalMinor).toBe(5300n)
@@ -227,7 +62,7 @@ describe('bill picture', () => {
   })
 
   test('explains a row whose columns do not add up to the amount', () => {
-    const source = dashboard()
+    const source = utilitiesDashboard()
     // The plan handed Алиса a whole bill: 2 ₾ more than her target.
     const plan = source.utilityBillingPlan!
     const summaries = plan.memberSummaries.map((summary) =>
@@ -245,7 +80,10 @@ describe('bill picture', () => {
   })
 
   test('leaves purchases out when they settle outside utilities', () => {
-    const view = buildBillImageView({ dashboard: dashboard({ policy: 'separate' }), locale: 'ru' })!
+    const view = buildBillImageView({
+      dashboard: utilitiesDashboard({ policy: 'separate' }),
+      locale: 'ru'
+    })!
 
     expect(view.columns).toEqual({ purchases: false, carry: false })
     expect(view.purchases).toBeNull()
@@ -254,7 +92,7 @@ describe('bill picture', () => {
   test('draws Cyrillic, Georgian titles and the lari sign without missing glyphs', async () => {
     const missing: string[] = []
     const png = await renderBillImage(
-      buildBillImageView({ dashboard: dashboard(), locale: 'ru' })!,
+      buildBillImageView({ dashboard: utilitiesDashboard(), locale: 'ru' })!,
       {
         onMissingGlyphs: (segments) => missing.push(...segments)
       }
@@ -270,7 +108,7 @@ describe('bill photo caption', () => {
     const photo = (await buildBillPhotoContent({
       locale: 'ru',
       period: '2026-12',
-      dashboard: dashboard(),
+      dashboard: utilitiesDashboard(),
       botUsername: 'household_bot'
     }))!
 
@@ -283,7 +121,7 @@ describe('bill photo caption', () => {
   }, 30_000)
 
   test('drops the per-bill lines when the caption would not fit', async () => {
-    const source = dashboard()
+    const source = utilitiesDashboard()
     const plan = source.utilityBillingPlan!
     const categories = Array.from({ length: 40 }, (_, index) => ({
       ...plan.categories[0]!,
@@ -301,31 +139,45 @@ describe('bill photo caption', () => {
   }, 30_000)
 })
 
-describe('live /bill photo card', () => {
-  test('is redrawn as a picture, not edited as text', async () => {
-    const card: TelegramPaymentCardRecord = {
+describe('live photo cards', () => {
+  function photoCard(
+    surface: TelegramPaymentCardRecord['surface'],
+    telegramMessageId: string
+  ): TelegramPaymentCardRecord {
+    return {
       householdId: 'household-1',
       kind: 'utilities',
       period: '2026-12',
-      surface: 'bill-photo',
+      surface,
       locale: 'ru',
       telegramChatId: '-1001',
       telegramThreadId: '10',
-      telegramMessageId: '55',
+      telegramMessageId,
       createdAt: nowInstant(),
       updatedAt: nowInstant()
     }
-    const photos: Array<{ messageId: string; caption: string; photo: Uint8Array }> = []
+  }
+
+  test('are redrawn as pictures, not edited as text', async () => {
+    const cards = [photoCard('bill-photo', '55'), photoCard('reminder-photo', '56')]
+    const photos: Array<{
+      messageId: string
+      caption: string
+      photo: Uint8Array
+      replyMarkup?: InlineKeyboardMarkup
+    }> = []
     const texts: string[] = []
     const service = createLivePaymentCardService({
       repository: {
-        findPaymentCard: async () => card,
+        findPaymentCard: async () => null,
         upsertPaymentCard: async () => {},
-        listPaymentCards: async () => [card],
+        listPaymentCards: async () => cards,
         deletePaymentCard: async () => {}
       },
       financeServiceForHousehold: () =>
-        ({ generateDashboard: async () => dashboard() }) as unknown as FinanceCommandService,
+        ({
+          generateDashboard: async () => utilitiesDashboard()
+        }) as unknown as FinanceCommandService,
       editMessage: async (input) => {
         texts.push(input.text)
       },
@@ -340,11 +192,22 @@ describe('live /bill photo card', () => {
       period: '2026-12'
     })
 
-    expect(current).toEqual(['55'])
+    expect(current).toEqual(['55', '56'])
     expect(texts).toEqual([])
-    expect(photos).toHaveLength(1)
-    expect(photos[0]!.messageId).toBe('55')
+    expect(photos.map((photo) => photo.messageId)).toEqual(['55', '56'])
     expect(photos[0]!.caption).toContain('Коммуналка за декабрь')
     expect(photos[0]!.photo.byteLength).toBeGreaterThan(1000)
+    // The reminder keeps the hint that brings bill screenshots in as replies.
+    expect(photos[1]!.caption).toBe(photos[0]!.caption)
+    expect(photos[1]!.caption).toContain('Счета можно внести ответом на это сообщение')
+
+    // /bill keeps its switch row after the redraw; the reminder never had one.
+    const billRows = photos[0]!.replyMarkup!.inline_keyboard
+    const reminderRows = photos[1]!.replyMarkup!.inline_keyboard
+    expect(billRows.slice(0, -1)).toEqual(reminderRows)
+    expect(billRows.at(-1)).toEqual([
+      { text: 'Мой счёт', callback_data: 'bill:view:mine' },
+      { text: 'Подробнее', callback_data: 'bill:view:full' }
+    ])
   }, 30_000)
 })

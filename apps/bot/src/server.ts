@@ -15,6 +15,12 @@ export interface BotWebhookServerOptions {
         handler: (request: Request) => Promise<Response>
       }
     | undefined
+  miniAppBalanceStatement?:
+    | {
+        path?: string
+        handler: (request: Request) => Promise<Response>
+      }
+    | undefined
   miniAppUpdateNotification?:
     | {
         path?: string
@@ -277,6 +283,8 @@ export function createBotWebhookServer(options: BotWebhookServerOptions): {
     : `/${options.webhookPath}`
   const miniAppAuthPath = options.miniAppAuth?.path ?? '/api/miniapp/session'
   const miniAppDashboardPath = options.miniAppDashboard?.path ?? '/api/miniapp/dashboard'
+  const miniAppBalanceStatementPath =
+    options.miniAppBalanceStatement?.path ?? '/api/miniapp/balance-statement'
   const miniAppUpdateNotificationPath =
     options.miniAppUpdateNotification?.path ?? '/api/miniapp/notifications/update'
   const miniAppCancelNotificationPath =
@@ -371,6 +379,10 @@ export function createBotWebhookServer(options: BotWebhookServerOptions): {
 
       if (options.miniAppDashboard && url.pathname === miniAppDashboardPath) {
         return await options.miniAppDashboard.handler(request)
+      }
+
+      if (options.miniAppBalanceStatement && url.pathname === miniAppBalanceStatementPath) {
+        return await options.miniAppBalanceStatement.handler(request)
       }
 
       if (options.miniAppUpdateNotification && url.pathname === miniAppUpdateNotificationPath) {

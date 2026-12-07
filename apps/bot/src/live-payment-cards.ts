@@ -9,6 +9,7 @@ import type {
 import type { InlineKeyboardMarkup } from 'grammy/types'
 
 import { buildBillPhotoContent } from './bill-photo'
+import { billViewRow } from './bill-view-row'
 import { buildPaymentInstructionContent } from './payment-instruction-content'
 import { buildScheduledPaymentReminderContent } from './payment-reminder-content'
 
@@ -43,7 +44,7 @@ export function createLivePaymentCardService(options: {
     parseMode: 'HTML'
     replyMarkup?: InlineKeyboardMarkup
   }) => Promise<void>
-  /** Swaps the picture and caption of a /bill photo card. */
+  /** Swaps the picture and caption of a photo card (/bill or the scheduled reminder). */
   editPhoto?: (input: {
     chatId: string
     messageId: string
@@ -96,10 +97,24 @@ export function createLivePaymentCardService(options: {
         }
         return photo
       }
+      // /bill cards carry the switch row under the content. Only the household view is
+      // registered as a live card, so the row is always its [mine, details] variant.
+      const withBillViewRow = (
+        card: (typeof cards)[number],
+        replyMarkup: InlineKeyboardMarkup | undefined
+      ): InlineKeyboardMarkup | undefined =>
+        card.surface === 'bill' || card.surface === 'bill-photo'
+          ? {
+              inline_keyboard: [
+                ...(replyMarkup?.inline_keyboard ?? []),
+                billViewRow(card.locale, 'household')
+              ]
+            }
+          : replyMarkup
       await Promise.all(
         cards.map(async (card) => {
           try {
-            if (card.surface === 'bill-photo') {
+            if (card.surface === 'bill-photo' || card.surface === 'reminder-photo') {
               const photo = await photoFor(card.locale)
               if (!photo || !options.editPhoto) {
                 options.logger?.warn(
@@ -109,17 +124,18 @@ export function createLivePaymentCardService(options: {
                     period: card.period,
                     telegramMessageId: card.telegramMessageId
                   },
-                  'Could not redraw a /bill photo card'
+                  'Could not redraw a photo payment card'
                 )
                 return
               }
+              const replyMarkup = withBillViewRow(card, photo.replyMarkup)
               await options.editPhoto({
                 chatId: card.telegramChatId,
                 messageId: card.telegramMessageId,
                 photo: photo.photo,
                 caption: photo.caption,
                 parseMode: photo.parseMode,
-                ...(photo.replyMarkup ? { replyMarkup: photo.replyMarkup } : {})
+                ...(replyMarkup ? { replyMarkup } : {})
               })
             } else {
               const buildContent =
@@ -136,12 +152,13 @@ export function createLivePaymentCardService(options: {
                 ...(options.botUsername ? { botUsername: options.botUsername } : {}),
                 ...(options.miniAppUrl ? { miniAppUrl: options.miniAppUrl } : {})
               })
+              const replyMarkup = withBillViewRow(card, content.replyMarkup)
               await options.editMessage({
                 chatId: card.telegramChatId,
                 messageId: card.telegramMessageId,
                 text: content.text,
                 parseMode: content.parseMode,
-                ...(content.replyMarkup ? { replyMarkup: content.replyMarkup } : {})
+                ...(replyMarkup ? { replyMarkup } : {})
               })
             }
             current.push(card.telegramMessageId)
