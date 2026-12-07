@@ -16,10 +16,12 @@ import type {
   SettlementSnapshotRecord
 } from '@household/ports'
 
+import { buildBalanceStatement } from './balance-statement'
 import {
   createFinanceCommandService,
   expectedOpenCyclePeriod,
-  type FinanceCommandService
+  type FinanceCommandService,
+  type FinanceDashboard
 } from './finance-command-service'
 import { createPaymentConfirmationService } from './payment-confirmation-service'
 
@@ -1017,14 +1019,51 @@ function exposePaymentWrites(repository: FinanceRepositoryStub): void {
     repository.paymentRecords.find((p) => p.id === id) ?? get(id)
 }
 
+/**
+ * Every member's balance movements must add up to their purchase offset, and the
+ * statement built from them must end there: the /bill picture and the mini app
+ * statement both rely on it. Checked on every dashboard the tests build.
+ */
+function expectMovementsAddUp(dashboard: FinanceDashboard | null) {
+  if (!dashboard) return
+  const movements = dashboard.balanceMovements ?? []
+  const statement = buildBalanceStatement(dashboard)
+  for (const member of dashboard.members) {
+    const sum = movements
+      .filter((movement) => movement.memberId === member.memberId)
+      .reduce((total, movement) => total + movement.amountMinor, 0n)
+    expect({ member: member.memberId, sum }).toEqual({
+      member: member.memberId,
+      sum: member.purchaseOffset.amountMinor
+    })
+    const statementMember = statement.members.find((line) => line.memberId === member.memberId)
+    expect(statementMember?.balanceMinor).toBe(member.purchaseOffset.amountMinor)
+  }
+}
+
 function createService(repository: FinanceRepositoryStub) {
   financeRepositories.set(repository.householdId, repository)
 
-  return createFinanceCommandService({
+  const service = createFinanceCommandService({
     householdId: repository.householdId,
     repository,
     householdConfigurationRepository,
     exchangeRateProvider
+  })
+  return new Proxy(service, {
+    get(target, property, receiver) {
+      const value = Reflect.get(target, property, receiver)
+      if (property !== 'generateDashboard' && property !== 'ensureDashboardMaterialized') {
+        return value
+      }
+      return async (...args: unknown[]) => {
+        const dashboard = await (
+          value as (...input: unknown[]) => Promise<FinanceDashboard | null>
+        )(...args)
+        expectMovementsAddUp(dashboard)
+        return dashboard
+      }
+    }
   })
 }
 
@@ -7973,6 +8012,53 @@ test('a purchase recorded after the bill closed waits for the next one, unless a
   const back = await service.setPurchaseBill({ purchaseId: 'after-close', intoOpenBill: false })
   expect(back.status === 'moved' && back.billingPeriod).toBe('2026-05')
   expect((await read()).offsets).toEqual({ alice: -500n, bob: 500n })
+})
+
+test('a payment never funds a purchase that waits for a later bill', async () => {
+  const repository = new FinanceRepositoryStub()
+  exposePaymentWrites(repository)
+  repository.members = [
+    { id: 'alice', telegramUserId: '1', displayName: 'Alice', rentShareWeight: 1, isAdmin: true },
+    { id: 'bob', telegramUserId: '2', displayName: 'Bob', rentShareWeight: 1, isAdmin: false }
+  ]
+  repository.openCycleRecord = { id: 'cycle-2026-04', period: '2026-04', currency: 'GEL' }
+  repository.cycles = [repository.openCycleRecord]
+  // Purchases settle through rent: no utilities plan stands between the payment and
+  // the purchases, only the bill each purchase belongs to.
+  repository.billingSettingsOverride = { paymentBalanceAdjustmentPolicy: 'rent' }
+  repository.rentRule = { amountMinor: 10000n, currency: 'GEL' }
+  repository.utilityBills = []
+  const purchase = (id: string, billingPeriod: string, recordedAt: string) => ({
+    id,
+    cycleId: 'cycle-2026-04',
+    cyclePeriod: '2026-04',
+    payerMemberId: 'alice',
+    amountMinor: 3000n,
+    currency: 'GEL' as const,
+    description: id,
+    occurredAt: instantFromIso(recordedAt),
+    recordedAt: instantFromIso(recordedAt),
+    billingPeriod,
+    billingPeriodOverride: null,
+    splitMode: 'custom_amounts' as const,
+    participants: [
+      { memberId: 'alice', included: true, shareAmountMinor: 1500n },
+      { memberId: 'bob', included: true, shareAmountMinor: 1500n }
+    ]
+  })
+  repository.purchases = [
+    purchase('in-this-bill', '2026-04', '2026-03-20T11:00:00.000Z'),
+    // Recorded after April's bill closed: it belongs to May.
+    purchase('waits-for-may', '2026-05', '2026-04-10T11:00:00.000Z')
+  ]
+
+  const service = createService(repository)
+  // Far more than Bob's April rent and purchase share: the extra must not reach May's
+  // purchase before May's bill opens.
+  await service.addPayment('bob', 'rent', '200.00', 'GEL', '2026-04')
+
+  const allocations = repository.lastReplacedPaymentPurchaseAllocations?.allocations ?? []
+  expect(allocations.map((allocation) => allocation.purchaseId)).toEqual(['in-this-bill'])
 })
 
 test('a transfer counted now is not netted away by a purchase that waits for a later bill', async () => {

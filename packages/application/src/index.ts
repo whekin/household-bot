@@ -27,6 +27,7 @@ export {
 } from './anonymous-feedback-service'
 export {
   createFinanceCommandService,
+  type FinanceBalanceMovement,
   type FinanceBillingAuditExport,
   type FinanceClosePaymentPeriodResult,
   type FinanceCommandService,
@@ -34,6 +35,14 @@ export {
   type FinanceDashboardPaymentKindSummary,
   type FinanceUtilityBillPaymentDetails
 } from './finance-command-service'
+export { findBalanceInconsistencies, type BalanceInconsistency } from './balance-invariants'
+export {
+  buildBalanceStatement,
+  type FinanceBalanceStatement,
+  type FinanceBalanceStatementItem,
+  type FinanceBalanceStatementMember,
+  type FinanceBalanceStatementMonth
+} from './balance-statement'
 export {
   computeUtilityBillingPlan,
   materializeUtilityBillingPlanRecord,

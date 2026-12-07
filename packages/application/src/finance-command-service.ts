@@ -426,6 +426,36 @@ export interface FinanceDashboard {
   members: readonly FinanceDashboardMemberLine[]
   paymentPeriods?: readonly FinanceDashboardPaymentPeriodSummary[]
   ledger: readonly FinanceDashboardLedgerEntry[]
+  /** What each member's purchase balance is made of; see FinanceBalanceMovement. */
+  balanceMovements?: readonly FinanceBalanceMovement[]
+}
+
+/**
+ * One change to a member's purchase balance, in the sign of `purchaseOffset`: plus
+ * raises what they pay, minus lowers it. A member's movements add up to their
+ * current `purchaseOffset`; the household's statement is built from them.
+ */
+export interface FinanceBalanceMovement {
+  memberId: string
+  /** The bill (YYYY-MM) the movement belongs to. */
+  period: string
+  /**
+   * purchase / transfer: a share in someone else's purchase (+) or what others owe
+   * the payer (−). settled_outside: a purchase share paid back outside the bot.
+   * month_settled: a closed month's payment against the member's own base share.
+   */
+  kind: 'purchase' | 'transfer' | 'settled_outside' | 'month_settled'
+  sourceId: string | null
+  title: string | null
+  /** When it happened, if not the purchase's own date (an outside repayment). */
+  occurredAt?: string
+  amountMinor: bigint
+  month?: {
+    kind: FinancePaymentKind
+    shareMinor: bigint
+    paidMinor: bigint
+    remainingMinor: bigint
+  }
 }
 
 export interface FinanceCycleHistoryMember {
@@ -2823,13 +2853,30 @@ async function frozenCycleBaseLines(input: {
   }))
 }
 
-async function pastCycleSurplusByMemberId(input: {
+/**
+ * What one member owed and paid in a closed month for the kind that carries purchase
+ * balances. `surplusMinor` (paid + still owed − own base share) is what that month
+ * moved their purchase balance by: paying a target raised by purchases settles them.
+ */
+interface PastCycleSettlement {
+  period: string
+  memberId: string
+  kind: FinancePaymentKind
+  shareMinor: bigint
+  paidMinor: bigint
+  remainingMinor: bigint
+  surplusMinor: bigint
+}
+
+async function pastCycleSettlements(input: {
   dependencies: FinanceCommandServiceDependencies
   currentCycle: FinanceCycleRecord
   members: readonly HouseholdMemberRecord[]
   memberPresenceDays: readonly HouseholdMemberPresenceDaysRecord[]
   settings: HouseholdBillingSettingsRecord
-}): Promise<ReadonlyMap<string, bigint>> {
+}): Promise<readonly PastCycleSettlement[]> {
+  const policy = resolvedPaymentBalanceAdjustmentPolicy(input.settings)
+  if (policy !== 'rent' && policy !== 'utilities') return []
   const cycles = (await input.dependencies.repository.listCycles()).filter(
     (cycle) => cycle.period.localeCompare(input.currentCycle.period) < 0
   )
@@ -2859,14 +2906,14 @@ async function pastCycleSurplusByMemberId(input: {
           paymentRecords
         }),
         utilityPlans,
-        vendorFacts
+        vendorFacts,
+        period: cycle.period
       }
     })
   )
 
-  const policy = resolvedPaymentBalanceAdjustmentPolicy(input.settings)
-  const surplusByMemberId = new Map<string, bigint>()
-  for (const { baseLines, utilityPlans, vendorFacts } of cycleReads) {
+  const settlements: PastCycleSettlement[] = []
+  for (const { baseLines, utilityPlans, vendorFacts, period } of cycleReads) {
     const plan = currentUtilityBillingPlanRecord(utilityPlans)
     const computedPlan = plan ? materializeUtilityBillingPlanRecord(plan) : null
     const plannedSummaries =
@@ -2918,20 +2965,23 @@ async function pastCycleSurplusByMemberId(input: {
 
       // Only the kind that carries purchase balances counts. The other one is paid
       // as is, and its rounding (rent is rounded to whole lari) is nobody's debt.
-      const surplusMinor =
+      const [shareMinor, paidMinor, remainingMinor] =
         policy === 'rent'
-          ? rentPaidMinor + rentRemainingMinor - line.rentShare.amountMinor
-          : policy === 'utilities'
-            ? utilityPaidMinor + utilityRemainingMinor - line.utilityShare.amountMinor
-            : 0n
-      surplusByMemberId.set(
-        line.memberId,
-        (surplusByMemberId.get(line.memberId) ?? 0n) + surplusMinor
-      )
+          ? [line.rentShare.amountMinor, rentPaidMinor, rentRemainingMinor]
+          : [line.utilityShare.amountMinor, utilityPaidMinor, utilityRemainingMinor]
+      settlements.push({
+        period,
+        memberId: line.memberId,
+        kind: policy,
+        shareMinor,
+        paidMinor,
+        remainingMinor,
+        surplusMinor: paidMinor + remainingMinor - shareMinor
+      })
     }
   }
 
-  return surplusByMemberId
+  return settlements
 }
 
 async function computeMemberOverduePayments(input: {
@@ -3682,40 +3732,93 @@ async function buildFinanceDashboardOnce(
   // marks: what they bought for others minus their own shares, plus what they paid
   // into past months beyond their own rent and utilities. Marks drift (a payment that
   // clears the payer's debts gross never nets what the payer was owed), money does not.
-  const balanceCarriedInByMemberId = new Map<string, bigint>(
-    await pastCycleSurplusByMemberId({
-      dependencies,
-      currentCycle: cycle,
-      members,
-      memberPresenceDays,
-      settings
+  const balanceMovements: FinanceBalanceMovement[] = []
+  const move = (movement: FinanceBalanceMovement) => {
+    // A month paid exactly at the share still shows on the statement.
+    if (movement.amountMinor !== 0n || movement.kind === 'month_settled') {
+      balanceMovements.push(movement)
+    }
+  }
+  for (const past of await pastCycleSettlements({
+    dependencies,
+    currentCycle: cycle,
+    members,
+    memberPresenceDays,
+    settings
+  })) {
+    move({
+      memberId: past.memberId,
+      period: past.period,
+      kind: 'month_settled',
+      sourceId: null,
+      title: null,
+      amountMinor: -past.surplusMinor,
+      month: {
+        kind: past.kind,
+        shareMinor: past.shareMinor,
+        paidMinor: past.paidMinor,
+        remainingMinor: past.remainingMinor
+      }
     })
-  )
-  const carry = (memberId: string, amountMinor: bigint) =>
-    balanceCarriedInByMemberId.set(
-      memberId,
-      (balanceCarriedInByMemberId.get(memberId) ?? 0n) + amountMinor
-    )
+  }
   const payerByPurchaseId = new Map<string, string>()
+  const purchaseById = new Map<string, SettlementReceivable>()
   for (const { purchase, shareByMemberId } of purchaseHistory) {
     payerByPurchaseId.set(purchase.id, purchase.payerMemberId)
+    purchaseById.set(purchase.id, purchase)
     if (laterBillPurchaseIds.has(purchase.id)) continue
+    const kind = purchase.sourceKind === 'transfer' ? 'transfer' : 'purchase'
+    const period = billingPeriodOf(purchase)
     for (const [memberId, share] of shareByMemberId) {
       if (memberId === purchase.payerMemberId) continue
-      carry(memberId, -share.amountMinor)
-      carry(purchase.payerMemberId, share.amountMinor)
+      const common = {
+        period,
+        kind,
+        sourceId: purchase.id,
+        title: purchase.description ?? null
+      } as const
+      move({ ...common, memberId, amountMinor: share.amountMinor })
+      move({ ...common, memberId: purchase.payerMemberId, amountMinor: -share.amountMinor })
     }
   }
   // A manual resolution is money that changed hands outside the bot.
   for (const allocation of paymentPurchaseAllocations) {
     if (allocation.resolutionMethod !== 'manual') continue
-    if (Temporal.Instant.compare(allocation.recordedAt, end) >= 0) continue
+    const { recordedAt, purchaseId, memberId, amountMinor } = allocation
+    if (Temporal.Instant.compare(recordedAt, end) >= 0) continue
     // Counted with its purchase, once that purchase reaches a bill.
-    if (laterBillPurchaseIds.has(allocation.purchaseId)) continue
-    const payerMemberId = payerByPurchaseId.get(allocation.purchaseId)
-    if (!payerMemberId || payerMemberId === allocation.memberId) continue
-    carry(allocation.memberId, allocation.amountMinor)
-    carry(payerMemberId, -allocation.amountMinor)
+    if (laterBillPurchaseIds.has(purchaseId)) continue
+    const payerMemberId = payerByPurchaseId.get(purchaseId)
+    if (!payerMemberId || payerMemberId === memberId) continue
+    const local = recordedAt.toZonedDateTimeISO(settings.timezone)
+    const recordedIn = BillingPeriod.from(local.year, local.month).toString()
+    // Never before its purchase's bill: a repayment made in advance is counted when the
+    // purchase is, so an earlier month's statement does not change after the fact.
+    const purchase = purchaseById.get(purchaseId)
+    const purchaseBill = purchase ? billingPeriodOf(purchase) : recordedIn
+    const effective = recordedIn > purchaseBill ? recordedIn : purchaseBill
+    const common = {
+      period: effective > cycle.period ? cycle.period : effective,
+      kind: 'settled_outside',
+      sourceId: purchaseId,
+      title: purchase?.description ?? null,
+      occurredAt: recordedAt.toString()
+    } as const
+    move({ ...common, memberId, amountMinor: -amountMinor })
+    move({ ...common, memberId: payerMemberId, amountMinor })
+  }
+
+  // Each member's balance is counted from money, not from per-purchase "settled"
+  // marks: their shares in others' purchases minus what they bought for others, less
+  // what they paid into past months beyond their own rent and utilities. Marks drift
+  // (a payment that clears the payer's debts gross never nets what the payer was owed),
+  // money does not. The settlement takes the opposite sign: a balance carried in.
+  const balanceCarriedInByMemberId = new Map<string, bigint>()
+  for (const movement of balanceMovements) {
+    balanceCarriedInByMemberId.set(
+      movement.memberId,
+      (balanceCarriedInByMemberId.get(movement.memberId) ?? 0n) - movement.amountMinor
+    )
   }
 
   const utilities = convertedUtilityBills.reduce(
@@ -4074,7 +4177,8 @@ async function buildFinanceDashboardOnce(
     rentBillingState,
     members: dashboardMembers,
     paymentPeriods,
-    ledger
+    ledger,
+    balanceMovements
   }
 
   if (isOpenCycle || options.freezeCycle) {
