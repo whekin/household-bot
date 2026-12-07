@@ -14,6 +14,8 @@ export interface UtilityContribution {
   note: string | null
   /** How much each other member's amount goes down; adds up to amountMinor. */
   shares: readonly { memberId: string; amountMinor: bigint }[]
+  /** The bill payment it came out of (what was paid beyond one's share), if any. */
+  vendorPaymentFactId?: string | null
   createdAt: string
 }
 

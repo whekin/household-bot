@@ -1,4 +1,5 @@
 import {
+  BillPaymentError,
   ChipInError,
   ContributionError,
   RepaymentError,
@@ -883,6 +884,9 @@ async function readUtilityVendorPaymentPayload(request: Request): Promise<{
   amountMajor?: string
   currency?: string
   period?: string
+  requestId: string
+  beyondShare?: 'gift' | 'refund'
+  expectedBeyondMinor: bigint
 }> {
   const parsed = await parseJsonBody<{
     initData?: string
@@ -891,7 +895,20 @@ async function readUtilityVendorPaymentPayload(request: Request): Promise<{
     amountMajor?: string
     currency?: string
     period?: string
+    requestId?: string
+    beyondShare?: string
+    expectedBeyondMinor?: string
   }>(request)
+  // The mini app always says which attempt this is and what it showed as beyond the
+  // payer's share: without them a change of plan, or the rest, would pass unasked.
+  const requestId = parsed.requestId?.trim()
+  if (!requestId || !UUID.test(requestId)) throw new BillPaymentError('Invalid request', 'invalid')
+  const beyondShare = parsed.beyondShare?.trim()
+  if (beyondShare && beyondShare !== 'gift' && beyondShare !== 'refund')
+    throw new BillPaymentError('Invalid choice', 'invalid')
+  const expectedBeyond = parsed.expectedBeyondMinor?.trim()
+  if (!expectedBeyond || !/^\d{1,18}$/.test(expectedBeyond))
+    throw new BillPaymentError('Invalid amount', 'invalid')
   const initData = parsed.initData?.trim()
   const utilityBillId = parsed.utilityBillId?.trim()
   if (!initData) {
@@ -909,8 +926,22 @@ async function readUtilityVendorPaymentPayload(request: Request): Promise<{
     ...(parsed.currency?.trim() ? { currency: parsed.currency.trim() } : {}),
     ...(parsed.period?.trim()
       ? { period: BillingPeriod.fromString(parsed.period.trim()).toString() }
-      : {})
+      : {}),
+    requestId,
+    ...(beyondShare ? { beyondShare: beyondShare as 'gift' | 'refund' } : {}),
+    expectedBeyondMinor: BigInt(expectedBeyond)
   }
+}
+
+/** A bill payment refused for a reason the screen explains: its code goes back with it. */
+function billPaymentErrorResponse(error: unknown, origin: string | undefined): Response | null {
+  if (!(error instanceof BillPaymentError)) return null
+  const status = error.code === 'forbidden' ? 403 : error.code === 'closed' ? 409 : 400
+  return miniAppJsonResponse(
+    { ok: false, error: error.message, reason: error.code },
+    status,
+    origin
+  )
 }
 
 export function createMiniAppBillingCycleHandler(options: {
@@ -2771,7 +2802,7 @@ export function createMiniAppDeleteUtilityVendorPaymentHandler(options: {
       }
 
       try {
-        const auth = await authenticateAdminSession(
+        const auth = await authenticateMemberSession(
           request.clone() as Request,
           sessionService,
           origin
@@ -2782,7 +2813,11 @@ export function createMiniAppDeleteUtilityVendorPaymentHandler(options: {
 
         const payload = await readUtilityVendorPaymentDeletePayload(request)
         const service = options.financeServiceForHousehold(auth.member.householdId)
-        const deleted = await service.deleteUtilityVendorPaymentFact(payload.vendorPaymentId)
+        // Admins remove any mark; anyone else their own, while the month is open.
+        const deleted = await service.deleteUtilityVendorPaymentFact(payload.vendorPaymentId, {
+          memberId: auth.member.id,
+          isAdmin: auth.member.isAdmin
+        })
 
         if (!deleted) {
           return miniAppJsonResponse({ ok: false, error: 'Payment mark not found' }, 404, origin)
@@ -2802,7 +2837,10 @@ export function createMiniAppDeleteUtilityVendorPaymentHandler(options: {
 
         return miniAppJsonResponse({ ok: true, authorized: true }, 200, origin)
       } catch (error) {
-        return miniAppErrorResponse(error, origin, options.logger)
+        return (
+          billPaymentErrorResponse(error, origin) ??
+          miniAppErrorResponse(error, origin, options.logger)
+        )
       }
     }
   }
@@ -2857,10 +2895,14 @@ export function createMiniAppRecordUtilityVendorPaymentHandler(options: {
           actorMemberId: auth.member.id,
           ...(payload.amountMajor ? { amountArg: payload.amountMajor } : {}),
           ...(payload.currency ? { currencyArg: payload.currency } : {}),
-          ...(payload.period ? { periodArg: payload.period } : {})
+          ...(payload.period ? { periodArg: payload.period } : {}),
+          requestId: payload.requestId,
+          ...(payload.beyondShare ? { beyondShare: payload.beyondShare } : {}),
+          expectedBeyondMinor: payload.expectedBeyondMinor
         })
 
-        if (result) {
+        // A retry of a saved request wrote nothing new.
+        if (result && !result.replayed) {
           const cardRefresh =
             options.livePaymentCardService?.refresh({
               householdId: auth.member.householdId,
@@ -2882,15 +2924,32 @@ export function createMiniAppRecordUtilityVendorPaymentHandler(options: {
               currency: payload.currency ?? null,
               period: result.period,
               planVersion: result.plan?.version ?? null,
-              planStatus: result.plan?.status ?? null
+              planStatus: result.plan?.status ?? null,
+              giftMinor: result.giftMinor.toString()
             }
           })
 
           await cardRefresh
         }
-        return miniAppJsonResponse({ ok: true, authorized: true }, 200, origin)
+        return miniAppJsonResponse(
+          {
+            ok: true,
+            authorized: true,
+            ...(result
+              ? {
+                  beyondMinor: result.beyondMinor.toString(),
+                  giftMinor: result.giftMinor.toString()
+                }
+              : {})
+          },
+          200,
+          origin
+        )
       } catch (error) {
-        return miniAppErrorResponse(error, origin, options.logger)
+        return (
+          billPaymentErrorResponse(error, origin) ??
+          miniAppErrorResponse(error, origin, options.logger)
+        )
       }
     }
   }

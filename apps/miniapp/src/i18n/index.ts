@@ -1,4 +1,5 @@
 import * as activity from './activity'
+import * as billPayment from './bill-payment'
 import * as buys from './buys'
 import * as chipIn from './chip-in'
 import * as common from './common'
@@ -29,7 +30,8 @@ const en = {
   ...buys.en,
   ...statement.en,
   ...contribution.en,
-  ...chipIn.en
+  ...chipIn.en,
+  ...billPayment.en
 }
 
 const ru: typeof en = {
@@ -46,7 +48,8 @@ const ru: typeof en = {
   ...buys.ru,
   ...statement.ru,
   ...contribution.ru,
-  ...chipIn.ru
+  ...chipIn.ru,
+  ...billPayment.ru
 }
 
 export const dictionary: Record<Locale, typeof en> = { en, ru }

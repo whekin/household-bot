@@ -46,30 +46,83 @@ export function createContributionService(input: {
   /** Redraws the open bill's plan after a contribution was added or taken back. */
   changed: () => Promise<void>
 }) {
+  type Context = Awaited<ReturnType<typeof input.context>>
+
+  function requireMember(context: Context, actorMemberId: string) {
+    if (
+      !context.members.some((member) => member.id === actorMemberId && member.status === 'active')
+    )
+      throw new ContributionError('Active household membership required')
+  }
+
+  /** Checks a new contribution and works out the others' split, without saving it. */
+  async function prepare(
+    context: Context,
+    actorMemberId: string,
+    draft: { id: string; amountMinor: bigint; period: string; note: string | null }
+  ): Promise<Omit<UtilityContribution, 'createdAt' | 'vendorPaymentFactId'>> {
+    if (!UUID.test(draft.id)) throw new ContributionError('Invalid contribution identifier')
+    if (context.policy !== 'utilities')
+      throw new ContributionError('Contributions need purchases to adjust utilities')
+    if (context.openPeriod === null || draft.period !== context.openPeriod)
+      throw new ContributionError('Choose the open bill')
+    if (draft.amountMinor <= 0n) throw new ContributionError('Amount must be positive')
+    if (draft.amountMinor > 9223372036854775807n) throw new ContributionError('Amount is too large')
+    const note = draft.note?.trim() || null
+    if (note && note.length > MAX_NOTE_LENGTH) throw new ContributionError('Note is too long')
+    const others = context.members
+      .filter((member) => member.status === 'active' && member.id !== actorMemberId)
+      .map((member) => member.id)
+    if (others.length === 0) throw new ContributionError('No one else shares the bill')
+    const shares = [
+      ...splitEvenlyByMember(Money.fromMinor(draft.amountMinor, context.currency), others)
+    ]
+      .map(([memberId, share]) => ({ memberId, amountMinor: share.amountMinor }))
+      .filter((share) => share.amountMinor > 0n)
+    // The plan cannot ask anyone for less than nothing: the rest would sit as
+    // credit for later months, which is not what was offered.
+    const openAmounts = await context.openAmounts()
+    if (!openAmounts) throw new ContributionError('This bill has no utilities to pay yet')
+    if (shares.some((share) => share.amountMinor > (openAmounts.get(share.memberId) ?? 0n)))
+      throw new ContributionError('That is more than the others pay in this bill')
+    return {
+      id: draft.id,
+      memberId: actorMemberId,
+      amountMinor: draft.amountMinor,
+      currency: context.currency,
+      period: draft.period,
+      note,
+      shares
+    }
+  }
+
   return {
+    /**
+     * A contribution ready to save alongside something else (a bill payment), checked
+     * the same way as one added on its own.
+     */
+    async prepare(
+      actorMemberId: string,
+      draft: { id: string; amountMinor: bigint; period: string; note: string | null }
+    ) {
+      const context = await input.context()
+      requireMember(context, actorMemberId)
+      return prepare(context, actorMemberId, draft)
+    },
+
     async execute(actorMemberId: string, command: ContributionCommand): Promise<ContributionList> {
       const context = await input.context()
-      if (
-        !context.members.some((member) => member.id === actorMemberId && member.status === 'active')
-      )
-        throw new ContributionError('Active household membership required')
+      requireMember(context, actorMemberId)
       const periods =
         context.openPeriod && context.policy === 'utilities' ? [context.openPeriod] : []
       const isOpen = (period: string) =>
         context.openPeriod !== null && period.localeCompare(context.openPeriod) >= 0
 
       if (command.action === 'add') {
-        if (!UUID.test(command.id)) throw new ContributionError('Invalid contribution identifier')
-        if (context.policy !== 'utilities')
-          throw new ContributionError('Contributions need purchases to adjust utilities')
-        if (!periods.includes(command.period)) throw new ContributionError('Choose the open bill')
+        if (context.policy === 'utilities' && !periods.includes(command.period))
+          throw new ContributionError('Choose the open bill')
         const amount = Money.fromMajor(command.amountMajor, context.currency)
-        if (amount.amountMinor <= 0n) throw new ContributionError('Amount must be positive')
-        if (amount.amountMinor > 9223372036854775807n)
-          throw new ContributionError('Amount is too large')
         const note = command.note?.trim() || null
-        if (note && note.length > MAX_NOTE_LENGTH) throw new ContributionError('Note is too long')
-
         // A retry of one already saved returns it as saved: the household may have
         // changed since, and its split must not be worked out again.
         const saved = (await input.repository.listContributions()).find(
@@ -84,29 +137,14 @@ export function createContributionService(input: {
           )
             throw new ContributionError('Contribution identifier already used')
         } else {
-          const others = context.members
-            .filter((member) => member.status === 'active' && member.id !== actorMemberId)
-            .map((member) => member.id)
-          if (others.length === 0) throw new ContributionError('No one else shares the bill')
-          const shares = [...splitEvenlyByMember(amount, others)]
-            .map(([memberId, share]) => ({ memberId, amountMinor: share.amountMinor }))
-            .filter((share) => share.amountMinor > 0n)
-          // The plan cannot ask anyone for less than nothing: the rest would sit as
-          // credit for later months, which is not what was offered.
-          const openAmounts = await context.openAmounts()
-          if (!openAmounts) throw new ContributionError('This bill has no utilities to pay yet')
-          if (shares.some((share) => share.amountMinor > (openAmounts.get(share.memberId) ?? 0n)))
-            throw new ContributionError('That is more than the others pay in this bill')
+          const record = await prepare(context, actorMemberId, {
+            id: command.id,
+            amountMinor: amount.amountMinor,
+            period: command.period,
+            note
+          })
           try {
-            await input.repository.addContribution({
-              id: command.id,
-              memberId: actorMemberId,
-              amountMinor: amount.amountMinor,
-              currency: context.currency,
-              period: command.period,
-              note,
-              shares
-            })
+            await input.repository.addContribution(record)
           } catch (error) {
             throw new ContributionError(
               error instanceof Error ? error.message : 'Could not save the contribution'
@@ -121,6 +159,10 @@ export function createContributionService(input: {
         if (!record) throw new ContributionError('Contribution not found')
         if (record.memberId !== actorMemberId)
           throw new ContributionError('Only the member who made it can take it back')
+        // A gift made with a bill payment goes with that payment, or it would quietly
+        // turn into money owed back.
+        if (record.vendorPaymentFactId)
+          throw new ContributionError('Take back the bill payment it came with instead')
         if (!isOpen(record.period))
           throw new ContributionError('That bill is closed; the contribution stays')
         await input.repository.deleteContribution(record.id)
@@ -131,7 +173,10 @@ export function createContributionService(input: {
       return {
         contributions: contributions.map((record) => ({
           ...record,
-          canDelete: record.memberId === actorMemberId && isOpen(record.period)
+          canDelete:
+            record.memberId === actorMemberId &&
+            isOpen(record.period) &&
+            !record.vendorPaymentFactId
         })),
         periods
       }

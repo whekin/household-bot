@@ -1,5 +1,5 @@
 import type { ChipInRepository } from './chip-ins'
-import type { ContributionRepository } from './contributions'
+import type { ContributionRepository, UtilityContribution } from './contributions'
 import type { RepaymentRepository } from './repayments'
 import type { CurrencyCode, Instant, PaymentFundingContext } from '@household/domain'
 
@@ -193,6 +193,8 @@ export interface FinanceUtilityVendorPaymentFactRecord {
   matchedPlan: boolean
   recordedByMemberId: string | null
   paymentRecordId: string | null
+  /** Set on facts saved once per request; a retry finds its fact by it. */
+  idempotencyKey?: string | null
   recordedAt: Instant
   createdAt: Instant
 }
@@ -558,6 +560,16 @@ export interface FinanceRepository
     paymentRecordId?: string | null
     recordedAt: Instant
     idempotencyKey: string
+    /**
+     * Saved in the same write and linked to the payment: what the payer paid beyond
+     * their own share, given to the others. Removing the payment removes it too.
+     */
+    contribution?: Omit<UtilityContribution, 'createdAt' | 'vendorPaymentFactId'>
+    /**
+     * What the caller decided on: the month's provider payments and contributions it
+     * read. Anything added or removed since refuses the write under the month's lock.
+     */
+    expected?: { factIds: readonly string[]; contributionIds: readonly string[] }
   }): Promise<FinanceUtilityVendorPaymentFactRecord | null>
   listUtilityReimbursementFactsForCycle(
     cycleId: string
@@ -604,4 +616,14 @@ export interface FinanceRepository
     input: FinancePaymentConfirmationSaveInput
   ): Promise<FinancePaymentConfirmationSaveResult>
   replaceSettlementSnapshot(snapshot: SettlementSnapshotRecord): Promise<void>
+}
+
+/** A write the repository refused under its lock: what the caller read has moved on. */
+export class FinanceWriteRefusedError extends Error {
+  readonly reason: 'state_changed' | 'over_bill'
+  constructor(message: string, reason: 'state_changed' | 'over_bill') {
+    super(message)
+    this.name = 'FinanceWriteRefusedError'
+    this.reason = reason
+  }
 }

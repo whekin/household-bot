@@ -4,7 +4,11 @@ import {
   resolveCycleExchangeRate
 } from './cycle-exchange-rate'
 import { createChipInService } from './chip-in-service'
-import { CONTRIBUTION_PLAN_ID, createContributionService } from './contribution-service'
+import {
+  CONTRIBUTION_PLAN_ID,
+  ContributionError,
+  createContributionService
+} from './contribution-service'
 import { createRepaymentService } from './repayment-service'
 import { netRepaymentObligations } from '@household/domain'
 import { createHash } from 'node:crypto'
@@ -34,6 +38,7 @@ import type {
   HouseholdRentPaymentDestination,
   HouseholdUtilityCategoryRecord
 } from '@household/ports'
+import { FinanceWriteRefusedError } from '@household/ports'
 import {
   BillingCycleId,
   BillingPeriod,
@@ -117,6 +122,26 @@ async function getDefaultOpenCycle(
 
 function periodFromLocalDate(localDate: Temporal.PlainDate): BillingPeriod {
   return BillingPeriod.fromString(`${localDate.year}-${String(localDate.month).padStart(2, '0')}`)
+}
+
+export type BillPaymentErrorCode =
+  | 'invalid'
+  | 'too_much'
+  | 'plan_changed'
+  | 'choose_beyond'
+  | 'gift_too_big'
+  | 'gift_unavailable'
+  | 'forbidden'
+  | 'closed'
+
+/** A bill payment that cannot be saved as asked; the code says why, for the screen. */
+export class BillPaymentError extends Error {
+  constructor(
+    message: string,
+    readonly code: BillPaymentErrorCode
+  ) {
+    super(message)
+  }
 }
 
 export function expectedOpenCyclePeriod(
@@ -867,6 +892,11 @@ export interface FinanceDashboardUtilityBillingPlan {
     payerMemberId: string
     payerDisplayName: string
     amount: Money
+    /** How much of it was given to the others; zero when none. */
+    gift: Money
+    recordedByMemberId: string | null
+    /** Made from a payment record, which goes with it: only an admin takes it back. */
+    fromPaymentRecord: boolean
     matchedPlan: boolean
     recordedAt: Instant
   }[]
@@ -2397,6 +2427,8 @@ function buildDashboardUtilityBillingPlan(input: {
   priorVersionByPlanId: ReadonlyMap<string, number>
   vendorFacts: readonly FinanceUtilityVendorPaymentFactRecord[]
   utilityCategories: readonly HouseholdUtilityCategoryRecord[]
+  /** The part of a payment given to the others, by payment. */
+  giftByFactId: ReadonlyMap<string, bigint>
 }): FinanceDashboardUtilityBillingPlan {
   // Bills are named after their category, so the name is the join key.
   const detailsByName = new Map(
@@ -2453,6 +2485,9 @@ function buildDashboardUtilityBillingPlan(input: {
       payerMemberId: fact.payerMemberId,
       payerDisplayName: input.memberNameById.get(fact.payerMemberId) ?? fact.payerMemberId,
       amount: Money.fromMinor(fact.amountMinor, fact.currency),
+      gift: Money.fromMinor(input.giftByFactId.get(fact.id) ?? 0n, fact.currency),
+      recordedByMemberId: fact.recordedByMemberId,
+      fromPaymentRecord: Boolean(fact.paymentRecordId),
       matchedPlan: fact.matchedPlan,
       recordedAt: fact.recordedAt
     })),
@@ -4169,7 +4204,14 @@ async function buildFinanceDashboardOnce(
           utilityCategories:
             await dependencies.householdConfigurationRepository.listHouseholdUtilityCategories(
               dependencies.householdId
+            ),
+          giftByFactId: new Map(
+            allContributions.flatMap((contribution) =>
+              contribution.vendorPaymentFactId
+                ? [[contribution.vendorPaymentFactId, contribution.amountMinor] as const]
+                : []
             )
+          )
         })
       : null
   const rentPaidByMemberId = new Map<string, Money>()
@@ -4722,7 +4764,14 @@ export interface FinanceCommandService {
     currency: CurrencyCode
   } | null>
   deletePayment(paymentId: string): Promise<boolean>
-  deleteUtilityVendorPaymentFact(factId: string): Promise<boolean>
+  /**
+   * Removes a provider payment mark, and the gift saved with it. An admin removes any;
+   * anyone else only one they paid or recorded, while its month is still open.
+   */
+  deleteUtilityVendorPaymentFact(
+    factId: string,
+    actor?: { memberId: string; isAdmin: boolean }
+  ): Promise<boolean>
   getPayment(paymentId: string): Promise<FinancePaymentRecord | null>
   getPurchase(purchaseId: string): Promise<FinanceParsedPurchaseRecord | null>
   generateCurrentBillPlan(periodArg?: string): Promise<FinanceCurrentBillPlan | null>
@@ -4744,6 +4793,12 @@ export interface FinanceCommandService {
     settledJustNow: boolean
     plan: FinanceDashboardUtilityBillingPlan | null
   } | null>
+  /**
+   * A payment straight to a bill's provider. Paying more than one still owes for the
+   * month needs a word on the rest (`beyondShare`): given to the others as a
+   * contribution, saved in the same write and removed with the payment, or left for
+   * them to pay back.
+   */
   recordUtilityVendorPayment(input: {
     utilityBillId: string
     payerMemberId: string
@@ -4751,10 +4806,20 @@ export interface FinanceCommandService {
     amountArg?: string
     currencyArg?: string
     periodArg?: string
+    /** Stable per attempt (a UUID): a retry finds the payment, and its gift, saved. */
+    requestId?: string
+    beyondShare?: 'gift' | 'refund'
+    /** The part beyond the payer's share as they were shown it; if it moved, nothing is saved. */
+    expectedBeyondMinor?: bigint
   }): Promise<{
     period: string
     settledJustNow: boolean
     plan: FinanceDashboardUtilityBillingPlan | null
+    /** What the payment came to beyond what the payer still owed for the month. */
+    beyondMinor: bigint
+    giftMinor: bigint
+    /** True when this was a retry of a request already saved: nothing new was written. */
+    replayed: boolean
   } | null>
   recordUtilityReimbursement(input: {
     fromMemberId: string
@@ -6472,9 +6537,24 @@ export function createFinanceCommandService(
       return true
     },
 
-    async deleteUtilityVendorPaymentFact(factId) {
+    async deleteUtilityVendorPaymentFact(factId, actor) {
       const fact = await repository.getUtilityVendorPaymentFact(factId)
+      if (fact && actor && !actor.isAdmin) {
+        if (fact.payerMemberId !== actor.memberId && fact.recordedByMemberId !== actor.memberId)
+          throw new BillPaymentError('Only who paid or recorded it can take it back', 'forbidden')
+        // Marks made from a payment record go with that record, which an admin manages.
+        if (fact.paymentRecordId)
+          throw new BillPaymentError('This mark belongs to a payment record', 'forbidden')
+        const openCycle = await getDefaultOpenCycle(dependencies)
+        if (openCycle?.id !== fact.cycleId)
+          throw new BillPaymentError('That month is closed; the payment stays', 'closed')
+      }
       if (fact?.paymentRecordId) await prepareFundingContexts(fact.paymentRecordId)
+      const hadGift = fact
+        ? (await repository.listContributions()).some(
+            (entry) => entry.vendorPaymentFactId === fact.id
+          )
+        : false
       const deleted = await repository.deleteUtilityVendorPaymentFact(factId)
       if (!deleted || !fact) {
         return deleted
@@ -6486,6 +6566,15 @@ export function createFinanceCommandService(
         await repository.updateUtilityBillingPlanStatus(currentPlan.id, 'active')
       }
       await invalidateUtilityBillingPlanForCycle(repository, fact.cycleId)
+      // A plan drawn around an off-plan payment or its gift is wrong without them, and
+      // other payments keep it locked: redraw it from what is left.
+      if (!fact.matchedPlan || hadGift) {
+        const openCycle = await getDefaultOpenCycle(dependencies)
+        if (openCycle?.id === fact.cycleId) {
+          operationCache.reset()
+          await buildFinanceDashboard(dependencies, openCycle.period, { forcePlanRefresh: true })
+        }
+      }
 
       const remaining = (await repository.listPaymentRecordsForCycle(fact.cycleId)).find(
         (p) => p.memberId === fact.payerMemberId && p.kind === 'utilities'
@@ -6694,6 +6783,39 @@ export function createFinanceCommandService(
       if (!bill) {
         throw new Error('Utility bill not found')
       }
+      // A retry of a saved request returns it as saved: the payment itself moved the
+      // figures, so checking them again would call the plan changed.
+      const requestKey = input.requestId
+        ? `bill-payment:${dependencies.householdId}:${input.requestId}`
+        : null
+      if (requestKey) {
+        const saved = (await repository.listUtilityVendorPaymentFactsForCycle(cycle.id)).find(
+          (fact) => fact.idempotencyKey === requestKey
+        )
+        if (saved) {
+          const sameAmount =
+            !input.amountArg ||
+            parseCurrency(input.currencyArg, dashboard.currency) !== dashboard.currency ||
+            Money.fromMajor(input.amountArg, dashboard.currency).amountMinor === saved.amountMinor
+          if (
+            saved.utilityBillId !== bill.id ||
+            saved.payerMemberId !== input.payerMemberId ||
+            !sameAmount
+          )
+            throw new BillPaymentError('That request was saved with other details', 'invalid')
+          const gift = (await repository.listContributions()).find(
+            (entry) => entry.vendorPaymentFactId === saved.id
+          )
+          return {
+            period: dashboard.period,
+            settledJustNow: false,
+            plan: dashboard.utilityBillingPlan ?? null,
+            beyondMinor: gift?.amountMinor ?? 0n,
+            giftMinor: gift?.amountMinor ?? 0n,
+            replayed: true
+          }
+        }
+      }
 
       const assignedAmounts =
         dashboard.utilityBillingPlan?.categories.filter(
@@ -6717,7 +6839,8 @@ export function createFinanceCommandService(
           ?.displayAmount.amountMinor ?? 0n
       const remainingBillMinor =
         billTotalMinor > billPaidMinor ? billTotalMinor - billPaidMinor : 0n
-      if (remainingBillMinor <= 0n) throw new Error('This utility bill is already covered')
+      if (remainingBillMinor <= 0n)
+        throw new BillPaymentError('This utility bill is already covered', 'too_much')
       const settings = await householdConfigurationRepository.getHouseholdBillingSettings(
         dependencies.householdId
       )
@@ -6737,8 +6860,44 @@ export function createFinanceCommandService(
               : remainingBillMinor,
             dashboard.currency
           )
-      if (amount.amountMinor <= 0n || amount.amountMinor > remainingBillMinor)
-        throw new Error('Payment must be positive and cannot exceed the remaining bill amount')
+      if (amount.amountMinor <= 0n)
+        throw new BillPaymentError('Payment must be positive', 'invalid')
+      if (amount.amountMinor > remainingBillMinor)
+        throw new BillPaymentError('Payment cannot exceed the remaining bill amount', 'too_much')
+
+      // What the payer still owes for the month, as their pay screen shows it.
+      const owedMinor =
+        dashboard.paymentPeriods
+          ?.find((entry) => entry.period === dashboard.period)
+          ?.kinds.find((kind) => kind.kind === 'utilities')
+          ?.unresolvedMembers.find((member) => member.memberId === input.payerMemberId)?.remaining
+          .amountMinor ?? 0n
+      const beyondMinor =
+        amount.amountMinor > owedMinor ? amount.amountMinor - (owedMinor > 0n ? owedMinor : 0n) : 0n
+      if (input.expectedBeyondMinor !== undefined && input.expectedBeyondMinor !== beyondMinor)
+        throw new BillPaymentError('The plan changed; check the new figures', 'plan_changed')
+      if (beyondMinor > 0n && !input.beyondShare && input.requestId)
+        throw new BillPaymentError('Say what to do with the rest', 'choose_beyond')
+      let contribution: Awaited<
+        ReturnType<FinanceCommandService['contributions']['prepare']>
+      > | null = null
+      if (beyondMinor > 0n && input.beyondShare === 'gift') {
+        if (!input.requestId) throw new BillPaymentError('A gift needs a request id', 'invalid')
+        try {
+          contribution = await service.contributions.prepare(input.payerMemberId, {
+            id: input.requestId,
+            amountMinor: beyondMinor,
+            period: dashboard.period,
+            note: bill.billName
+          })
+        } catch (error) {
+          if (!(error instanceof ContributionError)) throw error
+          throw new BillPaymentError(
+            error.message,
+            /more than the others/.test(error.message) ? 'gift_too_big' : 'gift_unavailable'
+          )
+        }
+      }
 
       const matchingCategory = assignedAmounts.find(
         (category) =>
@@ -6746,30 +6905,84 @@ export function createFinanceCommandService(
           category.remainingAmount.amountMinor === amount.amountMinor
       )
 
-      const fact = await repository.addUtilityVendorPaymentFactIfNew({
-        cycleId: cycle.id,
-        utilityBillId: bill.id,
-        billName: bill.billName,
-        payerMemberId: input.payerMemberId,
-        amountMinor: amount.amountMinor,
-        currency: dashboard.currency,
-        planId: matchingCategory ? (dashboard.utilityBillingPlan?.id ?? null) : null,
-        plannedForMemberId: matchingCategory?.assignedMemberId ?? null,
-        planVersion: dashboard.utilityBillingPlan?.version ?? null,
-        matchedPlan: Boolean(matchingCategory),
-        recordedByMemberId: input.actorMemberId ?? input.payerMemberId,
-        recordedAt: nowInstant(),
-        idempotencyKey: `vendor-payment:${dependencies.householdId}:${cycle.id}:${dashboard.utilityBillingPlan?.id ?? 'no-plan'}:${bill.id}:${input.payerMemberId}:${billPaidMinor}:${amount.amountMinor}`
-      })
+      // What this decision was made on; the write is refused if it moved meanwhile.
+      const expected = requestKey
+        ? {
+            factIds: priorFacts.map((entry) => entry.id),
+            contributionIds: (await repository.listContributions())
+              .filter((entry) => entry.period === dashboard.period)
+              .map((entry) => entry.id)
+          }
+        : undefined
+      let fact: Awaited<ReturnType<typeof repository.addUtilityVendorPaymentFactIfNew>>
+      try {
+        fact = await repository.addUtilityVendorPaymentFactIfNew({
+          cycleId: cycle.id,
+          utilityBillId: bill.id,
+          billName: bill.billName,
+          payerMemberId: input.payerMemberId,
+          amountMinor: amount.amountMinor,
+          currency: dashboard.currency,
+          planId: matchingCategory ? (dashboard.utilityBillingPlan?.id ?? null) : null,
+          plannedForMemberId: matchingCategory?.assignedMemberId ?? null,
+          planVersion: dashboard.utilityBillingPlan?.version ?? null,
+          matchedPlan: Boolean(matchingCategory),
+          recordedByMemberId: input.actorMemberId ?? input.payerMemberId,
+          recordedAt: nowInstant(),
+          idempotencyKey:
+            requestKey ??
+            `vendor-payment:${dependencies.householdId}:${cycle.id}:${dashboard.utilityBillingPlan?.id ?? 'no-plan'}:${bill.id}:${input.payerMemberId}:${billPaidMinor}:${amount.amountMinor}`,
+          ...(contribution ? { contribution } : {}),
+          ...(expected ? { expected } : {})
+        })
+      } catch (error) {
+        if (!(error instanceof FinanceWriteRefusedError)) throw error
+        throw new BillPaymentError(
+          error.message,
+          error.reason === 'over_bill' ? 'too_much' : 'plan_changed'
+        )
+      }
+      const giftMinor = contribution?.amountMinor ?? 0n
 
-      if (!fact)
+      if (!fact) {
+        // Saved by another request with the same key: report what that one saved.
+        const saved = requestKey
+          ? (await repository.listUtilityVendorPaymentFactsForCycle(cycle.id)).find(
+              (entry) => entry.idempotencyKey === requestKey
+            )
+          : undefined
+        const savedGift = saved
+          ? ((await repository.listContributions()).find(
+              (entry) => entry.vendorPaymentFactId === saved.id
+            )?.amountMinor ?? 0n)
+          : 0n
         return {
           period: dashboard.period,
           settledJustNow: false,
           plan:
             (await buildFinanceDashboard(dependencies, dashboard.period))?.utilityBillingPlan ??
-            null
+            null,
+          beyondMinor: requestKey ? savedGift : beyondMinor,
+          giftMinor: requestKey ? savedGift : giftMinor,
+          replayed: true
         }
+      }
+      if (contribution) {
+        // A contribution only moves amounts: redraw even a locked plan, counting what
+        // was already paid against it.
+        operationCache.reset()
+        const nextDashboard = await buildFinanceDashboard(dependencies, dashboard.period, {
+          forcePlanRefresh: true
+        })
+        return {
+          period: dashboard.period,
+          settledJustNow: false,
+          plan: nextDashboard?.utilityBillingPlan ?? null,
+          beyondMinor,
+          giftMinor,
+          replayed: false
+        }
+      }
 
       // Settle the plan when this on-plan payment covers the last assigned share.
       const plan = dashboard.utilityBillingPlan
@@ -6790,7 +7003,10 @@ export function createFinanceCommandService(
       return {
         period: dashboard.period,
         settledJustNow,
-        plan: nextDashboard?.utilityBillingPlan ?? null
+        plan: nextDashboard?.utilityBillingPlan ?? null,
+        beyondMinor,
+        giftMinor,
+        replayed: false
       }
     },
 

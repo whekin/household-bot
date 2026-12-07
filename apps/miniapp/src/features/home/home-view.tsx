@@ -9,6 +9,7 @@ import { formatTodayParts } from '@/lib/dates'
 import { HeroCard } from './hero-card'
 import { buildHomeModel } from './home-model'
 import { BuysTile, HouseTile } from './home-tiles'
+import { BillPaymentSheet } from '@/features/bill-payment/bill-payment-sheet'
 import { PaySheet } from './pay-sheet'
 import { RecentCard } from './recent-card'
 import { RoutinesCard } from './routines-card'
@@ -23,6 +24,7 @@ export function HomeView() {
   const { navigate, openBuys } = useAppNav()
   const { locale } = useI18n()
   const [payOpen, setPayOpen] = useState<'due' | 'ahead' | null>(null)
+  const [billPaying, setBillPaying] = useState(false)
 
   const model = useMemo(() => {
     if (!dashboard) return null
@@ -77,7 +79,14 @@ export function HomeView() {
         }}
         model={model}
         ahead={payOpen === 'ahead'}
+        onRecordBillPayment={() => {
+          setPayOpen(null)
+          setBillPaying(true)
+        }}
       />
+      {billPaying ? (
+        <BillPaymentSheet billId={null} onOpenChange={(open) => !open && setBillPaying(false)} />
+      ) : null}
     </div>
   )
 }

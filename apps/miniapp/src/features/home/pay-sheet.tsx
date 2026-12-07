@@ -1,4 +1,4 @@
-import { Check, Copy, ExternalLink } from 'lucide-react'
+import { Check, Copy, ExternalLink, Wallet } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 
 import { closeMiniAppPaymentPeriod, type MiniAppDashboard } from '@/api'
@@ -58,11 +58,14 @@ export function PaySheet({
   open,
   onOpenChange,
   model,
-  ahead = false
+  ahead = false,
+  onRecordBillPayment
 }: {
   open: boolean
   onOpenChange: (open: boolean) => void
   model: HomeModel
+  /** Paid a bill's provider directly, for any amount: opens the bill payment flow. */
+  onRecordBillPayment: () => void
   /** This month's rent before its window opens, instead of what is owed now. */
   ahead?: boolean
 }) {
@@ -89,6 +92,7 @@ export function PaySheet({
             obligation={obligation}
             model={model}
             dashboard={dashboard}
+            onRecordBillPayment={onRecordBillPayment}
             onDone={() => {
               if (obligations.length <= 1) onOpenChange(false)
             }}
@@ -103,11 +107,13 @@ function ObligationBlock({
   obligation,
   model,
   dashboard,
+  onRecordBillPayment,
   onDone
 }: {
   obligation: Obligation
   model: HomeModel
   dashboard: MiniAppDashboard
+  onRecordBillPayment: () => void
   onDone: () => void
 }) {
   const { copy, locale } = useI18n()
@@ -212,6 +218,12 @@ function ObligationBlock({
         {copy.payMarkPaid.replace('{amount}', formatMoney(obligation.amountMajor, currency))}
       </Button>
       <p className="mt-2 text-center text-xs text-faint">{copy.payMarkPaidHint}</p>
+      {obligation.kind === 'utilities' && obligation.isCurrentPeriod ? (
+        <Button variant="secondary" className="mt-3 w-full" onClick={onRecordBillPayment}>
+          <Wallet className="size-4" />
+          {copy.billPayOpen}
+        </Button>
+      ) : null}
     </section>
   )
 }

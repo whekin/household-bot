@@ -1,0 +1,3 @@
+ALTER TABLE "utility_contributions" ADD COLUMN "vendor_payment_fact_id" uuid;--> statement-breakpoint
+ALTER TABLE "utility_contributions" ADD CONSTRAINT "utility_contributions_vendor_payment_fact_id_utility_vendor_payment_facts_id_fk" FOREIGN KEY ("vendor_payment_fact_id") REFERENCES "public"."utility_vendor_payment_facts"("id") ON DELETE cascade ON UPDATE no action;--> statement-breakpoint
+CREATE INDEX "utility_contributions_vendor_payment_idx" ON "utility_contributions" USING btree ("vendor_payment_fact_id");

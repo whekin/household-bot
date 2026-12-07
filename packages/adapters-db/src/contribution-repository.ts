@@ -17,9 +17,14 @@ function map(row: typeof schema.utilityContributions.$inferSelect): UtilityContr
       memberId: share.memberId,
       amountMinor: BigInt(share.amountMinor)
     })),
+    vendorPaymentFactId: row.vendorPaymentFactId,
     createdAt: row.createdAt.toISOString()
   }
 }
+
+/** The stored form of a contribution's per-member split. */
+export const storedShares = (shares: UtilityContribution['shares']): StoredShare[] =>
+  shares.map((share) => ({ memberId: share.memberId, amountMinor: share.amountMinor.toString() }))
 
 const sameShares = (left: UtilityContribution['shares'], right: UtilityContribution['shares']) =>
   left.length === right.length &&
@@ -51,10 +56,7 @@ export function createContributionRepository(db: Db, householdId: string): Contr
           currency: input.currency,
           period: input.period,
           note: input.note,
-          shares: input.shares.map((share) => ({
-            memberId: share.memberId,
-            amountMinor: share.amountMinor.toString()
-          }))
+          shares: storedShares(input.shares)
         })
         .onConflictDoNothing()
         .returning()

@@ -1170,6 +1170,9 @@ test('a named payment above the supplier remainder asks for clarification before
           payerMemberId: 'dima',
           payerDisplayName: 'Дима',
           amount: Money.fromMajor('34', 'GEL'),
+          gift: Money.zero('GEL'),
+          recordedByMemberId: 'dima',
+          fromPaymentRecord: false,
           matchedPlan: true,
           recordedAt: instantFromIso('2026-07-06T09:00:00Z')
         }

@@ -1,4 +1,4 @@
-import { miniAppApiError, postMiniApp, readMiniApp } from './client'
+import { MiniAppApiError, miniAppApiError, postMiniApp, readMiniApp } from './client'
 import type { MiniAppAdminCycleState, MiniAppDashboard } from './types'
 
 export async function fetchMiniAppBillingCycle(
@@ -410,8 +410,39 @@ export async function deleteMiniAppUtilityVendorPayment(
   })
 
   if (!response.ok || !payload.authorized) {
-    throw miniAppApiError(response, payload, 'Failed to remove utility payment mark')
+    throw billPaymentError(response, payload, 'Failed to remove utility payment mark')
   }
+}
+
+export type BillPaymentRefusal =
+  | 'invalid'
+  | 'too_much'
+  | 'plan_changed'
+  | 'choose_beyond'
+  | 'gift_too_big'
+  | 'gift_unavailable'
+  | 'forbidden'
+  | 'closed'
+
+/** A bill payment the server refused for a reason the screen can explain. */
+export class BillPaymentRefusedError extends MiniAppApiError {
+  constructor(
+    message: string,
+    status: number,
+    readonly reason: BillPaymentRefusal
+  ) {
+    super(message, { status, code: 'request_failed' })
+  }
+}
+
+function billPaymentError(
+  response: Response,
+  payload: { error?: string; reason?: BillPaymentRefusal },
+  fallback: string
+) {
+  return payload.reason
+    ? new BillPaymentRefusedError(payload.error ?? fallback, response.status, payload.reason)
+    : miniAppApiError(response, payload, fallback)
 }
 
 export async function recordMiniAppUtilityVendorPayment(
@@ -422,20 +453,33 @@ export async function recordMiniAppUtilityVendorPayment(
     amountMajor?: string
     currency?: 'USD' | 'GEL'
     period?: string
+    /** Stable per attempt: a retry finds the payment saved. */
+    requestId?: string
+    /** What to do with the part beyond what the payer still owes for the month. */
+    beyondShare?: 'gift' | 'refund'
+    /** That part as the payer was shown it, in minor units. */
+    expectedBeyondMinor?: bigint
   }
-): Promise<void> {
+): Promise<{ giftMinor: bigint }> {
+  const { expectedBeyondMinor, ...rest } = input
   const { response, payload } = await postMiniApp<{
     ok: boolean
     authorized?: boolean
     error?: string
+    reason?: BillPaymentRefusal
+    giftMinor?: string
   }>('/api/miniapp/billing/utilities/vendor-payment', {
     initData,
-    ...input
+    ...rest,
+    ...(expectedBeyondMinor !== undefined
+      ? { expectedBeyondMinor: expectedBeyondMinor.toString() }
+      : {})
   })
 
   if (!response.ok || !payload.authorized) {
-    throw miniAppApiError(response, payload, 'Failed to record utility vendor payment')
+    throw billPaymentError(response, payload, 'Failed to record utility vendor payment')
   }
+  return { giftMinor: BigInt(payload.giftMinor ?? '0') }
 }
 
 export async function updateMiniAppPayment(

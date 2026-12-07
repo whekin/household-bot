@@ -5,7 +5,7 @@ import type {
   FinanceCommandService,
   HouseholdAuditNotificationService
 } from '@household/application'
-import { createHouseholdOnboardingService } from '@household/application'
+import { BillPaymentError, createHouseholdOnboardingService } from '@household/application'
 import { DOMAIN_ERROR_CODE, DomainError, instantFromIso, Money } from '@household/domain'
 import type {
   FinanceParsedPurchaseRecord,
@@ -369,6 +369,9 @@ function createFinanceServiceStub(): FinanceCommandService & {
     amountArg?: string
     currencyArg?: string
     periodArg?: string
+    requestId?: string
+    beyondShare?: 'gift' | 'refund'
+    expectedBeyondMinor?: bigint
   }>
 } {
   const deletedVendorPaymentFactIds: string[] = []
@@ -380,7 +383,12 @@ function createFinanceServiceStub(): FinanceCommandService & {
     capturePaymentFundingContext: async () => undefined,
     reconcilePaymentPurchaseAllocations: async () => {},
     repayments: { execute: async () => [] },
-    contributions: { execute: async () => ({ contributions: [], periods: [] }) },
+    contributions: {
+      prepare: async () => {
+        throw new Error('unused')
+      },
+      execute: async () => ({ contributions: [], periods: [] })
+    },
     chipIns: { view: async () => null, execute: async () => null },
     getMemberByTelegramUserId: async () => null,
     listMembers: async () => [],
@@ -517,7 +525,10 @@ function createFinanceServiceStub(): FinanceCommandService & {
       return {
         period: input.periodArg ?? '2026-03',
         settledJustNow: false,
-        plan: null
+        plan: null,
+        beyondMinor: 0n,
+        giftMinor: 0n,
+        replayed: false
       }
     },
     recordUtilityReimbursement: async () => ({
@@ -2096,6 +2107,53 @@ describe('utility billing action handlers', () => {
     expect(response.status).toBe(404)
   })
 
+  test('a bill payment passes its answer through, and a refusal says why', async () => {
+    const repository = onboardingRepository()
+    const financeService = createFinanceServiceStub()
+    const handler = createMiniAppRecordUtilityVendorPaymentHandler({
+      allowedOrigins: ['http://localhost:5173'],
+      botToken: 'test-bot-token',
+      onboardingService: createHouseholdOnboardingService({ repository }),
+      financeServiceForHousehold: () => financeService
+    })
+    const post = (body: Record<string, unknown>) =>
+      handler.handler(
+        new Request('http://localhost/api/miniapp/billing/utilities/vendor-payment', {
+          method: 'POST',
+          headers: { origin: 'http://localhost:5173', 'content-type': 'application/json' },
+          body: JSON.stringify({ initData: initData(), utilityBillId: 'utility-1', ...body })
+        })
+      )
+    const requestId = '00000000-0000-4000-8000-0000000000d1'
+
+    expect(
+      (
+        await post({
+          amountMajor: '80.66',
+          requestId,
+          beyondShare: 'gift',
+          expectedBeyondMinor: '7830'
+        })
+      ).status
+    ).toBe(200)
+    expect(financeService.utilityVendorPayments.at(-1)).toMatchObject({
+      requestId,
+      beyondShare: 'gift',
+      expectedBeyondMinor: 7830n
+    })
+
+    financeService.recordUtilityVendorPayment = async () => {
+      throw new BillPaymentError('The plan changed; check the new figures', 'plan_changed')
+    }
+    const refused = await post({ amountMajor: '80.66', requestId, expectedBeyondMinor: '0' })
+    expect(refused.status).toBe(400)
+    expect(await refused.json()).toMatchObject({ ok: false, reason: 'plan_changed' })
+    expect((await post({ requestId: 'not-a-uuid', expectedBeyondMinor: '0' })).status).toBe(400)
+    // Without an attempt id or the figure it was shown, nothing gets through.
+    expect((await post({ amountMajor: '80.66', expectedBeyondMinor: '0' })).status).toBe(400)
+    expect((await post({ amountMajor: '80.66', requestId })).status).toBe(400)
+  })
+
   test('custom vendor payment supports admin acting for another member', async () => {
     const repository = onboardingRepository()
     const financeService = createFinanceServiceStub()
@@ -2123,13 +2181,20 @@ describe('utility billing action handlers', () => {
           payerMemberId: 'member-999',
           amountMajor: '45.50',
           currency: 'GEL',
-          period: '2026-03'
+          period: '2026-03',
+          requestId: '00000000-0000-4000-8000-0000000000d2',
+          expectedBeyondMinor: '0'
         })
       })
     )
 
     expect(response.status).toBe(200)
-    expect(await response.json()).toEqual({ ok: true, authorized: true })
+    expect(await response.json()).toEqual({
+      ok: true,
+      authorized: true,
+      beyondMinor: '0',
+      giftMinor: '0'
+    })
     expect(financeService.utilityVendorPayments).toEqual([
       {
         utilityBillId: 'utility-1',
@@ -2137,7 +2202,9 @@ describe('utility billing action handlers', () => {
         actorMemberId: 'member-123456',
         amountArg: '45.50',
         currencyArg: 'GEL',
-        periodArg: '2026-03'
+        periodArg: '2026-03',
+        requestId: '00000000-0000-4000-8000-0000000000d2',
+        expectedBeyondMinor: 0n
       }
     ])
     expect(liveCards.refreshes).toEqual([
@@ -2236,6 +2303,9 @@ describe('mini app contributions', () => {
             { id: 'member-2', displayName: 'Алиса' }
           ] as never,
         contributions: {
+          prepare: async () => {
+            throw new Error('unused')
+          },
           execute: async (actor, command) => {
             calls.push({ actor, command })
             return {

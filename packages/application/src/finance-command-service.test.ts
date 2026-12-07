@@ -17,6 +17,8 @@ import type {
   SettlementSnapshotRecord
 } from '@household/ports'
 
+import { FinanceWriteRefusedError } from '@household/ports'
+
 import { findBalanceInconsistencies } from './balance-invariants'
 import { buildBalanceStatement } from './balance-statement'
 import {
@@ -804,6 +806,10 @@ class FinanceRepositoryStub implements FinanceRepository {
     const next = this.utilityVendorPaymentFacts.filter((fact) => fact.id !== factId)
     const deleted = next.length !== this.utilityVendorPaymentFacts.length
     this.utilityVendorPaymentFacts = next
+    // The database cascades to the gift saved with the payment.
+    this.contributions = this.contributions.filter(
+      (record) => record.vendorPaymentFactId !== factId
+    )
     return deleted
   }
 
@@ -848,6 +854,16 @@ class FinanceRepositoryStub implements FinanceRepository {
     if (existing) {
       return null
     }
+    if (input.expected) {
+      const facts = this.utilityVendorPaymentFacts.filter((fact) => fact.cycleId === input.cycleId)
+      const cycle = this.cycles.find((entry) => entry.id === input.cycleId)
+      const contributions = this.contributions.filter((entry) => entry.period === cycle?.period)
+      if (
+        facts.length !== input.expected.factIds.length ||
+        contributions.length !== input.expected.contributionIds.length
+      )
+        throw new FinanceWriteRefusedError('The month changed meanwhile', 'state_changed')
+    }
 
     const fact = {
       id: `utility-vendor-${this.utilityVendorPaymentFacts.length + 1}`,
@@ -868,6 +884,12 @@ class FinanceRepositoryStub implements FinanceRepository {
       idempotencyKey: input.idempotencyKey
     }
     this.utilityVendorPaymentFacts = [...this.utilityVendorPaymentFacts, fact]
+    if (input.contribution)
+      this.contributions.push({
+        ...input.contribution,
+        vendorPaymentFactId: fact.id,
+        createdAt: '2026-04-10T00:00:00Z'
+      })
     return fact
   }
 
@@ -8363,6 +8385,209 @@ describe('contributions', () => {
       }
     ])
     expect(bob.months.at(-1)!.contributionsMinor).toBe(3001n)
+  })
+
+  describe('paying a bill beyond one’s share', () => {
+    const requestId = '00000000-0000-4000-8000-0000000000d1'
+    const pay = (
+      service: ReturnType<typeof createService>,
+      input: Partial<Parameters<FinanceCommandService['recordUtilityVendorPayment']>[0]> = {}
+    ) =>
+      service.recordUtilityVendorPayment({
+        utilityBillId: 'gas',
+        payerMemberId: 'bob',
+        actorMemberId: 'bob',
+        amountArg: '150.00',
+        periodArg: '2026-04',
+        requestId,
+        ...input
+      })
+    const owed = (dashboard: FinanceDashboard, memberId: string) =>
+      dashboard.paymentPeriods
+        ?.find((entry) => entry.period === '2026-04')
+        ?.kinds.find((kind) => kind.kind === 'utilities')
+        ?.unresolvedMembers.find((member) => member.memberId === memberId)?.remaining.amountMinor ??
+      0n
+
+    test('the part beyond one’s share becomes a gift, saved with the payment', async () => {
+      const repository = seedApril()
+      const service = createService(repository)
+      await service.generateDashboard('2026-04')
+
+      await expect(pay(service)).rejects.toMatchObject({ code: 'choose_beyond' })
+      await expect(
+        pay(service, { beyondShare: 'gift', expectedBeyondMinor: 4000n })
+      ).rejects.toMatchObject({ code: 'plan_changed' })
+      expect(repository.utilityVendorPaymentFacts).toEqual([])
+
+      const result = await pay(service, { beyondShare: 'gift', expectedBeyondMinor: 5000n })
+      expect(result).toMatchObject({ beyondMinor: 5000n, giftMinor: 5000n })
+      const fact = repository.utilityVendorPaymentFacts.at(-1)!
+      expect(fact).toMatchObject({
+        utilityBillId: 'gas',
+        payerMemberId: 'bob',
+        amountMinor: 15000n
+      })
+      expect(repository.contributions).toMatchObject([
+        {
+          id: requestId,
+          memberId: 'bob',
+          amountMinor: 5000n,
+          note: 'Gas',
+          vendorPaymentFactId: fact.id,
+          shares: [
+            { memberId: 'alice', amountMinor: 2500n },
+            { memberId: 'carol', amountMinor: 2500n }
+          ]
+        }
+      ])
+
+      const dashboard = (await service.generateDashboard('2026-04'))!
+      expect(planAmounts(dashboard)).toEqual({ alice: 7500n, bob: 15000n, carol: 7500n })
+      expect(owed(dashboard, 'bob')).toBe(0n)
+      expect(
+        dashboard
+          .utilityBillingPlan!.categories.filter((category) => category.utilityBillId === 'gas')
+          .reduce((sum, category) => sum + category.remainingAmount.amountMinor, 0n)
+      ).toBe(15000n)
+      expect(findBalanceInconsistencies(dashboard)).toEqual([])
+
+      // A retry finds it saved, even though the figures moved since.
+      expect(await pay(service, { beyondShare: 'gift', expectedBeyondMinor: 5000n })).toMatchObject(
+        { giftMinor: 5000n }
+      )
+      expect(repository.utilityVendorPaymentFacts).toHaveLength(1)
+      expect(repository.contributions).toHaveLength(1)
+
+      // Taking the payment back takes the gift with it.
+      expect(await service.deleteUtilityVendorPaymentFact(fact.id)).toBe(true)
+      expect(repository.contributions).toEqual([])
+      expect(planAmounts((await service.generateDashboard('2026-04'))!)).toEqual({
+        alice: 10000n,
+        bob: 10000n,
+        carol: 10000n
+      })
+    })
+
+    test('or stays owed back: no gift, the others keep their amounts', async () => {
+      const repository = seedApril()
+      const service = createService(repository)
+      await service.generateDashboard('2026-04')
+
+      const result = await pay(service, { beyondShare: 'refund', expectedBeyondMinor: 5000n })
+      expect(result).toMatchObject({ beyondMinor: 5000n, giftMinor: 0n })
+      expect(repository.contributions).toEqual([])
+      const dashboard = (await service.generateDashboard('2026-04'))!
+      expect(owed(dashboard, 'bob')).toBe(0n)
+      expect(findBalanceInconsistencies(dashboard)).toEqual([])
+    })
+
+    test('only who paid takes a payment back; an admin may too', async () => {
+      const repository = seedApril()
+      const service = createService(repository)
+      await service.generateDashboard('2026-04')
+      await pay(service, { beyondShare: 'gift', expectedBeyondMinor: 5000n })
+      const factId = repository.utilityVendorPaymentFacts.at(-1)!.id
+
+      await expect(
+        service.deleteUtilityVendorPaymentFact(factId, { memberId: 'carol', isAdmin: false })
+      ).rejects.toMatchObject({ code: 'forbidden' })
+      expect(
+        await service.deleteUtilityVendorPaymentFact(factId, { memberId: 'bob', isAdmin: false })
+      ).toBe(true)
+      expect(repository.contributions).toEqual([])
+    })
+
+    test('taking a payment back redraws the plan even when another payment stays', async () => {
+      const repository = seedApril()
+      const service = createService(repository)
+      await service.generateDashboard('2026-04')
+      await pay(service, {
+        payerMemberId: 'alice',
+        actorMemberId: 'alice',
+        amountArg: '30.00',
+        requestId: '00000000-0000-4000-8000-0000000000a1',
+        expectedBeyondMinor: 0n
+      })
+      const before = (await service.generateDashboard('2026-04'))!
+      const bobOwed = owed(before, 'bob')
+      await pay(service, { beyondShare: 'gift', expectedBeyondMinor: 15000n - bobOwed })
+      expect(repository.contributions).toHaveLength(1)
+      const bobFact = repository.utilityVendorPaymentFacts.at(-1)!
+
+      expect(
+        await service.deleteUtilityVendorPaymentFact(bobFact.id, {
+          memberId: 'bob',
+          isAdmin: false
+        })
+      ).toBe(true)
+      expect(repository.contributions).toEqual([])
+      const after = (await service.generateDashboard('2026-04'))!
+      expect([owed(after, 'alice'), owed(after, 'bob'), owed(after, 'carol')]).toEqual([
+        7000n,
+        10000n,
+        10000n
+      ])
+      expect(findBalanceInconsistencies(after)).toEqual([])
+    })
+
+    test('a request id reused for another payment is refused', async () => {
+      const repository = seedApril()
+      const service = createService(repository)
+      await service.generateDashboard('2026-04')
+      await pay(service, { beyondShare: 'refund', expectedBeyondMinor: 5000n })
+
+      await expect(
+        pay(service, { amountArg: '250.00', beyondShare: 'refund', expectedBeyondMinor: 15000n })
+      ).rejects.toMatchObject({ code: 'invalid' })
+      expect(repository.utilityVendorPaymentFacts).toHaveLength(1)
+    })
+
+    test('a payment saved meanwhile refuses the write as a changed plan', async () => {
+      const repository = seedApril()
+      const service = createService(repository)
+      await service.generateDashboard('2026-04')
+      const add = repository.addUtilityVendorPaymentFactIfNew.bind(repository)
+      let raced = false
+      repository.addUtilityVendorPaymentFactIfNew = async (input) => {
+        if (!raced) {
+          raced = true
+          const { expected: _expected, contribution: _contribution, ...plain } = input
+          await add({ ...plain, idempotencyKey: 'other' })
+        }
+        return add(input)
+      }
+
+      await expect(
+        pay(service, { amountArg: '80.00', expectedBeyondMinor: 0n })
+      ).rejects.toMatchObject({ code: 'plan_changed' })
+      expect(repository.utilityVendorPaymentFacts).toHaveLength(1)
+    })
+
+    test('a gift made with a payment goes only with that payment', async () => {
+      const repository = seedApril()
+      const service = createService(repository)
+      await service.generateDashboard('2026-04')
+      await pay(service, { beyondShare: 'gift', expectedBeyondMinor: 5000n })
+
+      await expect(
+        service.contributions.execute('bob', { action: 'delete', id: requestId })
+      ).rejects.toThrow('Take back the bill payment')
+      const list = await service.contributions.execute('bob', { action: 'list' })
+      expect(list.contributions[0]).toMatchObject({ canDelete: false })
+    })
+
+    test('paying no more than one owes needs no answer', async () => {
+      const repository = seedApril()
+      const service = createService(repository)
+      await service.generateDashboard('2026-04')
+
+      expect(await pay(service, { amountArg: '60.00', expectedBeyondMinor: 0n })).toMatchObject({
+        beyondMinor: 0n,
+        giftMinor: 0n
+      })
+      expect(owed((await service.generateDashboard('2026-04'))!, 'bob')).toBe(4000n)
+    })
   })
 
   test('redraws a plan already paid against, and only its maker takes it back', async () => {

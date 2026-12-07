@@ -379,6 +379,13 @@
       "when": 1796660258504,
       "tag": "0053_low_toxin",
       "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "7",
+      "when": 1796665000688,
+      "tag": "0054_motionless_mandroid",
+      "breakpoints": true
     }
   ]
 }

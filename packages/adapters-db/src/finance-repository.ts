@@ -12,6 +12,7 @@ import type {
   FinanceUtilityBillingPlanPayload,
   FinanceUtilityBillingPlanRecord
 } from '@household/ports'
+import { FinanceWriteRefusedError } from '@household/ports'
 import {
   Money,
   convertMoney,
@@ -23,7 +24,7 @@ import {
   type CurrencyCode
 } from '@household/domain'
 import { createChipInRepository } from './chip-in-repository'
-import { createContributionRepository } from './contribution-repository'
+import { createContributionRepository, storedShares } from './contribution-repository'
 import { createRepaymentRepository } from './repayment-repository'
 import { createUtilityBillImportRepository } from './utility-bill-import-repository'
 import { randomUUID } from 'node:crypto'
@@ -413,6 +414,7 @@ export function createDbFinanceRepository(
         matchedPlan: schema.utilityVendorPaymentFacts.matchedPlan,
         recordedByMemberId: schema.utilityVendorPaymentFacts.recordedByMemberId,
         paymentRecordId: schema.utilityVendorPaymentFacts.paymentRecordId,
+        idempotencyKey: schema.utilityVendorPaymentFacts.idempotencyKey,
         recordedAt: schema.utilityVendorPaymentFacts.recordedAt,
         createdAt: schema.utilityVendorPaymentFacts.createdAt
       })
@@ -2862,7 +2864,43 @@ export function createDbFinanceRepository(
           const remaining =
             total.amountMinor - facts.reduce((sum, fact) => sum + fact.amountMinor, 0n)
           if (input.amountMinor <= 0n || input.amountMinor > remaining)
-            throw new Error('Payment cannot exceed the remaining bill amount')
+            throw new FinanceWriteRefusedError(
+              'Payment cannot exceed the remaining bill amount',
+              'over_bill'
+            )
+        }
+        if (input.expected) {
+          const sameIds = (now: readonly string[], then: readonly string[]) =>
+            now.length === then.length && now.every((id) => then.includes(id))
+          const facts = await tx
+            .select({ id: schema.utilityVendorPaymentFacts.id })
+            .from(schema.utilityVendorPaymentFacts)
+            .where(
+              and(
+                eq(schema.utilityVendorPaymentFacts.householdId, householdId),
+                eq(schema.utilityVendorPaymentFacts.cycleId, input.cycleId)
+              )
+            )
+          const contributions = await tx
+            .select({ id: schema.utilityContributions.id })
+            .from(schema.utilityContributions)
+            .where(
+              and(
+                eq(schema.utilityContributions.householdId, householdId),
+                eq(schema.utilityContributions.period, cycle.period)
+              )
+            )
+          if (
+            !sameIds(
+              facts.map((row) => row.id),
+              input.expected.factIds
+            ) ||
+            !sameIds(
+              contributions.map((row) => row.id),
+              input.expected.contributionIds
+            )
+          )
+            throw new FinanceWriteRefusedError('The month changed meanwhile', 'state_changed')
         }
         const rows = await tx
           .insert(schema.utilityVendorPaymentFacts)
@@ -2906,6 +2944,20 @@ export function createDbFinanceRepository(
         const row = rows[0]
         if (!row) {
           return null
+        }
+        if (input.contribution) {
+          const contribution = input.contribution
+          await tx.insert(schema.utilityContributions).values({
+            id: contribution.id,
+            householdId,
+            memberId: contribution.memberId,
+            amountMinor: contribution.amountMinor,
+            currency: contribution.currency,
+            period: contribution.period,
+            note: contribution.note,
+            shares: storedShares(contribution.shares),
+            vendorPaymentFactId: row.id
+          })
         }
 
         return {

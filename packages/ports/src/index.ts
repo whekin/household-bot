@@ -118,6 +118,7 @@ export type {
   SettlementSnapshotLineRecord,
   SettlementSnapshotRecord
 } from './finance'
+export { FinanceWriteRefusedError } from './finance'
 export type { ExchangeRateProvider, ExchangeRateQuote } from './exchange-rates'
 export {
   TELEGRAM_PENDING_ACTION_TYPES,

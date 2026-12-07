@@ -1,33 +1,32 @@
 import { Check, Copy, ExternalLink, PenLine, Undo2, Wallet } from 'lucide-react'
 import { useState } from 'react'
 
-import { deleteMiniAppUtilityVendorPayment, recordMiniAppUtilityVendorPayment } from '@/api'
+import { BillPaymentRefusedError, deleteMiniAppUtilityVendorPayment } from '@/api'
 import { useDashboard } from '@/app/dashboard-context'
 import { useReadySession, useSession } from '@/app/session-context'
 import { Avatar } from '@/components/avatar'
 import { formatMoney } from '@/components/money'
 import { useToast } from '@/components/toast'
-import { AmountInput } from '@/components/ui/amount-input'
 import { Button } from '@/components/ui/button'
 import { Sheet } from '@/components/ui/dialog'
 import { useI18n } from '@/i18n/context'
 import { cn } from '@/lib/cn'
 import { formatFriendlyDate } from '@/lib/dates'
-import { majorStringToMinor, minorToMajorString, parseMoneyInput } from '@/lib/money'
+import { majorStringToMinor } from '@/lib/money'
 import { getTelegramWebApp, haptics } from '@/telegram/webapp'
 import type { MonthBill } from './month-model'
 
 /**
- * One utility bill: who pays which part, what is already marked paid, and the
- * small corrections — "I paid this part instead", "I paid this much of it", undo a
- * mark, edit the bill.
+ * One utility bill: who pays which part, the payments recorded against it, and the
+ * ways to change that: record a payment, take back one's own, edit the bill.
  */
 export function BillSheet({
   bill,
   planOpen,
   editable,
   onOpenChange,
-  onEdit
+  onEdit,
+  onRecordPayment
 }: {
   bill: MonthBill
   planOpen: boolean
@@ -35,6 +34,7 @@ export function BillSheet({
   editable: boolean
   onOpenChange: (open: boolean) => void
   onEdit: () => void
+  onRecordPayment: () => void
 }) {
   const { copy, locale } = useI18n()
   const session = useReadySession()
@@ -43,26 +43,29 @@ export function BillSheet({
   const { showToast } = useToast()
   const [busy, setBusy] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
-  // Paid the provider an amount of one's own, not a part the plan names: the plan
-  // then splits what is left of the bill among the others.
-  const [ownAmount, setOwnAmount] = useState<string | null>(null)
+  // The payment whose removal is waiting for a yes.
+  const [confirming, setConfirming] = useState<string | null>(null)
   if (!dashboard) return null
   const currency = dashboard.currency
   const meId = session.member.id
   const billLeftMinor = majorStringToMinor(bill.remainingMajor)
-  const ownMinor = ownAmount === null ? 0n : parseMoneyInput(ownAmount)
-  const ownTooMuch = ownMinor > billLeftMinor
-  const myPart = bill.assignees.find((assignee) => assignee.memberId === meId)
+  // Admins see every mark; anyone else the ones they paid or recorded.
+  const marks = bill.vendorPayments.filter(
+    (payment) =>
+      effectiveIsAdmin || payment.payerMemberId === meId || payment.recordedByMemberId === meId
+  )
 
-  async function run(key: string, action: () => Promise<void>) {
+  async function run(key: string, action: () => Promise<void>, done = copy.billSheetSaved) {
     if (!initData || busy) return
     setBusy(key)
     try {
       await action()
       await refresh()
-      showToast(copy.billSheetSaved, 'success')
+      showToast(done, 'success')
     } catch (error) {
-      if (!handleMiniAppRequestError(error)) showToast(copy.monthActionFailed, 'error')
+      // A closed month or someone else's mark: the server says which.
+      if (error instanceof BillPaymentRefusedError) showToast(error.message, 'error')
+      else if (!handleMiniAppRequestError(error)) showToast(copy.monthActionFailed, 'error')
     } finally {
       setBusy(null)
     }
@@ -138,8 +141,6 @@ export function BillSheet({
             <ul className="divide-y divide-border">
               {bill.assignees.map((assignee) => {
                 const left = majorStringToMinor(assignee.remainingMajor)
-                const canTakeOver = planOpen && left > 0n && assignee.memberId !== meId
-                const key = `take:${assignee.memberId}`
                 return (
                   <li key={`${assignee.memberId}:${assignee.amountMajor}`} className="py-2.5">
                     <div className="flex items-center gap-3">
@@ -168,26 +169,6 @@ export function BillSheet({
                         ) : null}
                       </span>
                     </div>
-                    {canTakeOver ? (
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        className="ml-12 mt-2"
-                        loading={busy === key}
-                        onClick={() =>
-                          void run(key, () =>
-                            recordMiniAppUtilityVendorPayment(initData ?? '', {
-                              utilityBillId: bill.id,
-                              payerMemberId: meId,
-                              amountMajor: assignee.remainingMajor,
-                              period: dashboard.period
-                            })
-                          )
-                        }
-                      >
-                        {copy.billSheetIPaid}
-                      </Button>
-                    ) : null}
                   </li>
                 )
               })}
@@ -196,99 +177,86 @@ export function BillSheet({
         </section>
 
         {planOpen && billLeftMinor > 0n ? (
-          ownAmount === null ? (
-            <Button
-              variant="secondary"
-              className="w-full"
-              onClick={() =>
-                setOwnAmount(
-                  myPart && majorStringToMinor(myPart.remainingMajor) > 0n
-                    ? myPart.remainingMajor
-                    : ''
-                )
-              }
-            >
-              <Wallet className="size-4" />
-              {copy.billSheetOwnPay}
-            </Button>
-          ) : (
-            <section className="space-y-2">
-              <AmountInput
-                label={copy.billSheetOwnPayAmount}
-                value={ownAmount}
-                currency={currency}
-                autoFocus
-                onChange={setOwnAmount}
-                footer={
-                  <p className={cn('text-xs', ownTooMuch ? 'text-danger' : 'text-faint')}>
-                    {copy.billSheetOwnPayLeft.replace(
-                      '{amount}',
-                      formatMoney(bill.remainingMajor, currency)
-                    )}
-                  </p>
-                }
-              />
-              <p className="px-1 text-xs text-faint">{copy.billSheetOwnPayHint}</p>
-              <Button
-                variant="primary"
-                className="w-full"
-                disabled={ownMinor <= 0n || ownTooMuch}
-                loading={busy === 'own'}
-                onClick={() =>
-                  void run('own', async () => {
-                    await recordMiniAppUtilityVendorPayment(initData ?? '', {
-                      utilityBillId: bill.id,
-                      payerMemberId: meId,
-                      amountMajor: minorToMajorString(ownMinor),
-                      period: dashboard.period
-                    })
-                    setOwnAmount(null)
-                  })
-                }
-              >
-                <Check className="size-4" strokeWidth={2.5} />
-                {copy.billSheetOwnPaySubmit.replace(
-                  '{amount}',
-                  formatMoney(minorToMajorString(ownMinor), currency)
-                )}
-              </Button>
-            </section>
-          )
+          <Button variant="secondary" className="w-full" onClick={onRecordPayment}>
+            <Wallet className="size-4" />
+            {copy.billPayOpen}
+          </Button>
         ) : null}
 
-        {effectiveIsAdmin && bill.vendorPayments.length > 0 ? (
+        {marks.length > 0 ? (
           <section className="rounded-[24px] bg-card p-4">
             <h3 className="mb-1 text-[13px] font-semibold text-muted-foreground">
               {copy.billSheetMarks}
             </h3>
             <ul className="divide-y divide-border">
-              {bill.vendorPayments.map((payment) => {
+              {marks.map((payment) => {
                 const key = `undo:${payment.id}`
+                const giftMinor = majorStringToMinor(payment.giftMajor ?? '0.00')
+                const gift = formatMoney(payment.giftMajor ?? '0.00', currency)
                 return (
-                  <li key={payment.id} className="flex items-center justify-between gap-3 py-2">
-                    <span className="min-w-0">
-                      <span className="block text-sm font-medium tabular-nums">
-                        {formatMoney(payment.amountMajor, currency)}
+                  <li key={payment.id} className="py-2">
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="min-w-0">
+                        <span className="block text-sm font-medium tabular-nums">
+                          {formatMoney(payment.amountMajor, currency)}
+                          {giftMinor > 0n ? (
+                            <span className="ml-2 text-xs font-normal text-faint">
+                              {copy.billPayMarkGift.replace('{amount}', gift)}
+                            </span>
+                          ) : null}
+                        </span>
+                        <span className="block truncate text-xs text-faint">
+                          {copy.billSheetMarkBy
+                            .replace('{name}', payment.payerDisplayName)
+                            .replace('{date}', formatFriendlyDate(payment.recordedAt, locale))}
+                        </span>
                       </span>
-                      <span className="block truncate text-xs text-faint">
-                        {copy.billSheetMarkBy
-                          .replace('{name}', payment.payerDisplayName)
-                          .replace('{date}', formatFriendlyDate(payment.recordedAt, locale))}
-                      </span>
-                    </span>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      loading={busy === key}
-                      onClick={() =>
-                        void run(key, () =>
-                          deleteMiniAppUtilityVendorPayment(initData ?? '', payment.id)
-                        )
-                      }
-                    >
-                      <Undo2 className="size-3.5" />
-                      {copy.billSheetUndo}
-                    </Button>
+                      {confirming !== payment.id &&
+                      (effectiveIsAdmin || (planOpen && !payment.fromPaymentRecord)) ? (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={busy !== null}
+                          onClick={() => setConfirming(payment.id)}
+                        >
+                          <Undo2 className="size-3.5" />
+                          {copy.billSheetUndo}
+                        </Button>
+                      ) : null}
+                    </div>
+                    {confirming === payment.id ? (
+                      <div className="mt-2 rounded-2xl bg-elevated p-3">
+                        <p className="text-[13px]">
+                          {giftMinor > 0n
+                            ? copy.billPayUndoConfirmGift.replace('{gift}', gift)
+                            : copy.billPayUndoConfirm}
+                        </p>
+                        <div className="mt-2 flex gap-2">
+                          <Button
+                            size="sm"
+                            variant="primary"
+                            loading={busy === key}
+                            onClick={() =>
+                              void run(
+                                key,
+                                () => deleteMiniAppUtilityVendorPayment(initData ?? '', payment.id),
+                                copy.billPayRemoved
+                              ).then(() => setConfirming(null))
+                            }
+                          >
+                            {copy.billPayUndo}
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            disabled={busy === key}
+                            onClick={() => setConfirming(null)}
+                          >
+                            {copy.billPayKeep}
+                          </Button>
+                        </div>
+                      </div>
+                    ) : null}
                   </li>
                 )
               })}

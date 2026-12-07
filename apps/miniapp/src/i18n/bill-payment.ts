@@ -1,0 +1,77 @@
+/**
+ * Copy for recording a payment straight to a bill's provider: which bill, how much,
+ * and what the part beyond one's own share becomes.
+ */
+export const en = {
+  billPayOpen: 'Record a bill payment',
+  billPayTitle: 'Bill payment',
+  billPayHint:
+    'What you paid the provider. The bot splits what is left of the bill among the others.',
+  billPayPick: 'Which bill did you pay?',
+  billPayYours: 'yours',
+  billPayLeft: '{amount} left',
+  billPayNothing: 'Every bill this month is paid.',
+  billPayOtherBill: 'Another bill',
+  billPayAmount: 'How much did you pay the provider?',
+  billPayTowardShare: 'Toward your share this month: {amount}',
+  billPayOwedAfter: 'After it, your share this month is {amount}',
+  billPayShareClosed: 'Your share this month will be paid',
+  billPayBillAfter: '{amount} will be left on the bill',
+  billPayOverBill: 'Only {amount} is left on this bill. Check the amount and the bill.',
+  billPayBeyondQuestion: 'How should the other {amount} count?',
+  billPayGift: 'As a gift',
+  billPayGiftHint: 'The others pay less: {each} each',
+  billPayRefund: 'To be paid back',
+  billPayRefundHint: 'The others will owe you {amount}',
+  billPaySubmit: 'Record {amount}',
+  billPaySaved: '{bill}: {amount} recorded',
+  billPaySavedGift: '{bill}: {amount} recorded. Gift: {gift}',
+  billPayPlanChanged: 'The plan changed. Check the new figures.',
+  billPayGiftTooBig:
+    'That much cannot be a gift: someone’s amount would go below zero. Choose “To be paid back”.',
+  billPayFailed: "Couldn't record it. Try again.",
+  billPayGiftOff: 'Not with this household’s settings: choose “To be paid back”.',
+  billPayUndoConfirm: 'Remove this payment record? The money stays with the provider.',
+  billPayUndoConfirmGift:
+    'Remove this payment record and the {gift} gift? The money stays with the provider.',
+  billPayUndo: 'Remove',
+  billPayKeep: 'Keep',
+  billPayRemoved: 'Record removed',
+  billPayMarkGift: 'gift {amount}'
+}
+
+export const ru: typeof en = {
+  billPayOpen: 'Записать оплату по счёту',
+  billPayTitle: 'Оплата по счёту',
+  billPayHint: 'Сколько вы заплатили поставщику. Остаток счёта бот разделит между остальными.',
+  billPayPick: 'Какой счёт вы оплатили?',
+  billPayYours: 'ваш',
+  billPayLeft: 'осталось {amount}',
+  billPayNothing: 'Все счета этого месяца уже оплачены.',
+  billPayOtherBill: 'Другой счёт',
+  billPayAmount: 'Сколько вы заплатили поставщику?',
+  billPayTowardShare: 'В счёт вашей доли за месяц — {amount}',
+  billPayOwedAfter: 'После оплаты ваша доля за месяц — {amount}',
+  billPayShareClosed: 'Ваша доля за месяц будет закрыта',
+  billPayBillAfter: 'По счёту останется {amount}',
+  billPayOverBill: 'По этому счёту осталось {amount}. Проверьте сумму и выбранный счёт.',
+  billPayBeyondQuestion: 'Как учесть ещё {amount}?',
+  billPayGift: 'Внести без возврата',
+  billPayGiftHint: 'Остальные заплатят меньше: по {each} каждому',
+  billPayRefund: 'Учесть к возврату',
+  billPayRefundHint: 'Остальные будут должны вам {amount}',
+  billPaySubmit: 'Записать оплату {amount}',
+  billPaySaved: '{bill}: записано {amount}',
+  billPaySavedGift: '{bill}: записано {amount}. Взнос без возврата — {gift}',
+  billPayPlanChanged: 'План изменился. Проверьте новый расчёт.',
+  billPayGiftTooBig:
+    'Столько не внести без возврата: у кого-то сумма станет меньше нуля. Выберите «Учесть к возврату».',
+  billPayFailed: 'Не удалось записать. Попробуйте ещё раз.',
+  billPayGiftOff: 'Недоступно при настройках этого дома. Выберите «Учесть к возврату».',
+  billPayUndoConfirm: 'Убрать запись об оплате? Деньги останутся у поставщика.',
+  billPayUndoConfirmGift: 'Убрать запись об оплате и взнос {gift}? Деньги останутся у поставщика.',
+  billPayUndo: 'Убрать',
+  billPayKeep: 'Оставить',
+  billPayRemoved: 'Запись убрана',
+  billPayMarkGift: 'взнос {amount}'
+}

@@ -7,6 +7,7 @@ import {
   KeyRound,
   Plus,
   RefreshCw,
+  Wallet,
   type LucideIcon
 } from 'lucide-react'
 import { useMemo, useState, type ReactNode } from 'react'
@@ -21,6 +22,7 @@ import { useToast } from '@/components/toast'
 import { Button } from '@/components/ui/button'
 import { Sheet } from '@/components/ui/dialog'
 import { Skeleton } from '@/components/ui/skeleton'
+import { BillPaymentSheet } from '@/features/bill-payment/bill-payment-sheet'
 import { ContributionSheet } from '@/features/contribution/contribution-sheet'
 import { PaymentEditor, type PaymentPrefill } from '@/features/forms/payment-form'
 import { RentEditor } from '@/features/forms/rent-form'
@@ -61,6 +63,8 @@ export function MonthView() {
   const [rentOpen, setRentOpen] = useState(false)
   const [payment, setPayment] = useState<PaymentPrefill | 'blank' | null>(null)
   const [contributionOpen, setContributionOpen] = useState(false)
+  // A bill payment being recorded: on a bill, or null to pick one first.
+  const [paying, setPaying] = useState<{ billId: string | null } | null>(null)
 
   const model = useMemo(() => {
     if (!dashboard) return null
@@ -231,15 +235,18 @@ export function MonthView() {
           onSelect={(row) => openMember('utilities', utilities, row)}
         />
 
-        <Button
-          size="sm"
-          variant="secondary"
-          className="mt-3"
-          onClick={() => setContributionOpen(true)}
-        >
-          <HandHeart className="size-3.5" />
-          {copy.contributionOpen}
-        </Button>
+        <div className="mt-3 flex flex-wrap gap-2">
+          {model.planOpen ? (
+            <Button size="sm" variant="secondary" onClick={() => setPaying({ billId: null })}>
+              <Wallet className="size-3.5" />
+              {copy.billPayOpen}
+            </Button>
+          ) : null}
+          <Button size="sm" variant="secondary" onClick={() => setContributionOpen(true)}>
+            <HandHeart className="size-3.5" />
+            {copy.contributionOpen}
+          </Button>
+        </div>
       </KindCard>
 
       <KindCard
@@ -365,6 +372,10 @@ export function MonthView() {
             setEditingBill(openBill)
             setBillId(null)
           }}
+          onRecordPayment={() => {
+            setPaying({ billId: openBill.id })
+            setBillId(null)
+          }}
         />
       ) : null}
       {editingBill ? (
@@ -393,6 +404,12 @@ export function MonthView() {
       />
       <RentEditor open={rentOpen} onOpenChange={setRentOpen} />
       <ContributionSheet open={contributionOpen} onOpenChange={setContributionOpen} />
+      {paying ? (
+        <BillPaymentSheet
+          billId={paying.billId}
+          onOpenChange={(open) => !open && setPaying(null)}
+        />
+      ) : null}
       {payment ? (
         <PaymentEditor
           open

@@ -985,12 +985,23 @@ export const utilityContributions = pgTable(
     note: text('note'),
     /** [{ memberId, amountMinor }]: how much each other member's amount goes down. */
     shares: jsonb('shares').notNull(),
+    /**
+     * Set when the contribution is what a bill payment came to beyond the payer's own
+     * share: removing that payment takes the contribution with it.
+     */
+    vendorPaymentFactId: uuid('vendor_payment_fact_id').references(
+      () => utilityVendorPaymentFacts.id,
+      { onDelete: 'cascade' }
+    ),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull()
   },
   (table) => ({
     householdIdx: index('utility_contributions_household_idx').on(
       table.householdId,
       table.createdAt
+    ),
+    vendorPaymentIdx: index('utility_contributions_vendor_payment_idx').on(
+      table.vendorPaymentFactId
     ),
     amountCheck: check('utility_contributions_positive_amount', sql`${table.amountMinor} > 0`),
     currencyCheck: check(

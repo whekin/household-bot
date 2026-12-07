@@ -40,7 +40,9 @@ export {
   type AnonymousFeedbackSubmitResult
 } from './anonymous-feedback-service'
 export {
+  BillPaymentError,
   createFinanceCommandService,
+  type BillPaymentErrorCode,
   type FinanceBalanceMovement,
   type FinanceBillingAuditExport,
   type FinanceClosePaymentPeriodResult,

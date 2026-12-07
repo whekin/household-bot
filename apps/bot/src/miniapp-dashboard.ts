@@ -213,6 +213,9 @@ export async function loadMiniAppDashboardPayload(input: {
             payerMemberId: payment.payerMemberId,
             payerDisplayName: payment.payerDisplayName,
             amountMajor: payment.amount.toMajorString(),
+            giftMajor: payment.gift.toMajorString(),
+            recordedByMemberId: payment.recordedByMemberId,
+            fromPaymentRecord: payment.fromPaymentRecord,
             matchedPlan: payment.matchedPlan,
             recordedAt: payment.recordedAt.toString()
           }))

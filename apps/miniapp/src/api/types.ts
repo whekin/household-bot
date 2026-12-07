@@ -164,6 +164,10 @@ export interface MiniAppDashboard {
       payerMemberId: string
       payerDisplayName: string
       amountMajor: string
+      /** How much of it was given to the others; absent or "0.00" when none. */
+      giftMajor?: string
+      recordedByMemberId?: string | null
+      fromPaymentRecord?: boolean
       matchedPlan: boolean
       recordedAt: string
     }[]
