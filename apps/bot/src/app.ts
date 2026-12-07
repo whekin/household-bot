@@ -55,6 +55,7 @@ import { createMiniAppDashboardHandler } from './miniapp-dashboard'
 import { withMiniAppTiming } from './miniapp-timing'
 import {
   createMiniAppAddPaymentHandler,
+  createMiniAppChipInHandler,
   createMiniAppContributionsHandler,
   createMiniAppRepaymentsHandler,
   createMiniAppAddPurchaseHandler,
@@ -1198,6 +1199,16 @@ export async function createBotRuntimeApp(): Promise<BotRuntimeApp> {
           botToken: runtime.telegramBotToken,
           onboardingService: householdOnboardingService,
           financeServiceForHousehold
+        })
+      : undefined,
+    miniAppChipIn: householdOnboardingService
+      ? createMiniAppChipInHandler({
+          allowedOrigins: runtime.miniAppAllowedOrigins,
+          botToken: runtime.telegramBotToken,
+          onboardingService: householdOnboardingService,
+          financeServiceForHousehold,
+          ...(purchaseTopicNoticeService ? { purchaseTopicNoticeService } : {}),
+          logger: getLogger('miniapp-chip-in')
         })
       : undefined,
     miniAppAddPayment:

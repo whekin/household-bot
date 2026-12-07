@@ -1,9 +1,19 @@
+import {
+  chipInAskIsLower,
+  chipInCapMinor,
+  chipInShares,
+  type ChipInAsk,
+  type ChipInChoice
+} from '@household/domain'
+
 import { majorStringToMinor, minorToMajorString } from '@/lib/money'
 import type {
+  ChipInCommand,
   ContributionCommand,
   MiniAppAdminCycleState,
   MiniAppAdminSettingsPayload,
   MiniAppBalanceStatement,
+  MiniAppChipIn,
   MiniAppContribution,
   MiniAppContributions,
   MiniAppDashboard,
@@ -1122,4 +1132,108 @@ export function demoContributionCommand(
 
   demoContributionStore.set(scenario, list)
   return { contributions: structuredClone(list), periods }
+}
+
+type DemoChipIn = { ask: ChipInAsk; choices: Map<string, ChipInChoice> }
+const demoChipInStore = new Map<string, DemoChipIn>()
+
+/**
+ * The /api/miniapp/chip-in endpoint for the demo household: a 250 ₾ snow shovel that
+ * Chorbanaut bought, worked out with the same rules as the bot.
+ */
+export function demoChipInCommand(
+  scenario: DemoScenarioId,
+  command: ChipInCommand,
+  options: { viewerId: string }
+): MiniAppChipIn | null {
+  const key = `${scenario}:${command.purchaseId}`
+  const payer: MemberId = 'member-chorb'
+  const viewer = MEMBER_IDS.find((id) => id === options.viewerId) ?? payer
+  const total = 25000n
+  // Opened straight from a card link: the chip-in is already on.
+  let state = demoChipInStore.get(key) ?? {
+    ask: { kind: 'fraction', denominator: 3 } as ChipInAsk,
+    choices: new Map<string, ChipInChoice>([['member-el', { kind: 'equal' }]])
+  }
+  if (command.action === 'stop') {
+    demoChipInStore.delete(key)
+    return null
+  }
+  if (command.action === 'ask') {
+    const ask: ChipInAsk =
+      command.ask.kind === 'amount'
+        ? { kind: 'amount', amountMinor: majorStringToMinor(command.ask.amountMajor) }
+        : command.ask
+    if (!chipInAskIsLower(total, state.ask, ask)) throw new Error('The ask can only go down')
+    state = { ...state, ask }
+  }
+  if (command.action === 'choose') {
+    if (viewer === payer) throw new Error('The payer covers the rest')
+    const choices = new Map(state.choices)
+    const choice = command.choice
+    if (choice === null) choices.delete(viewer)
+    else
+      choices.set(
+        viewer,
+        choice.kind === 'amount'
+          ? { kind: 'amount', amountMinor: majorStringToMinor(choice.amountMajor) }
+          : choice
+      )
+    chipInShares({ totalMinor: total, payerId: payer, ask: state.ask, choices })
+    state = { ...state, choices }
+  }
+  demoChipInStore.set(key, state)
+
+  const shares = chipInShares({
+    totalMinor: total,
+    payerId: payer,
+    ask: state.ask,
+    choices: state.choices
+  })
+  const next = chipInShares({
+    totalMinor: total,
+    payerId: payer,
+    ask: state.ask,
+    choices: new Map([...state.choices, ['next', { kind: 'equal' }]])
+  }).get('next')!
+  const all = chipInShares({
+    totalMinor: total,
+    payerId: payer,
+    ask: state.ask,
+    choices: new Map(
+      MEMBER_IDS.filter((id) => id !== payer).map((id) => {
+        const choice = state.choices.get(id)
+        return [id, choice?.kind === 'amount' ? choice : { kind: 'equal' }]
+      })
+    )
+  })
+  const cap = chipInCapMinor(total, state.ask)
+  const major = (minor: bigint) => minorToMajorString(minor)
+  return {
+    purchaseId: command.purchaseId,
+    description: 'Snow shovel',
+    amountMajor: major(total),
+    currency: 'GEL',
+    payerMemberId: payer,
+    payerDisplayName: NAMES[payer],
+    billingPeriod: currentPeriod(),
+    open: true,
+    ask:
+      state.ask.kind === 'amount'
+        ? { kind: 'amount', amountMajor: major(state.ask.amountMinor) }
+        : state.ask,
+    capMajor: cap === null ? null : major(cap),
+    members: MEMBER_IDS.map((id) => {
+      const choice = state.choices.get(id)
+      return {
+        memberId: id,
+        displayName: NAMES[id],
+        answer: id === payer ? 'payer' : (choice?.kind ?? 'pending'),
+        shareMajor: major(shares.get(id) ?? 0n)
+      }
+    }),
+    collectedMajor: major(total - (shares.get(payer) ?? 0n)),
+    equalNextMajor: major(next),
+    equalAllMajor: major(all.get('demo-member') ?? 0n)
+  }
 }

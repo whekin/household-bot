@@ -3,6 +3,7 @@ import {
   localDateInTimezone,
   resolveCycleExchangeRate
 } from './cycle-exchange-rate'
+import { createChipInService } from './chip-in-service'
 import { CONTRIBUTION_PLAN_ID, createContributionService } from './contribution-service'
 import { createRepaymentService } from './repayment-service'
 import { netRepaymentObligations } from '@household/domain'
@@ -4583,6 +4584,7 @@ export interface FinanceCommandService {
   reconcilePaymentPurchaseAllocations(paymentId: string): Promise<void>
   repayments: ReturnType<typeof createRepaymentService>
   contributions: ReturnType<typeof createContributionService>
+  chipIns: ReturnType<typeof createChipInService>
   getMemberByTelegramUserId(telegramUserId: string): Promise<FinanceMemberRecord | null>
   listMembers(): Promise<readonly FinanceMemberRecord[]>
   listCycleHistory(): Promise<readonly FinanceCycleHistoryEntry[]>
@@ -5487,6 +5489,48 @@ export function createFinanceCommandService(
         const cycle = await getDefaultOpenCycle(dependencies)
         if (cycle)
           await buildFinanceDashboard(dependencies, cycle.period, { forcePlanRefresh: true })
+      }
+    }),
+    chipIns: createChipInService({
+      repository: rawDependencies.repository,
+      async context() {
+        operationCache.reset()
+        const [members, cycle] = await Promise.all([
+          householdConfigurationRepository.listHouseholdMembers(dependencies.householdId),
+          getDefaultOpenCycle(dependencies)
+        ])
+        return { members, openPeriod: cycle?.period ?? null }
+      },
+      purchase: (purchaseId) => rawDependencies.repository.getParsedPurchase(purchaseId),
+      async saveSplit(purchase, shares) {
+        const members = await householdConfigurationRepository.listHouseholdMembers(
+          dependencies.householdId
+        )
+        const ids = [
+          purchase.payerMemberId,
+          ...members.filter((member) => member.status === 'active').map((member) => member.id)
+        ].filter((id, index, all) => all.indexOf(id) === index)
+        const major = (minor: bigint) => Money.fromMinor(minor, purchase.currency).toMajorString()
+        await service.updatePurchase(
+          purchase.id,
+          purchase.description ?? '',
+          major(purchase.amountMinor),
+          purchase.currency,
+          shares
+            ? {
+                mode: 'custom_amounts',
+                participants: ids.map((memberId) => {
+                  const minor = shares.get(memberId) ?? 0n
+                  return minor > 0n
+                    ? { memberId, included: true, shareAmountMajor: major(minor) }
+                    : { memberId, included: false }
+                })
+              }
+            : {
+                mode: 'equal',
+                participants: ids.map((memberId) => ({ memberId, included: true }))
+              }
+        )
       }
     }),
     repayments: createRepaymentService({

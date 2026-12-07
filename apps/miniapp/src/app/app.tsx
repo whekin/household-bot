@@ -10,6 +10,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { ToastProvider } from '@/components/toast'
 import { ViewErrorBoundary } from '@/components/view-error-boundary'
 import { AddSheet, type AddChoice } from '@/features/add/add-sheet'
+import { chipInHash, launchChipInRoute } from '@/features/chip-in/chip-in-route'
 import { HomeView } from '@/features/home/home-view'
 import {
   launchStatementRoute,
@@ -54,6 +55,9 @@ const StatementView = lazy(() =>
   import('@/features/statement/statement-view').then((module) => ({
     default: module.StatementView
   }))
+)
+const ChipInSheet = lazy(() =>
+  import('@/features/chip-in/chip-in-sheet').then((module) => ({ default: module.ChipInSheet }))
 )
 const RoutinesView = lazy(() =>
   import('@/features/routines/routines-view').then((module) => ({ default: module.RoutinesView }))
@@ -244,14 +248,18 @@ function AuthenticatedApp() {
   const [tab, setTab] = useState<TabId>(tabFromHash)
   const [addOpen, setAddOpen] = useState(false)
   const [buys, setBuys] = useState({ open: false, transfer: false })
+  // A purchase card's "chip in" button opens the app straight onto that purchase.
+  const [chipIn, setChipIn] = useState<string | null>(launchChipInRoute)
 
-  const hash = routinesOpen
-    ? '#routines'
-    : statement
-      ? statementHash(statement)
-      : tab === 'home'
-        ? ''
-        : `#${tab}`
+  const hash = chipIn
+    ? chipInHash(chipIn)
+    : routinesOpen
+      ? '#routines'
+      : statement
+        ? statementHash(statement)
+        : tab === 'home'
+          ? ''
+          : `#${tab}`
   const screen = routinesOpen ? 'routines' : statement ? 'statement' : tab
   useEffect(() => {
     if (window.location.hash !== hash) {
@@ -305,6 +313,13 @@ function AuthenticatedApp() {
         </div>
         <TabBar tab={routinesOpen ? 'house' : tab} onChange={nav.navigate} onAdd={nav.openAdd} />
         <ShellSheets addOpen={addOpen} setAddOpen={setAddOpen} buys={buys} setBuys={setBuys} />
+        {chipIn ? (
+          <ViewErrorBoundary key={chipIn} fallback={<SheetError onClose={() => setChipIn(null)} />}>
+            <Suspense fallback={null}>
+              <ChipInSheet purchaseId={chipIn} onClose={() => setChipIn(null)} />
+            </Suspense>
+          </ViewErrorBoundary>
+        ) : null}
       </DashboardProvider>
     </AppNavContext.Provider>
   )

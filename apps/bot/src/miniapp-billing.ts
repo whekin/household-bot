@@ -1,6 +1,9 @@
 import {
+  ChipInError,
   ContributionError,
   RepaymentError,
+  type ChipInCommand,
+  type ChipInView,
   type ContributionCommand,
   type RepaymentCommand
 } from '@household/application'
@@ -10,7 +13,13 @@ import type {
   HouseholdAuditNotificationService,
   HouseholdOnboardingService
 } from '@household/application'
-import { BillingPeriod } from '@household/domain'
+import {
+  BillingPeriod,
+  DomainError,
+  Money,
+  type ChipInAsk,
+  type ChipInChoice
+} from '@household/domain'
 import type { Logger } from '@household/observability'
 import { serializeUtilityResolutionAssignments } from './audit-metadata'
 import type { LivePaymentCardService } from './live-payment-cards'
@@ -3046,6 +3055,150 @@ export function createMiniAppContributionsHandler(options: {
       } catch (error) {
         if (
           error instanceof ContributionError ||
+          error instanceof RangeError ||
+          error instanceof SyntaxError
+        )
+          return miniAppJsonResponse({ ok: false, error: error.message }, 400, origin)
+        const validation = toMiniAppClientValidationError(error)
+        if (validation) return miniAppJsonResponse({ ok: false, error: validation }, 400, origin)
+        return miniAppErrorResponse(error, origin)
+      }
+    }
+  }
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+function readChipInAsk(value: unknown, currency: ChipInView['currency']): ChipInAsk {
+  const ask = value as Record<string, unknown> | null
+  if (ask?.kind === 'none') return { kind: 'none' }
+  if (ask?.kind === 'fraction' && typeof ask.denominator === 'number')
+    return { kind: 'fraction', denominator: ask.denominator }
+  if (ask?.kind === 'amount' && typeof ask.amountMajor === 'string')
+    return { kind: 'amount', amountMinor: Money.fromMajor(ask.amountMajor, currency).amountMinor }
+  throw new ChipInError('Invalid chip-in ask')
+}
+
+function readChipInChoice(value: unknown, currency: ChipInView['currency']): ChipInChoice | null {
+  if (value === null) return null
+  const choice = value as Record<string, unknown> | undefined
+  if (choice?.kind === 'equal' || choice?.kind === 'declined') return { kind: choice.kind }
+  if (choice?.kind === 'amount' && typeof choice.amountMajor === 'string')
+    return {
+      kind: 'amount',
+      amountMinor: Money.fromMajor(choice.amountMajor, currency).amountMinor
+    }
+  throw new ChipInError('Invalid chip-in answer')
+}
+
+function serializeChipIn(
+  view: ChipInView,
+  displayNameOf: (memberId: string) => string
+): Record<string, unknown> {
+  const major = (minor: bigint) => Money.fromMinor(minor, view.currency).toMajorString()
+  return {
+    purchaseId: view.purchaseId,
+    description: view.description,
+    amountMajor: major(view.amountMinor),
+    currency: view.currency,
+    payerMemberId: view.payerMemberId,
+    payerDisplayName: displayNameOf(view.payerMemberId),
+    billingPeriod: view.billingPeriod,
+    open: view.open,
+    ask:
+      view.ask.kind === 'amount'
+        ? { kind: 'amount', amountMajor: major(view.ask.amountMinor) }
+        : view.ask,
+    capMajor: view.capMinor === null ? null : major(view.capMinor),
+    members: view.members.map((member) => ({
+      memberId: member.memberId,
+      displayName: displayNameOf(member.memberId),
+      answer: member.answer,
+      shareMajor: major(member.shareMinor)
+    })),
+    collectedMajor: major(view.collectedMinor),
+    equalNextMajor: major(view.equalNextMinor),
+    equalAllMajor: major(view.equalAllMinor)
+  }
+}
+
+/**
+ * Chipping in on a purchase the payer bought without asking. Anyone living here
+ * looks and answers for themselves; the payer starts, stops and lowers the ask.
+ * Every change redraws the purchase card in the chat.
+ */
+export function createMiniAppChipInHandler(options: {
+  allowedOrigins: readonly string[]
+  botToken: string
+  onboardingService: HouseholdOnboardingService
+  financeServiceForHousehold: (householdId: string) => FinanceCommandService
+  purchaseTopicNoticeService?: PurchaseTopicNoticeService
+  logger?: Logger
+}): { handler: (request: Request) => Promise<Response> } {
+  const sessionService = createMiniAppSessionService(options)
+  return {
+    handler: async (request) => {
+      const origin = allowedMiniAppOrigin(request, options.allowedOrigins)
+      if (request.method === 'OPTIONS') return miniAppJsonResponse({ ok: true }, 204, origin)
+      if (request.method !== 'POST')
+        return miniAppJsonResponse({ ok: false, error: 'Method Not Allowed' }, 405, origin)
+      try {
+        const auth = await authenticateMemberSession(
+          request.clone() as Request,
+          sessionService,
+          origin
+        )
+        if (auth instanceof Response) return auth
+        const body: unknown = await request.json()
+        if (!body || typeof body !== 'object' || Array.isArray(body))
+          throw new ChipInError('Invalid chip-in command')
+        const payload = body as Record<string, unknown>
+        const purchaseId = typeof payload.purchaseId === 'string' ? payload.purchaseId : ''
+        if (!UUID.test(purchaseId)) throw new ChipInError('Invalid purchase')
+
+        const householdId = auth.member.householdId
+        const service = options.financeServiceForHousehold(householdId)
+        const current = await service.chipIns.view(purchaseId)
+        const currency = current?.currency ?? 'GEL'
+        let command: ChipInCommand
+        if (payload.action === 'get') command = { action: 'get', purchaseId }
+        else if (payload.action === 'start') command = { action: 'start', purchaseId }
+        else if (payload.action === 'stop') command = { action: 'stop', purchaseId }
+        else if (payload.action === 'ask')
+          command = { action: 'ask', purchaseId, ask: readChipInAsk(payload.ask, currency) }
+        else if (payload.action === 'choose' && 'choice' in payload)
+          command = {
+            action: 'choose',
+            purchaseId,
+            choice: readChipInChoice(payload.choice, currency)
+          }
+        else throw new ChipInError('Invalid chip-in command')
+
+        const view = await service.chipIns.execute(auth.member.id, command)
+        if (command.action !== 'get')
+          await recordMiniAppPurchaseTopicNotice({
+            service: options.purchaseTopicNoticeService,
+            logger: options.logger,
+            action: 'sync',
+            householdId,
+            purchaseId
+          })
+        const members = await service.listMembers()
+        const displayNameOf = (memberId: string) =>
+          members.find((member) => member.id === memberId)?.displayName ?? '—'
+        return miniAppJsonResponse(
+          {
+            ok: true,
+            authorized: true,
+            chipIn: view ? serializeChipIn(view, displayNameOf) : null
+          },
+          200,
+          origin
+        )
+      } catch (error) {
+        if (
+          error instanceof ChipInError ||
+          error instanceof DomainError ||
           error instanceof RangeError ||
           error instanceof SyntaxError
         )

@@ -198,6 +198,7 @@ export interface BotWebhookServerOptions {
   miniAppPurchaseBill?: { handler: (request: Request) => Promise<Response> } | undefined
   miniAppRepayments?: { handler: (request: Request) => Promise<Response> } | undefined
   miniAppContributions?: { handler: (request: Request) => Promise<Response> } | undefined
+  miniAppChipIn?: { handler: (request: Request) => Promise<Response> } | undefined
   miniAppAddPayment?:
     | {
         path?: string
@@ -524,6 +525,9 @@ export function createBotWebhookServer(options: BotWebhookServerOptions): {
 
       if (options.miniAppContributions && url.pathname === '/api/miniapp/contributions') {
         return await options.miniAppContributions.handler(request)
+      }
+      if (options.miniAppChipIn && url.pathname === '/api/miniapp/chip-in') {
+        return await options.miniAppChipIn.handler(request)
       }
       if (options.miniAppAddPayment && url.pathname === miniAppAddPaymentPath) {
         return await options.miniAppAddPayment.handler(request)

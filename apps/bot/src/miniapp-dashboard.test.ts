@@ -37,6 +37,12 @@ function repository(
       throw new Error('not used')
     },
     deleteContribution: async () => false,
+    getChipIn: async () => null,
+    listChipInPurchaseIds: async () => [],
+    startChipIn: async () => false,
+    setChipInAsk: async () => {},
+    setChipInChoice: async () => {},
+    deleteChipIn: async () => false,
     addRepayment: async (input) => ({ ...input, createdAt: '2026-09-15T00:00:00Z' }),
     transitionRepayment: async () => false,
     getMemberByTelegramUserId: async () => member,

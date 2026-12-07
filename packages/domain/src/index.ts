@@ -87,3 +87,5 @@ export {
   replayPaymentPurchaseFunding
 } from './payment-funding-revision'
 export type { PaymentFundingContext } from './payment-funding-revision'
+export { CHIP_IN_FRACTIONS, chipInAskIsLower, chipInCapMinor, chipInShares } from './chip-in'
+export type { ChipInAsk, ChipInChoice } from './chip-in'

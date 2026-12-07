@@ -22,6 +22,7 @@ import {
   parsePaymentFundingContext,
   type CurrencyCode
 } from '@household/domain'
+import { createChipInRepository } from './chip-in-repository'
 import { createContributionRepository } from './contribution-repository'
 import { createRepaymentRepository } from './repayment-repository'
 import { createUtilityBillImportRepository } from './utility-bill-import-repository'
@@ -560,6 +561,7 @@ export function createDbFinanceRepository(
   const repository: FinanceRepository = {
     ...createRepaymentRepository(db, householdId),
     ...createContributionRepository(db, householdId),
+    ...createChipInRepository(db, householdId),
     async getMemberByTelegramUserId(telegramUserId) {
       const rows = await db
         .select({

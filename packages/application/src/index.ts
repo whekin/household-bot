@@ -6,6 +6,14 @@ export {
   type ContributionList
 } from './contribution-service'
 export {
+  ChipInError,
+  createChipInService,
+  DEFAULT_CHIP_IN_ASK,
+  type ChipInAnswer,
+  type ChipInCommand,
+  type ChipInView
+} from './chip-in-service'
+export {
   UTILITY_ROUNDING_SHORTCUT_MAX_MINOR,
   UTILITY_ROUNDING_AUTOMATIC_MAX_MINOR,
   createUtilityBillImportService,

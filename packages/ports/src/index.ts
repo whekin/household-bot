@@ -1,3 +1,4 @@
+export * from './chip-ins'
 export * from './contributions'
 export * from './repayments'
 export * from './utility-bill-import'

@@ -209,6 +209,17 @@ export interface BotTranslationCatalog {
     outdatedParticipantButton: string
     splitEqualLine: (participantCount: number, perHead: string | null) => string
     splitCustomLine: string
+    splitChipInLine: string
+    chipInButton: string
+    chipInStartButton: string
+    chipInAskLine: (ask: string) => string
+    chipInAskNoLimit: string
+    chipInCollectedLine: (collected: string, total: string) => string
+    chipInDeclinedLine: (displayNames: string) => string
+    chipInPendingLine: (displayNames: string) => string
+    chipInStartedToast: string
+    chipInPayerOnly: string
+    chipInClosed: string
     payerLine: (displayName: string) => string
     payerSplitLine: (displayName: string, split: string) => string
     billLine: (month: string) => string

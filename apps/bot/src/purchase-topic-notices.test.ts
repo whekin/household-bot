@@ -168,6 +168,75 @@ const leave = { text: '🙅 Я не участвую', callback_data: `purchase_
 const join = { text: '↩️ Я участвую', callback_data: `purchase_saved:me:in:${PURCHASE_ID}` }
 
 describe('renderPurchaseTopicNotice', () => {
+  test('a chip-in card shows the ask, who chipped in and who did not, with a button to the app', () => {
+    const link = `https://t.me/household_bot/app?startapp=chipin_${PURCHASE_ID}`
+    const rendered = renderPurchaseTopicNotice({
+      locale: 'ru',
+      purchase: purchase({
+        amountMinor: 25000n,
+        description: 'Лопата',
+        splitMode: 'custom_amounts'
+      }),
+      members,
+      billingPeriod: '2027-01',
+      chipIn: {
+        link,
+        canStart: true,
+        view: {
+          purchaseId: PURCHASE_ID,
+          description: 'Лопата',
+          amountMinor: 25000n,
+          currency: 'GEL',
+          payerMemberId: 'member-1',
+          billingPeriod: '2027-01',
+          open: true,
+          ask: { kind: 'fraction', denominator: 3 },
+          capMinor: 8333n,
+          members: [
+            { memberId: 'member-1', answer: 'payer', shareMinor: 16667n },
+            { memberId: 'member-2', answer: 'equal', shareMinor: 8333n },
+            { memberId: 'member-3', answer: 'declined', shareMinor: 0n }
+          ],
+          collectedMinor: 8333n,
+          equalNextMinor: 8333n,
+          equalAllMinor: 8333n
+        }
+      }
+    })
+    expect(rendered.text.split('\n')).toEqual([
+      '🛒 <b>Лопата · 250 ₾</b>',
+      '💳 Стас · скидываемся по желанию',
+      '🧾 В счёт за январь',
+      '',
+      'Просьба: не больше ⅓ (83.33 ₾) с человека',
+      'Собрано 83.33 ₾ из 250 ₾',
+      '',
+      'Стас +83.33 ₾',
+      'Дима −83.33 ₾',
+      'Не участвуют: Алиса'
+    ])
+    expect(rendered.replyMarkup?.inline_keyboard).toEqual([[{ text: '🤝 Скинуться', url: link }]])
+  })
+
+  test('the payer can turn an even purchase into a chip-in while its bill is open', () => {
+    const open = renderPurchaseTopicNotice({
+      locale: 'ru',
+      purchase: purchase(),
+      members,
+      chipIn: { view: null, link: null, canStart: true }
+    })
+    expect(open.replyMarkup?.inline_keyboard.at(-1)).toEqual([
+      { text: '🤝 По желанию', callback_data: `purchase_saved:chipin:${PURCHASE_ID}` }
+    ])
+    const closed = renderPurchaseTopicNotice({
+      locale: 'ru',
+      purchase: purchase(),
+      members,
+      chipIn: { view: null, link: null, canStart: false }
+    })
+    expect(closed.replyMarkup?.inline_keyboard).toHaveLength(1)
+  })
+
   test('says which bill the purchase goes into', () => {
     const [, , bill] = renderPurchaseTopicNotice({
       locale: 'ru',

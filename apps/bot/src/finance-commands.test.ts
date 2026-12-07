@@ -402,6 +402,7 @@ function createFinanceService(): FinanceCommandService {
     reconcilePaymentPurchaseAllocations: async () => {},
     repayments: { execute: async () => [] },
     contributions: { execute: async () => ({ contributions: [], periods: [] }) },
+    chipIns: { view: async () => null, execute: async () => null },
     getMemberByTelegramUserId: async (telegramUserId) =>
       telegramUserId === '123456'
         ? {

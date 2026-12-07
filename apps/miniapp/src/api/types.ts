@@ -427,3 +427,45 @@ export interface MiniAppContributions {
   /** Bills a new contribution may go into: the open one first, then the next. */
   periods: readonly string[]
 }
+
+/** How much the payer asks of each member at most. */
+export type MiniAppChipInAsk =
+  | { kind: 'none' }
+  | { kind: 'fraction'; denominator: number }
+  | { kind: 'amount'; amountMajor: string }
+
+export type MiniAppChipInAnswer = 'payer' | 'equal' | 'amount' | 'declined' | 'pending'
+
+export type MiniAppChipInChoice =
+  | { kind: 'equal' }
+  | { kind: 'declined' }
+  | { kind: 'amount'; amountMajor: string }
+  | null
+
+/** A purchase the others chip in on by choice, as the viewer sees it. */
+export type MiniAppChipIn = {
+  purchaseId: string
+  description: string | null
+  amountMajor: string
+  currency: 'USD' | 'GEL'
+  payerMemberId: string
+  payerDisplayName: string
+  billingPeriod: string | null
+  /** Answers change only while the purchase's bill is open. */
+  open: boolean
+  ask: MiniAppChipInAsk
+  /** The most one member is asked for; null when there is no limit. */
+  capMajor: string | null
+  /** The payer first, then everyone living here. */
+  members: {
+    memberId: string
+    displayName: string
+    answer: MiniAppChipInAnswer
+    shareMajor: string
+  }[]
+  collectedMajor: string
+  /** What one more member on "equal" would pay now. */
+  equalNextMajor: string
+  /** What "equal" comes to if everyone joined. */
+  equalAllMajor: string
+}

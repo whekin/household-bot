@@ -187,6 +187,47 @@ class FinanceRepositoryStub implements FinanceRepository {
     this.contributions = this.contributions.filter((record) => record.id !== id)
     return this.contributions.length < before
   }
+  chipIns: import('@household/ports').PurchaseChipIn[] = []
+  async getChipIn(purchaseId: string) {
+    return this.chipIns.find((record) => record.purchaseId === purchaseId) ?? null
+  }
+  async listChipInPurchaseIds() {
+    return this.chipIns.map((record) => record.purchaseId)
+  }
+  async startChipIn(input: { purchaseId: string; ask: import('@household/domain').ChipInAsk }) {
+    if (this.chipIns.some((record) => record.purchaseId === input.purchaseId)) return false
+    this.chipIns.push({ ...input, choices: [], createdAt: '2026-03-20T00:00:00Z' })
+    return true
+  }
+  async setChipInAsk(input: { purchaseId: string; ask: import('@household/domain').ChipInAsk }) {
+    this.chipIns = this.chipIns.map((record) =>
+      record.purchaseId === input.purchaseId ? { ...record, ask: input.ask } : record
+    )
+  }
+  async setChipInChoice(input: {
+    purchaseId: string
+    memberId: string
+    choice: import('@household/domain').ChipInChoice | null
+  }) {
+    this.chipIns = this.chipIns.map((record) => {
+      if (record.purchaseId !== input.purchaseId) return record
+      const others = record.choices.filter((entry) => entry.memberId !== input.memberId)
+      return {
+        ...record,
+        choices: input.choice
+          ? [
+              ...others,
+              { memberId: input.memberId, choice: input.choice, updatedAt: '2026-03-20T00:00:00Z' }
+            ]
+          : others
+      }
+    })
+  }
+  async deleteChipIn(purchaseId: string) {
+    const before = this.chipIns.length
+    this.chipIns = this.chipIns.filter((record) => record.purchaseId !== purchaseId)
+    return this.chipIns.length < before
+  }
   async getMemberByTelegramUserId(): Promise<FinanceMemberRecord | null> {
     return this.member
   }

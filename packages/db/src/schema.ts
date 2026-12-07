@@ -7,6 +7,7 @@ import {
   integer,
   jsonb,
   pgTable,
+  primaryKey,
   text,
   timestamp,
   uniqueIndex,
@@ -997,6 +998,57 @@ export const utilityContributions = pgTable(
       sql`${table.currency} in ('GEL', 'USD')`
     ),
     periodCheck: check('utility_contributions_period', sql`${table.period} ~ '^[0-9]{4}-[0-9]{2}$'`)
+  })
+)
+
+/** A purchase the others chip in on by choice; the payer's ask. */
+export const purchaseChipIns = pgTable(
+  'purchase_chip_ins',
+  {
+    purchaseMessageId: uuid('purchase_message_id')
+      .primaryKey()
+      .references(() => purchaseMessages.id, { onDelete: 'cascade' }),
+    householdId: uuid('household_id')
+      .notNull()
+      .references(() => households.id, { onDelete: 'cascade' }),
+    askKind: text('ask_kind').notNull(),
+    askDenominator: integer('ask_denominator'),
+    askAmountMinor: bigint('ask_amount_minor', { mode: 'bigint' }),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull()
+  },
+  (table) => ({
+    householdIdx: index('purchase_chip_ins_household_idx').on(table.householdId),
+    askCheck: check(
+      'purchase_chip_ins_ask',
+      sql`(${table.askKind} = 'none' and ${table.askDenominator} is null and ${table.askAmountMinor} is null)
+        or (${table.askKind} = 'fraction' and ${table.askDenominator} between 2 and 6 and ${table.askAmountMinor} is null)
+        or (${table.askKind} = 'amount' and ${table.askDenominator} is null and ${table.askAmountMinor} > 0)`
+    )
+  })
+)
+
+/** Each member's answer to a chip-in: equal, an amount of their own, or no. */
+export const purchaseChipInChoices = pgTable(
+  'purchase_chip_in_choices',
+  {
+    purchaseMessageId: uuid('purchase_message_id')
+      .notNull()
+      .references(() => purchaseChipIns.purchaseMessageId, { onDelete: 'cascade' }),
+    memberId: uuid('member_id')
+      .notNull()
+      .references(() => members.id, { onDelete: 'cascade' }),
+    choice: text('choice').notNull(),
+    amountMinor: bigint('amount_minor', { mode: 'bigint' }),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull()
+  },
+  (table) => ({
+    pk: primaryKey({ columns: [table.purchaseMessageId, table.memberId] }),
+    choiceCheck: check(
+      'purchase_chip_in_choices_choice',
+      sql`(${table.choice} in ('equal', 'declined') and ${table.amountMinor} is null)
+        or (${table.choice} = 'amount' and ${table.amountMinor} > 0)`
+    )
   })
 )
 

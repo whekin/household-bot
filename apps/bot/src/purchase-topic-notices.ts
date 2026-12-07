@@ -1,6 +1,6 @@
 import type { Bot, Context } from 'grammy'
 
-import type { FinanceCommandService } from '@household/application'
+import { ChipInError, type ChipInView, type FinanceCommandService } from '@household/application'
 import {
   formatMoneyDisplay,
   formatMonthDisplay,
@@ -23,11 +23,76 @@ import { getBotTranslations, type BotLocale } from './i18n'
 
 // `purchase_saved:me:<in|out>:<purchaseId>`: the presser joins or leaves the split.
 const PURCHASE_NOTICE_SELF_CALLBACK_PREFIX = 'purchase_saved:me:'
+// `purchase_saved:chipin:<purchaseId>`: the payer asks the others to chip in if they like.
+const PURCHASE_NOTICE_CHIP_IN_CALLBACK_PREFIX = 'purchase_saved:chipin:'
 // Cards posted before December 2026 toggled any member by participant id.
 const LEGACY_PARTICIPANT_CALLBACK_PREFIX = 'purchase_saved:part:'
 
+type InlineKeyboardButton = { text: string; callback_data: string } | { text: string; url: string }
+
 type InlineKeyboardMarkup = {
-  inline_keyboard: Array<Array<{ text: string; callback_data: string }>>
+  inline_keyboard: Array<Array<InlineKeyboardButton>>
+}
+
+/** What the card needs beyond the purchase to show or offer chipping in. */
+export interface PurchaseCardChipIn {
+  view: ChipInView | null
+  /** Opens the mini app on the chip-in; null when the bot's username is unknown. */
+  link: string | null
+  /** Whether the purchase's bill is still open, so a chip-in can start. */
+  canStart: boolean
+}
+
+const FRACTION_GLYPHS: Record<number, string> = { 2: '½', 3: '⅓', 4: '¼', 5: '⅕', 6: '⅙' }
+
+function chipInAskText(locale: BotLocale, view: ChipInView): string {
+  const t = getBotTranslations(locale).purchase
+  if (view.capMinor === null) return t.chipInAskNoLimit
+  const amount = moneyText(locale, view.capMinor, view.currency)
+  return t.chipInAskLine(
+    view.ask.kind === 'fraction'
+      ? `${FRACTION_GLYPHS[view.ask.denominator] ?? `1/${view.ask.denominator}`} (${amount})`
+      : amount
+  )
+}
+
+function renderChipInLines(input: {
+  locale: BotLocale
+  view: ChipInView
+  members: readonly HouseholdMemberRecord[]
+}): string {
+  const t = getBotTranslations(input.locale).purchase
+  const { view } = input
+  const nameOf = (memberId: string) => escapeHtml(memberName(input.members, memberId) ?? memberId)
+  const namesWith = (answer: ChipInView['members'][number]['answer']) =>
+    view.members
+      .filter((member) => member.answer === answer)
+      .map((member) => nameOf(member.memberId))
+  const lines = [
+    chipInAskText(input.locale, view),
+    t.chipInCollectedLine(
+      moneyText(input.locale, view.collectedMinor, view.currency),
+      moneyText(input.locale, view.amountMinor, view.currency)
+    ),
+    '',
+    t.participantBalanceChange(
+      nameOf(view.payerMemberId),
+      balanceChangeText(input.locale, view.collectedMinor, view.currency)
+    ),
+    ...view.members
+      .filter((member) => member.answer !== 'payer' && member.shareMinor > 0n)
+      .map((member) =>
+        t.participantBalanceChange(
+          nameOf(member.memberId),
+          balanceChangeText(input.locale, -member.shareMinor, view.currency)
+        )
+      )
+  ]
+  const declined = namesWith('declined')
+  if (declined.length > 0) lines.push(t.chipInDeclinedLine(declined.join(', ')))
+  const pending = namesWith('pending')
+  if (view.open && pending.length > 0) lines.push(t.chipInPendingLine(pending.join(', ')))
+  return lines.join('\n')
 }
 
 export interface RenderedPurchaseTopicNotice {
@@ -213,16 +278,19 @@ export function renderPurchaseTopicNotice(input: {
   members: readonly HouseholdMemberRecord[]
   /** The bill (YYYY-MM) the purchase goes into, so nobody wonders when it is paid back. */
   billingPeriod?: string | null
+  chipIn?: PurchaseCardChipIn | null
 }): RenderedPurchaseTopicNotice {
   const t = getBotTranslations(input.locale).purchase
   const payer =
     memberName(input.members, input.purchase.payerMemberId) ?? input.purchase.payerMemberId
-  const participants = renderParticipantLines(input)
+  const chipInView = input.chipIn?.view ?? null
+  const participants = chipInView
+    ? renderChipInLines({ locale: input.locale, view: chipInView, members: input.members })
+    : renderParticipantLines(input)
+  const split = chipInView ? t.splitChipInLine : splitLine(input.locale, input.purchase)
   const lines = [
     t.savedCardHeadline(purchaseSummary(input.locale, input.purchase)),
-    payer
-      ? t.payerSplitLine(escapeHtml(payer), splitLine(input.locale, input.purchase))
-      : splitLine(input.locale, input.purchase),
+    payer ? t.payerSplitLine(escapeHtml(payer), split) : split,
     input.billingPeriod ? t.billLine(formatMonthDisplay(input.billingPeriod, input.locale)) : null,
     participants ? '' : null,
     participants
@@ -236,7 +304,18 @@ export function renderPurchaseTopicNotice(input: {
       participant.memberId !== input.purchase.payerMemberId &&
       memberStatus(input.members, participant.memberId) === 'active'
   )
-  const selfButtons =
+  if (chipInView) {
+    const link = input.chipIn?.link
+    return {
+      text: lines.filter((line): line is string => line !== null).join('\n'),
+      parseMode: 'HTML',
+      ...(link && chipInView.open
+        ? { replyMarkup: { inline_keyboard: [[{ text: t.chipInButton, url: link }]] } }
+        : {})
+    }
+  }
+
+  const selfButtons: InlineKeyboardButton[] =
     input.purchase.splitMode !== 'custom_amounts' && (input.purchase.participants ?? []).length > 0
       ? [
           {
@@ -254,10 +333,20 @@ export function renderPurchaseTopicNotice(input: {
         ]
       : []
 
+  // Bought without asking: the payer can ask the others to chip in if they like.
+  const rows = selfButtons.length > 0 ? [selfButtons] : []
+  if (input.chipIn?.canStart && input.purchase.splitMode !== 'custom_amounts')
+    rows.push([
+      {
+        text: t.chipInStartButton,
+        callback_data: `${PURCHASE_NOTICE_CHIP_IN_CALLBACK_PREFIX}${input.purchase.id}`
+      }
+    ])
+
   return {
     text: lines.filter((line): line is string => line !== null).join('\n'),
     parseMode: 'HTML',
-    ...(selfButtons.length > 0 ? { replyMarkup: { inline_keyboard: [selfButtons] } } : {})
+    ...(rows.length > 0 ? { replyMarkup: { inline_keyboard: rows } } : {})
   }
 }
 
@@ -335,6 +424,46 @@ export function createPurchaseTopicNoticeService(input: {
       : null
   }
 
+  /** The chip-in on the purchase, or whether one can still start; never fails the card. */
+  async function chipInForCard(
+    householdId: string,
+    purchase: FinanceParsedPurchaseRecord,
+    billingPeriod: string | null
+  ): Promise<PurchaseCardChipIn | null> {
+    try {
+      const service = input.financeServiceForHousehold(householdId)
+      const [view, openCycle] = await Promise.all([
+        service.chipIns.view(purchase.id),
+        service.getOpenCycle()
+      ])
+      let username: string | undefined
+      try {
+        username = input.bot.botInfo.username
+      } catch {
+        username = undefined
+      }
+      return {
+        view,
+        link: username ? `https://t.me/${username}/app?startapp=chipin_${purchase.id}` : null,
+        canStart:
+          openCycle !== null &&
+          billingPeriod !== null &&
+          billingPeriod.localeCompare(openCycle.period) >= 0
+      }
+    } catch (error) {
+      input.logger?.warn(
+        {
+          event: 'purchase_topic_notice.chip_in_failed',
+          householdId,
+          purchaseId: purchase.id,
+          error: error instanceof Error ? error.message : String(error)
+        },
+        'Could not load the chip-in for the purchase card'
+      )
+      return null
+    }
+  }
+
   async function renderForPurchase(
     householdId: string,
     purchaseId: string
@@ -352,7 +481,8 @@ export function createPurchaseTopicNoticeService(input: {
       input.householdConfigurationRepository.listHouseholdMembers(householdId),
       billingPeriodForCard(householdId, purchase)
     ])
-    return renderPurchaseTopicNotice({ locale, purchase, members, billingPeriod })
+    const chipIn = await chipInForCard(householdId, purchase, billingPeriod)
+    return renderPurchaseTopicNotice({ locale, purchase, members, billingPeriod, chipIn })
   }
 
   async function recordFailedMapping(inputValue: {
@@ -646,7 +776,8 @@ export function createPurchaseTopicNoticeService(input: {
         locale,
         purchase: result.purchase,
         members,
-        billingPeriod
+        billingPeriod,
+        chipIn: await chipInForCard(binding.householdId, result.purchase, billingPeriod)
       })
       await ctx
         .editMessageText(rendered.text, {
@@ -659,6 +790,51 @@ export function createPurchaseTopicNoticeService(input: {
             'Could not redraw the purchase card'
           )
         })
+    }
+  )
+
+  input.bot.callbackQuery(
+    new RegExp(`^${PURCHASE_NOTICE_CHIP_IN_CALLBACK_PREFIX}([0-9a-f-]{36})$`),
+    async (ctx) => {
+      const purchaseId = ctx.match[1]!
+      const actorTelegramUserId = ctx.from?.id?.toString()
+      const context = messageContext(ctx)
+      const binding = context
+        ? await input.householdConfigurationRepository.findHouseholdTopicByTelegramContext({
+            telegramChatId: context.chatId,
+            telegramThreadId: context.threadId
+          })
+        : null
+      if (!actorTelegramUserId || !binding || binding.role !== 'purchase') {
+        await ctx.answerCallbackQuery()
+        return
+      }
+
+      const t = getBotTranslations(await localeForHousehold(binding.householdId)).purchase
+      const financeService = input.financeServiceForHousehold(binding.householdId)
+      const actor = await financeService.getMemberByTelegramUserId(actorTelegramUserId)
+      if (!actor) {
+        await ctx.answerCallbackQuery({ text: t.participantChangeForbidden, show_alert: true })
+        return
+      }
+      try {
+        await financeService.chipIns.execute(actor.id, { action: 'start', purchaseId })
+      } catch (error) {
+        const code = error instanceof ChipInError ? error.code : null
+        await ctx.answerCallbackQuery({
+          text:
+            code === 'payer_only'
+              ? t.chipInPayerOnly
+              : code === 'closed'
+                ? t.chipInClosed
+                : t.proposalUnavailable,
+          show_alert: true
+        })
+        return
+      }
+
+      await ctx.answerCallbackQuery({ text: t.chipInStartedToast })
+      await service.syncPurchase({ householdId: binding.householdId, purchaseId })
     }
   )
 
