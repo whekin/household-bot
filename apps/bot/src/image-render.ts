@@ -50,12 +50,25 @@ export const palette = {
 }
 
 export type Style = Record<string, string | number>
-export interface SatoriNode {
-  type: 'div'
-  props: { style: Style; children?: string | SatoriNode | (string | SatoriNode)[] }
+export type SatoriNode =
+  | {
+      type: 'div'
+      props: { style: Style; children?: string | SatoriNode | (string | SatoriNode)[] }
+    }
+  | { type: 'img'; props: { src: string; width: number; height: number; style: Style } }
+
+/** A picture inside a picture: an icon drawn from a data URI. */
+export function img(src: string, size: number, style: Style = {}): SatoriNode {
+  return {
+    type: 'img',
+    props: { src, width: size, height: size, style: { flexShrink: 0, ...style } }
+  }
 }
 
-export function div(style: Style, children?: SatoriNode['props']['children']): SatoriNode {
+export function div(
+  style: Style,
+  children?: string | SatoriNode | (string | SatoriNode)[]
+): SatoriNode {
   return {
     type: 'div',
     // border-box: satori otherwise adds padding outside the declared width.

@@ -15,10 +15,10 @@ const ru = {
     `${pluralRu(count, ['Убрана', 'Убрано', 'Убрано'])} ${count} ${pluralRu(count, ['покупка', 'покупки', 'покупок'])}`,
   // No verb and no case ending: names do not decline, and «внёс» would need a gender.
   contribution: (name: string, amount: string, note: string | null) =>
-    `${name} — взнос ${amount} за остальных${note ? ` · «${note}»` : ''}`,
-  contributionExplained: 'Взнос делится между остальными, поэтому их суммы меньше.',
+    `${name} проставляется: ${amount}${note ? ` · «${note}»` : ''}`,
+  contributionExplained: 'У остальных доли меньше.',
   contributionCancelled: (count: number) =>
-    count === 1 ? 'Взнос отменён' : `Отменено взносов: ${count}`,
+    count === 1 ? 'Простава отменена' : `Отменено простав: ${count}`,
   billsChanged: 'Изменились счета',
   otherChange: 'Изменились доли в покупках или пришла оплата',
   untitledPurchase: 'без названия',
@@ -26,7 +26,7 @@ const ru = {
   memberLine: (name: string, before: string, after: string) => `${name}: ${before} → ${after}`,
   // A contributor's own bill, then what they gave: the two never read as one sum.
   contributorLine: (name: string, before: string, after: string | null, contribution: string) =>
-    `${name}: ${before}${after ? ` → ${after}` : ''} + взнос ${contribution}`,
+    `${name}: ${before}${after ? ` → ${after}` : ''} · простава ${contribution}`,
   cardUpdated: 'Сколько осталось заплатить — в карточке выше.',
   seeBill: 'Сколько осталось заплатить — /bill'
 }
@@ -38,17 +38,17 @@ const en: typeof ru = {
   addedCount: (count) => `${count} ${count === 1 ? 'purchase' : 'purchases'} added`,
   removedCount: (count) => `${count} ${count === 1 ? 'purchase' : 'purchases'} removed`,
   contribution: (name, amount, note) =>
-    `${name}: contribution of ${amount} toward the others${note ? ` · «${note}»` : ''}`,
-  contributionExplained: 'It is split among the others, so their amounts are lower.',
+    `${name} is treating everyone: ${amount}${note ? ` · «${note}»` : ''}`,
+  contributionExplained: "Everyone else's share is lower.",
   contributionCancelled: (count) =>
-    count === 1 ? 'A contribution was taken back' : `${count} contributions taken back`,
+    count === 1 ? 'A treat was taken back' : `${count} treats taken back`,
   billsChanged: 'Bills changed',
   otherChange: 'Purchase shares changed or a payment came in',
   untitledPurchase: 'untitled',
   amountsHeading: 'For the month:',
   memberLine: (name, before, after) => `${name}: ${before} → ${after}`,
   contributorLine: (name, before, after, contribution) =>
-    `${name}: ${before}${after ? ` → ${after}` : ''} + contribution ${contribution}`,
+    `${name}: ${before}${after ? ` → ${after}` : ''} · treat ${contribution}`,
   cardUpdated: 'What is left to pay is in the card above.',
   seeBill: 'What is left to pay — /bill'
 }

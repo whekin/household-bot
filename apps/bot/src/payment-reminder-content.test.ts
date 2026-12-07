@@ -252,18 +252,21 @@ describe('payment reminder content', () => {
         dashboard: paid
       }).text
 
-    // 120 paid: their own 20 and 100 given to the others, each said on its own.
+    // 120 paid: their own 20, and 100 toward the others.
+    // The treat is told once, under the title; the member's line keeps their own bill.
     expect(card('ru')).toContain(
-      '✅ <s>Alice &lt;A&gt;</s>\n   свой счёт 20 ₾ + взнос 100 ₾\n   ✅ Gas &lt;main&gt; · 120 ₾'
+      'Осталось 50 ₾\nAlice &lt;A&gt; проставляется: 100 ₾ — у остальных доли меньше на 100 ₾\n'
     )
-    expect(card('en')).toContain('   own bill 20 ₾ + contribution 100 ₾')
+    expect(card('ru')).toContain(
+      '✅ <s>Alice &lt;A&gt;</s>\n   свой счёт 20 ₾\n   ✅ Gas &lt;main&gt; · 120 ₾'
+    )
+    expect(card('en')).toContain('   own bill 20 ₾')
 
     const view = buildBillImageView({ dashboard: paid, locale: 'ru' })!
     expect(view.members[0]).toMatchObject({
       memberId: 'alice',
       amountMinor: 12000n,
-      ownContributionMinor: 10000n,
-      contributionMinor: 0n
+      ownContributionMinor: 10000n
     })
   })
 
@@ -287,7 +290,7 @@ describe('payment reminder content', () => {
             })
             const markup = JSON.stringify(content.replyMarkup)
             expect(markup).toContain(`pr:p:${kind}:2026-05`)
-            expect(markup).toContain('start=dashboard')
+            expect(markup).toContain('household_test_bot/app')
             expect(markup).not.toContain('pr:c:')
             expect(markup).not.toContain('pr:cc:')
           }
@@ -666,9 +669,7 @@ describe('payment reminder content', () => {
     expect(content.text).not.toContain('приложени')
     expect(content.text).toContain('Счета можно внести ответом на это сообщение')
     expect(markup).toContain('pr:p:utilities:2026-05')
-    expect(markup).toContain(
-      '"text":"📱 Приложение","url":"https://t.me/household_test_bot?start=dashboard"'
-    )
+    expect(markup).toContain('"text":"📱 Приложение","url":"https://t.me/household_test_bot/app"')
     expect(markup).not.toContain('pr:d:')
     expect(markup).not.toContain('pr:c:')
     expect(markup).not.toContain('reminder_util:guided')
@@ -748,9 +749,7 @@ describe('payment reminder content', () => {
     expect(content.text).not.toContain('dashboard')
     expect(content.text).not.toContain('screenshot')
     expect(markup).toContain('pr:p:utilities:2026-05')
-    expect(markup).toContain(
-      '"text":"📱 App","url":"https://t.me/household_test_bot?start=dashboard"'
-    )
+    expect(markup).toContain('"text":"📱 App","url":"https://t.me/household_test_bot/app"')
     expect(markup).not.toContain('pr:d:')
     expect(markup).not.toContain('reminder_util:guided')
     expect(markup).not.toContain('reminder_util:template')

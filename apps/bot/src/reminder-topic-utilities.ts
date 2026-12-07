@@ -12,7 +12,7 @@ import { resolveReplyLocale } from './bot-locale'
 import { escapeHtml } from './html'
 import type { BotLocale } from './i18n'
 import { utilityEntryCopy } from './i18n/utility-entry'
-import { buildBotStartDeepLink } from './telegram-deep-links'
+import { buildMiniAppDirectLink } from './telegram-deep-links'
 import { resolveReminderTopicActorContext } from './reminder-topic-context'
 import { readTelegramMessageText } from './topic-ingestion/topic-message-primitives'
 
@@ -363,7 +363,7 @@ export function buildUtilitiesReminderReplyMarkup(
   }
 ): InlineKeyboardMarkup {
   const copy = utilityEntryCopy[locale]
-  const dashboardUrl = buildBotStartDeepLink(options?.botUsername, 'dashboard')
+  const dashboardUrl = buildMiniAppDirectLink(options?.botUsername)
   const periodSuffix = options?.period
     ? `:${BillingPeriod.fromString(options.period).toString()}`
     : ''

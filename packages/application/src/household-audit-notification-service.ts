@@ -98,8 +98,8 @@ const copy = {
       `оплата${bill ? ` по счёту «${bill}»` : ' счёта'}${month ? ` за ${month}` : ''}`,
     billPaymentRemoved: (bill: string | null, month: string | null) =>
       `оплата${bill ? ` по счёту «${bill}»` : ' счёта'}${month ? ` за ${month}` : ''} удалена`,
-    giftToOthers: (amount: string) => `подарок остальным ${amount}`,
-    giftRemoved: (amount: string) => `вместе с подарком ${amount}`,
+    giftToOthers: (amount: string) => `простава ${amount}`,
+    giftRemoved: (amount: string) => `вместе с проставой ${amount}`,
     billLeft: (amount: string) => `по счёту осталось ${amount}`,
     billCovered: 'счёт оплачен полностью',
     rentNow: (amount: string, fromMonth: string | null) =>
@@ -147,8 +147,8 @@ const copy = {
       `${bill ? `“${bill}”` : 'bill'} payment${month ? ` for ${month}` : ''}`,
     billPaymentRemoved: (bill: string | null, month: string | null) =>
       `${bill ? `“${bill}”` : 'bill'} payment${month ? ` for ${month}` : ''} removed`,
-    giftToOthers: (amount: string) => `${amount} given to the others`,
-    giftRemoved: (amount: string) => `with its ${amount} gift`,
+    giftToOthers: (amount: string) => `treat ${amount}`,
+    giftRemoved: (amount: string) => `with its ${amount} treat`,
     billLeft: (amount: string) => `${amount} left on the bill`,
     billCovered: 'bill paid in full',
     rentNow: (amount: string, fromMonth: string | null) =>

@@ -2,6 +2,7 @@ import {
   DISPLAY_FONT,
   div,
   FONT,
+  img,
   palette,
   renderPng,
   tabular,
@@ -39,6 +40,26 @@ const toneColors: Record<Tone, { solid: string; soft: string; ink: string }> = {
   buys: { solid: palette.buys, soft: palette.buysSoft, ink: palette.buysInk },
   danger: { solid: palette.danger, soft: palette.dangerSoft, ink: palette.dangerInk },
   neutral: { solid: palette.muted, soft: palette.elevated, ink: palette.muted }
+}
+
+// Icons from lucide (lucide.dev, ISC), the set the mini app uses: drawn as SVG, since
+// the pictures have no emoji font.
+const ICON_PATHS = {
+  share:
+    '<path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+  purchases:
+    '<circle cx="8" cy="21" r="1"/><circle cx="19" cy="21" r="1"/><path d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43H5.12"/>',
+  carry:
+    '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/>',
+  treat:
+    '<path d="M5.8 11.3 2 22l10.7-3.79"/><path d="M4 3h.01"/><path d="M22 8h.01"/><path d="M15 2h.01"/><path d="M22 20h.01"/><path d="m22 2-2.24.75a2.9 2.9 0 0 0-1.96 3.12c.1.86-.57 1.63-1.45 1.63h-.38c-.86 0-1.6.6-1.76 1.44L14 10"/><path d="M11 13c1.93 1.93 2.83 4.17 2 5-.83.83-3.07-.07-5-2-1.93-1.93-2.83-4.17-2-5 .83-.83 3.07.07 5 2Z"/>'
+} as const
+
+export type IconName = keyof typeof ICON_PATHS
+
+export function icon(name: IconName, color: string, size: number): SatoriNode {
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICON_PATHS[name]}</svg>`
+  return img(`data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`, size)
 }
 
 const ellipsis: Style = { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }
@@ -117,6 +138,87 @@ export function card(children: readonly (SatoriNode | null)[]): SatoriNode {
       paddingRight: 16
     },
     children.filter((child): child is SatoriNode => child !== null)
+  )
+}
+
+/** A one-off event set apart from the cards: a tinted block with a line or two. */
+export function banner(input: {
+  tone: Tone
+  icon?: IconName
+  lines: readonly { title: string; detail?: string }[]
+}) {
+  const tone = toneColors[input.tone]
+  return div(
+    {
+      flexDirection: 'column',
+      gap: 8,
+      backgroundColor: tone.soft,
+      borderRadius: 20,
+      paddingTop: 12,
+      paddingBottom: 12,
+      paddingLeft: 16,
+      paddingRight: 16
+    },
+    input.lines.map((line) =>
+      div({ alignItems: 'center', gap: 12 }, [
+        ...(input.icon ? [icon(input.icon, tone.ink, 26)] : []),
+        div({ flexDirection: 'column', gap: 2, flexGrow: 1, flexBasis: 0, minWidth: 0 }, [
+          text(line.title, type.body, { fontWeight: 600, color: tone.ink }),
+          ...(line.detail ? [text(line.detail, type.detail, { color: palette.muted })] : [])
+        ])
+      ])
+    )
+  )
+}
+
+/** A figure with an icon for what it is, in a pill: the icon says it, not a word. */
+export function iconFigure(input: {
+  icon: IconName | null
+  /** Text in place of an icon, such as «≈». */
+  mark?: string
+  value: string
+  color: string
+  plain?: boolean
+}): SatoriNode {
+  return div(
+    {
+      height: 28,
+      borderRadius: 14,
+      paddingLeft: input.plain ? 2 : 8,
+      paddingRight: input.plain ? 2 : 10,
+      gap: 5,
+      alignItems: 'center',
+      ...(input.plain ? {} : { backgroundColor: palette.elevated })
+    },
+    [
+      ...(input.icon ? [icon(input.icon, input.color, 17)] : []),
+      ...(input.mark ? [text(input.mark, type.detail, { color: input.color })] : []),
+      text(input.value, type.detail, { color: input.plain ? palette.faint : palette.text })
+    ]
+  )
+}
+
+/** What the icons of a card stand for, said once under its rows. */
+export function legend(
+  items: readonly { icon: IconName | null; mark?: string; color: string; label: string }[]
+): SatoriNode {
+  return div(
+    {
+      flexWrap: 'wrap',
+      gap: 14,
+      rowGap: 6,
+      marginTop: 4,
+      paddingTop: 10,
+      paddingBottom: 4,
+      borderTop: `1px solid ${palette.rule}`
+    },
+    items.map((item) =>
+      div({ alignItems: 'center', gap: 5 }, [
+        ...(item.icon ? [icon(item.icon, item.color, 15)] : []),
+        ...(item.mark ? [text(item.mark, type.detail - 1, { color: item.color })] : []),
+        text(item.label, type.detail - 1, { color: palette.muted })
+      ])
+    )
   )
 }
 

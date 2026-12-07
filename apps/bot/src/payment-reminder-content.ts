@@ -3,14 +3,14 @@ import { formatDayDisplay, formatMoneyDisplay, formatMonthDisplay, Money } from 
 import type { FinancePaymentKind } from '@household/ports'
 import type { InlineKeyboardMarkup } from 'grammy/types'
 
-import { ownContributionsByMember } from './bill-image-content'
+import { contributionTreats, ownContributionsByMember } from './bill-image-content'
 import { escapeHtml } from './html'
 import { getBotTranslations, type BotLocale } from './i18n'
 import { financeViewCopy } from './i18n/finance-views'
 import { paymentCardCopy } from './i18n/payment-cards'
 import { planIncludesPurchases, purchaseBalanceLine } from './purchase-balance-line'
 import { buildUtilitiesReminderReplyMarkup } from './reminder-topic-utilities'
-import { buildBotStartDeepLink } from './telegram-deep-links'
+import { buildMiniAppDirectLink } from './telegram-deep-links'
 
 export type PaymentReminderKind = FinancePaymentKind
 export type PaymentReminderViewMode = 'compact' | 'details'
@@ -216,7 +216,8 @@ function utilitiesByMemberLines(input: {
             total.amountMinor <= 0n ? copy.nothingToPayNow : moneyText(total, input.locale)
           )}`
     )
-    // A contribution is part of what the member pays but not of their own bill: say both.
+    // A contribution is part of what the member pays but not of their own bill; the
+    // treat itself is told once, above the list.
     const ownContribution = ownContributionById.get(memberId) ?? 0n
     const planSummary = planSummaryById.get(memberId)
     if (ownContribution > 0n && planSummary) {
@@ -227,9 +228,8 @@ function utilitiesByMemberLines(input: {
         ownContribution
       lines.push(
         `   ${escapeHtml(
-          copy.ownBillAndContribution(
-            moneyText(Money.fromMinor(ownBill > 0n ? ownBill : 0n, currency), input.locale),
-            moneyText(Money.fromMinor(ownContribution, currency), input.locale)
+          copy.ownBill(
+            moneyText(Money.fromMinor(ownBill > 0n ? ownBill : 0n, currency), input.locale)
           )
         )}`
       )
@@ -322,7 +322,7 @@ function buildKeyboard(input: PaymentReminderRenderInput): InlineKeyboardMarkup 
   const t = getBotTranslations(input.locale).reminders
   const copy = paymentCardCopy[input.locale]
   const fullyPaid = isKindFullyPaid(paymentKindSummary(input.dashboard, input.period, input.kind))
-  const dashboardUrl = buildBotStartDeepLink(input.botUsername, 'dashboard')
+  const dashboardUrl = buildMiniAppDirectLink(input.botUsername)
   const rows: InlineKeyboardMarkup['inline_keyboard'] = []
   // Short actions share rows two at a time; the paid button leads.
   const actions: InlineKeyboardMarkup['inline_keyboard'][number] = []
@@ -429,6 +429,22 @@ export function buildPaymentReminderMessageContentForSurface(
         copy.utilitiesTitle(input.period, dueDate),
         escapeHtml(copy.remaining(moneyText(summary!.totalRemaining, input.locale)))
       )
+      const nameOf = (memberId: string) =>
+        input.dashboard.members.find((member) => member.memberId === memberId)?.displayName ?? '—'
+      const money = (minor: bigint) =>
+        moneyText(Money.fromMinor(minor, input.dashboard.currency), input.locale)
+      // The /bill picture draws it in its own banner.
+      for (const treat of input.captionFor ? [] : contributionTreats(input.dashboard)) {
+        lines.push(
+          escapeHtml(
+            copy.treat(
+              nameOf(treat.memberId),
+              money(treat.amountMinor),
+              treat.eachMinor === null ? null : money(treat.eachMinor)
+            )
+          )
+        )
+      }
       if (
         !input.captionFor &&
         planIncludesPurchases({

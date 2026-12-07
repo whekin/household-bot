@@ -30,7 +30,7 @@ import {
   explicitReplyTarget,
   readTelegramMessageText
 } from './topic-ingestion/topic-message-primitives'
-import { buildBotStartDeepLink } from './telegram-deep-links'
+import { buildMiniAppDirectLink } from './telegram-deep-links'
 import { PAYMENT_REMINDER_PAID_CALLBACK_PREFIX } from './payment-reminder-content'
 
 export const UTILITY_SCREENSHOT_ACTION = 'utility_screenshot'
@@ -133,7 +133,7 @@ function keyboard(draft: Draft, locale: BotLocale, botUsername?: string): Inline
         rows.push([button(`round_${index}`, copy.extraPaymentButton(difference.billName))])
     })
   rows.push([button('edit', copy.editButton), button('month', copy.monthButton)])
-  const dashboard = buildBotStartDeepLink(botUsername, 'dashboard')
+  const dashboard = buildMiniAppDirectLink(botUsername)
   rows.push([
     button('cancel', copy.cancelButton),
     ...((draft.preview?.blocked || draft.preview?.balanceDifferences.length) && dashboard

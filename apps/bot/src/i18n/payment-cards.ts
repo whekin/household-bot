@@ -22,8 +22,9 @@ const ru = {
   nothingToPayNow: 'сейчас ничего',
   alreadyPaid: (amount: string) => `${amount} уже оплачено`,
   left: 'осталось',
-  ownBillAndContribution: (bill: string, contribution: string) =>
-    `свой счёт ${bill} + взнос ${contribution}`,
+  ownBill: (bill: string) => `свой счёт ${bill}`,
+  treat: (name: string, amount: string, each: string | null) =>
+    `${name} проставляется: ${amount} — у остальных доли меньше${each ? ` на ${each}` : ''}`,
   purchasesExplained: 'Суммы уже учитывают общие покупки: кто покупал больше, тот платит меньше.',
   shareWithPurchases: (share: string, sign: '+' | '−', amount: string) =>
     `🛒 Доля ${share} ${sign} ${amount} за покупки`,
@@ -65,7 +66,9 @@ const en: typeof ru = {
   nothingToPayNow: 'nothing now',
   alreadyPaid: (amount) => `${amount} already paid`,
   left: 'left',
-  ownBillAndContribution: (bill, contribution) => `own bill ${bill} + contribution ${contribution}`,
+  ownBill: (bill) => `own bill ${bill}`,
+  treat: (name, amount, each) =>
+    `${name} is treating everyone: ${amount}; everyone else's share is lower${each ? ` by ${each}` : ''}`,
   purchasesExplained: 'Amounts already include shared purchases: whoever bought more pays less.',
   shareWithPurchases: (share, sign, amount) => `🛒 Share ${share} ${sign} ${amount} for purchases`,
   restNextMonth: (target, now) => `= ${target}. ${now} now, the rest next month`,

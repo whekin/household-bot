@@ -16,9 +16,13 @@ const ru = {
   amount: 'Итого',
   paid: 'оплачено',
   nothing: 'платить нечего',
-  ownContribution: (amount: string, total: string) => `+ взнос ${amount} · всего ${total}`,
-  carryNote:
-    'Перенос — остаток с прошлых месяцев с учётом переводов и поправок. Минус уменьшает платёж.',
+  treat: (name: string, amount: string) => `${name} проставляется: ${amount}`,
+  treatEffect: (each: string | null) =>
+    each ? `У остальных доли меньше на ${each}` : 'У остальных доли меньше',
+  shareLegend: 'доля',
+  purchasesLegend: 'покупки',
+  carryLegend: 'перенос с прошлых месяцев',
+  roundingLegend: 'округление до лари, учтётся потом',
   roundingNote: 'Суммы округлены до целых лари, разница учтётся в следующем месяце.',
   purchasesHeading: (count: number, total: string) => `Покупки в этом счёте · ${count} на ${total}`,
   equalHeading: 'Поровну на всех',
@@ -44,9 +48,13 @@ const en: typeof ru = {
   amount: 'Total',
   paid: 'paid',
   nothing: 'nothing to pay',
-  ownContribution: (amount, total) => `+ contribution ${amount} · ${total} in all`,
-  carryNote:
-    'Carried: what is left from earlier months, transfers and corrections included. A minus lowers the payment.',
+  treat: (name, amount) => `${name} is treating everyone: ${amount}`,
+  treatEffect: (each) =>
+    each ? `Everyone else's share is ${each} lower` : "Everyone else's share is lower",
+  shareLegend: 'share',
+  purchasesLegend: 'purchases',
+  carryLegend: 'carried from earlier months',
+  roundingLegend: 'rounding to whole lari, settled later',
   roundingNote: 'Amounts are rounded to whole lari; the difference counts next month.',
   purchasesHeading: (count, total) => `Purchases in this bill · ${count} for ${total}`,
   equalHeading: 'Split equally',

@@ -1870,7 +1870,7 @@ describe('createFinanceCommandsService', () => {
     expect(text).not.toContain('приложени')
     expect(payload?.reply_markup?.inline_keyboard).toEqual([
       [{ text: '✅ Отметить оплату', callback_data: 'pr:p:utilities:2026-04' }],
-      [{ text: '📱 Приложение', url: 'https://t.me/household_test_bot?start=dashboard' }]
+      [{ text: '📱 Приложение', url: 'https://t.me/household_test_bot/app' }]
     ])
     expect(registeredCards).toMatchObject([
       {
@@ -2791,7 +2791,7 @@ describe('createFinanceCommandsService', () => {
       { text: '✅ Отметить оплату', callback_data: 'pr:p:rent:2026-04' },
       { text: '📋 TBC', copy_text: { text: 'GE86TB7298445064300062' } }
     ])
-    expect(JSON.stringify(payload?.reply_markup)).toContain('start=dashboard')
+    expect(JSON.stringify(payload?.reply_markup)).toContain('household_test_bot/app')
     expect(JSON.stringify(payload?.reply_markup)).not.toContain('home:menu')
   })
 

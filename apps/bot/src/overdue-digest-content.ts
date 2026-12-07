@@ -49,7 +49,7 @@ export interface UtilityBreakdown {
   currency: Money['currency']
   shareMinor: bigint
   purchasesMinor: bigint
-  contributionMinor: bigint
+  ownContributionMinor: bigint
   carryMinor: bigint
   roundingMinor: bigint
   amountMinor: bigint
@@ -165,7 +165,7 @@ function utilityBreakdowns(dashboard: FinanceDashboard): Map<string, UtilityBrea
       shareMinor: member.shareMinor,
       purchasesMinor: member.purchasesMinor,
       // What is owed holds the member's own contribution, so the equation does too.
-      contributionMinor: member.contributionMinor + member.ownContributionMinor,
+      ownContributionMinor: member.ownContributionMinor,
       carryMinor: member.carryMinor,
       roundingMinor: member.roundingMinor,
       amountMinor: member.amountMinor
@@ -237,7 +237,7 @@ function breakdownDetail(
     currency: breakdown.currency,
     shareMinor: breakdown.shareMinor,
     purchasesMinor: breakdown.purchasesMinor,
-    contributionMinor: breakdown.contributionMinor,
+    ownContributionMinor: breakdown.ownContributionMinor,
     carryMinor: breakdown.carryMinor,
     roundingMinor: breakdown.roundingMinor,
     paidMinor: breakdown.amountMinor - part.amount.amountMinor,

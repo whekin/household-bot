@@ -307,13 +307,13 @@ describe('plan change notices', () => {
     expect(f.sent[0]!.text).toBe(
       [
         '<b>🔄 Коммуналка за декабрь пересчитана</b>',
-        'Стас — взнос 30 ₾ за остальных · «газ»',
-        'Взнос делится между остальными, поэтому их суммы меньше.',
+        'Стас проставляется: 30 ₾ · «газ»',
+        'У остальных доли меньше.',
         '',
         'За месяц:',
         'Алиса: 122.96 ₾ → 107.96 ₾',
         'Дима: 144.39 ₾ → 129.39 ₾',
-        'Стас: 2.36 ₾ + взнос 30 ₾',
+        'Стас: 2.36 ₾ · простава 30 ₾',
         '',
         'Сколько осталось заплатить — в карточке выше.'
       ].join('\n')
@@ -353,7 +353,7 @@ describe('plan change notices', () => {
     clock.now = Temporal.Instant.from('2026-12-07T10:00:00Z')
     const f = setup(plans)
     await f.service.tick()
-    expect(f.sent[0]!.text.split('\n')[1]).toBe('Взнос отменён')
+    expect(f.sent[0]!.text.split('\n')[1]).toBe('Простава отменена')
   })
 
   test('a redraw that moves nobody refreshes the card but says nothing', async () => {

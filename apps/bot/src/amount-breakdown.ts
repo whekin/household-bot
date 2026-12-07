@@ -8,7 +8,8 @@ import type { BotLocale } from './i18n'
 
 const words = {
   ru: {
-    contribution: 'взнос',
+    // What a member paid toward the others' part, by choice.
+    treat: 'простава',
     rounding: 'округление',
     share: 'Доля',
     utilitiesShare: 'Коммуналка: доля',
@@ -17,7 +18,7 @@ const words = {
     paid: 'оплачено'
   },
   en: {
-    contribution: 'contribution',
+    treat: 'treat',
     rounding: 'rounding',
     share: 'Share',
     utilitiesShare: 'Utilities: share',
@@ -32,8 +33,8 @@ export function formatAmountBreakdown(input: {
   currency: Parameters<typeof formatMoneyDisplay>[1]
   shareMinor: bigint
   purchasesMinor: bigint
-  /** One's own contribution (+) or the others' part of someone else's (−). */
-  contributionMinor?: bigint
+  /** What the member paid toward the others' part (+); the others' shares already hold theirs. */
+  ownContributionMinor?: bigint
   carryMinor: bigint
   /** Rounding the amount to whole lari: up (+) or down (−). */
   roundingMinor?: bigint
@@ -53,7 +54,7 @@ export function formatAmountBreakdown(input: {
   const equation = [
     `${input.named ? t.utilitiesShare : t.share} ${money(input.shareMinor)}`,
     ...term(t.purchases, input.purchasesMinor),
-    ...term(t.contribution, input.contributionMinor ?? 0n),
+    ...term(t.treat, input.ownContributionMinor ?? 0n),
     ...term(t.carry, input.carryMinor),
     ...term(t.rounding, input.roundingMinor ?? 0n)
   ].join(' ')

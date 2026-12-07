@@ -1,13 +1,8 @@
-export function buildBotStartDeepLink(
-  botUsername: string | undefined,
-  payload: string
-): string | null {
+/**
+ * Opens the mini app straight from any chat, the group included: one tap, no detour
+ * through a private chat with the bot.
+ */
+export function buildMiniAppDirectLink(botUsername: string | undefined): string | null {
   const normalizedBotUsername = botUsername?.trim()
-  const normalizedPayload = payload.trim()
-
-  if (!normalizedBotUsername || !normalizedPayload) {
-    return null
-  }
-
-  return `https://t.me/${normalizedBotUsername}?start=${encodeURIComponent(normalizedPayload)}`
+  return normalizedBotUsername ? `https://t.me/${normalizedBotUsername}/app` : null
 }

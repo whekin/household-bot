@@ -13,11 +13,10 @@ const MAX_PURCHASE_ROWS = 8
 export interface BillImageMember {
   memberId: string
   name: string
+  /** The member's share, less their part of what others gave toward it this month. */
   shareMinor: bigint
   /** What this bill's purchases add (+) or take off (−); null when purchases go elsewhere. */
   purchasesMinor: bigint | null
-  /** The others' part of someone else's contribution to this bill (−). */
-  contributionMinor: bigint
   /** What the member gave toward the others' part of this bill; outside their own amount. */
   ownContributionMinor: bigint
   /** The rest of the purchase balance, from before this bill; null when purchases go elsewhere. */
@@ -47,7 +46,13 @@ export interface BillImageView {
   title: string
   subtitle: string
   members: readonly BillImageMember[]
-  columns: { purchases: boolean; carry: boolean; contribution: boolean; rounding: boolean }
+  columns: { purchases: boolean; carry: boolean; rounding: boolean }
+  /**
+   * Who paid toward the others' part of the bill this month (a one-off, told apart
+   * from the rows), how much, and how much less each of the others pays when the
+   * parts are equal.
+   */
+  contributors: readonly { name: string; amountMinor: bigint; eachMinor: bigint | null }[]
   purchases: {
     count: number
     totalMinor: bigint
@@ -81,6 +86,34 @@ export function ownContributionsByMember(dashboard: FinanceDashboard): Map<strin
     if (amountMinor <= 0n) own.delete(memberId)
   }
   return own
+}
+
+/**
+ * Who paid toward the others' part this month, in plan order: how much, and how much
+ * less each of the others pays when the parts are equal (null when they are not).
+ */
+export function contributionTreats(
+  dashboard: FinanceDashboard
+): { memberId: string; amountMinor: bigint; eachMinor: bigint | null }[] {
+  return [...ownContributionsByMember(dashboard)].map(([memberId, amountMinor]) => {
+    const parts = new Map<string, bigint>()
+    for (const movement of dashboard.balanceMovements ?? []) {
+      if (
+        movement.kind === 'contribution' &&
+        movement.period === dashboard.period &&
+        movement.byMemberId === memberId &&
+        movement.memberId !== memberId
+      ) {
+        parts.set(movement.memberId, (parts.get(movement.memberId) ?? 0n) - movement.amountMinor)
+      }
+    }
+    const each = [...parts.values()]
+    return {
+      memberId,
+      amountMinor,
+      eachMinor: each.length > 0 && each.every((part) => part === each[0]) ? each[0]! : null
+    }
+  })
 }
 
 /** Each member's share of one purchase, the payer's own part included; null for not charged. */
@@ -173,11 +206,13 @@ export function buildBillImageView(input: {
 
   const members = plan.memberSummaries.map((summary): BillImageMember => {
     const member = memberById.get(summary.memberId)
-    const shareMinor = member?.utilityShare.amountMinor ?? summary.fairShare.amountMinor
+    const baseShareMinor = member?.utilityShare.amountMinor ?? summary.fairShare.amountMinor
     const amountMinor = summary.vendorPaid.amountMinor + summary.assignedThisCycle.amountMinor
     const offsetMinor = member?.purchaseOffset.amountMinor ?? 0n
     const purchasesMinor = withPurchases ? (netById.get(summary.memberId) ?? 0n) : null
+    // What others gave lowers the share itself: the contribution is told once, apart.
     const contributionMinor = withPurchases ? (contributionById.get(summary.memberId) ?? 0n) : 0n
+    const shareMinor = baseShareMinor + contributionMinor
     // A contribution moves the plan like a purchase balance, so the amount holds it; the
     // row shows the member's own bill and the contribution beside it.
     const ownContributionMinor = ownContributionById.get(summary.memberId) ?? 0n
@@ -187,11 +222,7 @@ export function buildBillImageView(input: {
         : offsetMinor - purchasesMinor - contributionMinor - ownContributionMinor
     const roundingMinor = summary.rounding?.amountMinor ?? 0n
     const adds =
-      shareMinor +
-        (purchasesMinor ?? 0n) +
-        contributionMinor +
-        (carryMinor ?? 0n) +
-        roundingMinor ===
+      shareMinor + (purchasesMinor ?? 0n) + (carryMinor ?? 0n) + roundingMinor ===
       amountMinor - ownContributionMinor
     // The plan routes whole bills and clamps at zero, and it may be locked before a
     // late change: then the row needs the same words the text card uses.
@@ -212,7 +243,6 @@ export function buildBillImageView(input: {
       name: summary.displayName,
       shareMinor,
       purchasesMinor,
-      contributionMinor,
       ownContributionMinor,
       carryMinor,
       roundingMinor,
@@ -258,10 +288,14 @@ export function buildBillImageView(input: {
     title: t.title(dashboard.period),
     subtitle: t.subtitle(money(totalMinor), dueDate),
     members,
+    contributors: contributionTreats(dashboard).map((treat) => ({
+      name: nameById.get(treat.memberId) ?? '—',
+      amountMinor: treat.amountMinor,
+      eachMinor: treat.eachMinor
+    })),
     columns: {
       purchases: members.some((member) => (member.purchasesMinor ?? 0n) !== 0n),
       carry: members.some((member) => (member.carryMinor ?? 0n) !== 0n),
-      contribution: members.some((member) => member.contributionMinor !== 0n),
       rounding: members.some((member) => member.roundingMinor !== 0n)
     },
     purchases:

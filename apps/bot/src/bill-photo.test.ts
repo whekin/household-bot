@@ -19,7 +19,6 @@ describe('bill picture', () => {
     expect(view.columns).toEqual({
       purchases: true,
       carry: true,
-      contribution: false,
       rounding: false
     })
     expect(
@@ -125,14 +124,17 @@ describe('bill picture', () => {
     ).toBe('Доля 100 ₾ + покупки 4 ₾ − перенос 1 ₾ + округление 0.36 ₾')
   })
 
-  test('shows a contribution to this bill apart from what carries over', () => {
+  test('tells a contribution apart, and takes each other part off a share', () => {
     const source = utilitiesDashboard()
+    const plain = buildBillImageView({ dashboard: source, locale: 'ru' })!
     const contribution = (memberId: string, amountMinor: bigint) => ({
       memberId,
       period: '2026-12',
       kind: 'contribution' as const,
       sourceId: 'gas-gift',
       title: 'газ',
+      byMemberId: 'b',
+      sourceAmountMinor: 600n,
       amountMinor
     })
     const view = buildBillImageView({
@@ -147,19 +149,20 @@ describe('bill picture', () => {
       locale: 'ru'
     })!
 
-    expect(view.columns.contribution).toBe(true)
+    expect(view.contributors).toEqual([{ name: 'Борис', amountMinor: 600n, eachMinor: 300n }])
     expect(
-      view.members.map((member) => [
-        member.name,
-        member.contributionMinor,
-        member.carryMinor,
-        member.note
-      ])
-    ).toEqual([
-      ['Алиса', -300n, 200n, null],
-      ['Борис', 600n, -600n, null],
-      ['Вера', -300n, 400n, null]
-    ])
+      view.members.map(
+        (member) =>
+          member.shareMinor - plain.members.find((m) => m.memberId === member.memberId)!.shareMinor
+      )
+    ).toEqual([-300n, 0n, -300n])
+    expect(view.members.map((member) => member.ownContributionMinor)).toEqual([0n, 600n, 0n])
+    for (const member of view.members) {
+      // The rows still add up: what the member gave is outside their own amount.
+      expect(
+        member.shareMinor + member.purchasesMinor! + member.carryMinor! + member.roundingMinor
+      ).toBe(member.amountMinor - member.ownContributionMinor)
+    }
   })
 
   test('leaves purchases out when they settle outside utilities', () => {
@@ -171,7 +174,6 @@ describe('bill picture', () => {
     expect(view.columns).toEqual({
       purchases: false,
       carry: false,
-      contribution: false,
       rounding: false
     })
     expect(view.purchases).toBeNull()
