@@ -4,6 +4,7 @@ import { BillingPeriod, instantFromIso, Money, type Instant } from '@household/d
 import type {
   ExchangeRateProvider,
   FinanceCycleExchangeRateRecord,
+  FinancePaymentRecord,
   FinanceCycleRecord,
   FinanceMemberRecord,
   FinancePaymentPurchaseAllocationRecord,
@@ -121,6 +122,7 @@ class FinanceRepositoryStub implements FinanceRepository {
     amountMinor: bigint
     currency: 'USD' | 'GEL'
     recordedAt: Instant
+    purchaseFundingContext?: NonNullable<FinancePaymentRecord['purchaseFundingContext']>
   }[] = []
   lastSavedRentRule: {
     period: string
@@ -3870,6 +3872,107 @@ describe('createFinanceCommandService', () => {
     ])
   })
 
+  test('closePaymentPeriod takes rent before its window opens, with the price it was paid at', async () => {
+    const repository = new FinanceRepositoryStub()
+    repository.members = [
+      { id: 'alice', telegramUserId: '1', displayName: 'Alice', rentShareWeight: 1, isAdmin: true },
+      { id: 'bob', telegramUserId: '2', displayName: 'Bob', rentShareWeight: 1, isAdmin: false }
+    ]
+    // Far enough ahead that the rent window has not opened yet.
+    repository.openCycleRecord = { id: 'cycle-2099-04', period: '2099-04', currency: 'GEL' }
+    repository.latestCycleRecord = repository.openCycleRecord
+    repository.cycles = [repository.openCycleRecord]
+    repository.rentRule = { amountMinor: 10000n, currency: 'GEL' }
+
+    const service = createService(repository)
+    const before = await service.generateDashboard('2099-04')
+    expect(
+      before?.paymentPeriods
+        ?.find((entry) => entry.period === '2099-04')
+        ?.kinds.find((kind) => kind.kind === 'rent')?.unresolvedMembers
+    ).toEqual([])
+
+    const result = await service.closePaymentPeriod({
+      periodArg: '2099-04',
+      kind: 'rent',
+      actorMemberId: 'bob',
+      memberIds: ['bob']
+    })
+
+    expect(result?.closedMembers).toEqual([
+      { memberId: 'bob', displayName: 'Bob', amount: Money.fromMajor('50.00', 'GEL') }
+    ])
+    expect(result?.skippedMembers).toEqual([])
+    expect(repository.addedPaymentRecords).toMatchObject([
+      {
+        memberId: 'bob',
+        kind: 'rent',
+        amountMinor: 5000n,
+        purchaseFundingContext: { baseMinor: '5000' },
+        idempotencyKey: 'close-payment-period:household-1:cycle-2099-04:rent:bob:0'
+      }
+    ])
+
+    // Rent went up after that: closing again records the rest instead of a no-op.
+    repository.paymentRecords = [
+      {
+        id: 'rent-bob',
+        cycleId: 'cycle-2099-04',
+        cyclePeriod: '2099-04',
+        memberId: 'bob',
+        kind: 'rent',
+        amountMinor: 5000n,
+        currency: 'GEL',
+        recordedAt: instantFromIso('2026-12-01T12:00:00.000Z')
+      }
+    ]
+    repository.rentRule = { amountMinor: 12000n, currency: 'GEL' }
+    const again = await service.closePaymentPeriod({
+      periodArg: '2099-04',
+      kind: 'rent',
+      actorMemberId: 'bob',
+      memberIds: ['bob']
+    })
+    expect(again?.closedMembers).toEqual([
+      { memberId: 'bob', displayName: 'Bob', amount: Money.fromMajor('10.00', 'GEL') }
+    ])
+    expect(repository.addedPaymentRecords.at(-1)?.idempotencyKey).toBe(
+      'close-payment-period:household-1:cycle-2099-04:rent:bob:5000'
+    )
+  })
+
+  test('after the rent window, a settled month closes nobody', async () => {
+    const repository = new FinanceRepositoryStub()
+    repository.members = [
+      { id: 'alice', telegramUserId: '1', displayName: 'Alice', rentShareWeight: 1, isAdmin: true }
+    ]
+    repository.openCycleRecord = { id: 'cycle-2026-03', period: '2026-03', currency: 'GEL' }
+    repository.latestCycleRecord = repository.openCycleRecord
+    repository.cycles = [repository.openCycleRecord]
+    repository.rentRule = { amountMinor: 10000n, currency: 'GEL' }
+    repository.paymentRecords = [
+      {
+        id: 'rent-alice',
+        cycleId: 'cycle-2026-03',
+        cyclePeriod: '2026-03',
+        memberId: 'alice',
+        kind: 'rent',
+        amountMinor: 10000n,
+        currency: 'GEL',
+        recordedAt: instantFromIso('2026-03-18T12:00:00.000Z')
+      }
+    ]
+
+    const result = await createService(repository).closePaymentPeriod({
+      periodArg: '2026-03',
+      kind: 'rent',
+      actorMemberId: 'alice',
+      allMembers: true
+    })
+    expect(result?.closedMembers).toEqual([])
+    expect(repository.addedPaymentRecords).toEqual([])
+  })
+
   test('closePaymentPeriod is idempotent for repeated rent closes before payment records refresh', async () => {
     const repository = new FinanceRepositoryStub()
     repository.members = [
@@ -3918,7 +4021,7 @@ describe('createFinanceCommandService', () => {
     ])
     expect(repository.addedPaymentRecords).toHaveLength(1)
     expect(repository.addedPaymentRecords[0]?.idempotencyKey).toBe(
-      'close-payment-period:household-1:cycle-2026-03:rent:alice'
+      'close-payment-period:household-1:cycle-2026-03:rent:alice:0'
     )
   })
 
@@ -8329,5 +8432,91 @@ describe('contributions', () => {
         note: null
       })
     ).rejects.toThrow('Contributions need purchases to adjust utilities')
+  })
+})
+
+describe('rent paid before the rate is fixed', () => {
+  test('a full early payment stays paid; a partial one owes the rest at the fixed rate', async () => {
+    const repository = new FinanceRepositoryStub()
+    seedPurchaseMutationFixture(repository)
+    const april: FinanceCycleRecord = { id: 'cycle-2026-04', period: '2026-04', currency: 'GEL' }
+    repository.cycles = [april]
+    repository.openCycleRecord = april
+    repository.cycleByPeriodRecord = april
+    repository.latestCycleRecord = april
+    repository.purchases = []
+    repository.utilityBills = []
+    // 300 USD of rent; fixed on the 15th at 2.75, so 275 GEL each.
+    repository.rentRule = { amountMinor: 30000n, currency: 'USD' }
+    await repository.saveCycleExchangeRate({
+      cycleId: april.id,
+      sourceCurrency: 'USD',
+      targetCurrency: 'GEL',
+      rateMicros: 2_750_000n,
+      effectiveDate: '2026-04-15',
+      source: 'nbg'
+    } as FinanceCycleExchangeRateRecord)
+    const early = (memberId: string, amountMinor: bigint, shownMinor: string) => ({
+      id: `rent-${memberId}`,
+      cycleId: april.id,
+      memberId,
+      kind: 'rent' as const,
+      amountMinor,
+      currency: 'GEL' as const,
+      // Before the rate was fixed the bot showed 270 GEL.
+      recordedAt: instantFromIso('2026-04-06T18:00:00.000Z'),
+      purchaseFundingContext: {
+        policy: 'utilities',
+        currency: 'GEL',
+        rateMicros: '1000000',
+        baseMinor: shownMinor,
+        targetMinor: null,
+        planId: null,
+        debts: []
+      } as never
+    })
+    repository.paymentRecords = [early('alice', 27000n, '27000'), early('bob', 20000n, '27000')]
+
+    const dashboard = (await createService(repository).generateDashboard('2026-04'))!
+    const rent = (memberId: string) => {
+      const member = dashboard.members.find((m) => m.memberId === memberId)!
+      return [member.rentShare.amountMinor, member.remaining.amountMinor]
+    }
+    expect(rent('alice')).toEqual([27000n, 0n])
+    expect(rent('bob')).toEqual([27500n, 7500n])
+    expect(rent('carol')).toEqual([27500n, 27500n])
+    expect(dashboard.totalDue.amountMinor).toBe(82000n)
+    const unresolved = dashboard.paymentPeriods
+      ?.find((entry) => entry.period === '2026-04')
+      ?.kinds.find((kind) => kind.kind === 'rent')
+      ?.unresolvedMembers.map((member) => [member.memberId, member.remaining.amountMinor])
+    expect(unresolved).toEqual([
+      ['bob', 7500n],
+      ['carol', 27500n]
+    ])
+
+    // Paying more than the fixed share stays an overpayment.
+    repository.paymentRecords = [early('alice', 30000n, '27000'), early('bob', 20000n, '27000')]
+    const overpaid = (await createService(repository).generateDashboard('2026-04'))!
+    expect(overpaid.members.find((m) => m.memberId === 'alice')!.remaining.amountMinor).toBe(-2500n)
+
+    // Rent set in lari moves only when someone changes it: no rate, nothing covered.
+    repository.rentRule = { amountMinor: 82500n, currency: 'GEL' }
+    const lari = (await createService(repository).generateDashboard('2026-04'))!
+    expect(lari.members.find((m) => m.memberId === 'bob')!.rentShare.amountMinor).toBe(27500n)
+    repository.rentRule = { amountMinor: 30000n, currency: 'USD' }
+    repository.paymentRecords = [early('alice', 27000n, '27000'), early('bob', 20000n, '27000')]
+
+    // Whole-lari rounding can leave a full payment up to a lari short; still paid.
+    repository.paymentRecords = [early('alice', 26950n, '27000'), early('bob', 26899n, '27000')]
+    const rounded = (await createService(repository).generateDashboard('2026-04'))!
+    expect(rounded.members.find((m) => m.memberId === 'alice')!.remaining.amountMinor).toBe(0n)
+    expect(rounded.members.find((m) => m.memberId === 'bob')!.remaining.amountMinor).toBe(601n)
+    repository.paymentRecords = [early('alice', 27000n, '27000'), early('bob', 20000n, '27000')]
+
+    // Taking the early payment back reopens the rent at the fixed rate.
+    repository.paymentRecords = repository.paymentRecords.filter((p) => p.memberId !== 'alice')
+    const reopened = (await createService(repository).generateDashboard('2026-04'))!
+    expect(reopened.members.find((m) => m.memberId === 'alice')!.remaining.amountMinor).toBe(27500n)
   })
 })

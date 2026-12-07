@@ -48,6 +48,7 @@ import {
   replayPaymentPurchaseFunding,
   splitEvenlyByMember,
   type PaymentFundingContext,
+  type SettlementMemberLine,
   type CurrencyCode,
   type Instant
 } from '@household/domain'
@@ -2725,6 +2726,86 @@ async function convertPaymentRecordAmount(
   })
 }
 
+/**
+ * Rent paid in full before the month's exchange rate is fixed stays paid.
+ *
+ * Rent is set in dollars and turned into lari at the rate of the lock day. Someone who
+ * pays before then pays the amount the bot showed them that day; when the rate is
+ * fixed and their share comes out higher, they owe nothing more. A payment that fell
+ * short of what was shown counts as part of the rent, as usual, and so does paying
+ * more than the fixed share.
+ *
+ * Only when the rate is what moves rent, and only when rent carries no purchase debt
+ * (under the 'rent' policy an early payment mixes the two).
+ *
+ * Returns, for each member covered this way, what they had paid when it was covered.
+ */
+function earlyRentCoverage(input: {
+  payments: readonly FinancePaymentRecord[]
+  settlementMinorOf: (payment: FinancePaymentRecord) => bigint
+  period: BillingPeriod
+  settings: HouseholdBillingSettingsRecord
+  rentCurrency: CurrencyCode
+  cycleCurrency: CurrencyCode
+}): ReadonlyMap<string, bigint> {
+  if (
+    input.rentCurrency === input.cycleCurrency ||
+    resolvedPaymentBalanceAdjustmentPolicy(input.settings) === 'rent'
+  )
+    return new Map()
+  const lockDate = billingPeriodLockDate(input.period, input.settings.rentWarningDay)
+  const paidByMemberId = new Map<string, bigint>()
+  const covered = new Map<string, bigint>()
+  const rent = input.payments
+    .filter((payment) => payment.kind === 'rent')
+    .toSorted(
+      (left, right) =>
+        Temporal.Instant.compare(left.recordedAt, right.recordedAt) ||
+        left.id.localeCompare(right.id)
+    )
+  for (const payment of rent) {
+    if (covered.has(payment.memberId)) continue
+    const paid = (paidByMemberId.get(payment.memberId) ?? 0n) + input.settlementMinorOf(payment)
+    paidByMemberId.set(payment.memberId, paid)
+    const recordedOn = payment.recordedAt.toZonedDateTimeISO(input.settings.timezone).toPlainDate()
+    const shownMinor = BigInt(payment.purchaseFundingContext?.baseMinor ?? '0')
+    // Rent is shown and paid in whole lari, so paying it all can land up to a lari short.
+    if (
+      Temporal.PlainDate.compare(recordedOn, lockDate) < 0 &&
+      shownMinor > 0n &&
+      paid + 100n >= shownMinor
+    )
+      covered.set(payment.memberId, paid)
+  }
+  return covered
+}
+
+/** The settlement with covered members' rent capped at what they paid early. */
+function withEarlyRent<T extends { lines: readonly SettlementMemberLine[]; totalDue: Money }>(
+  settlement: T,
+  coverage: ReadonlyMap<string, bigint>
+): T {
+  if (coverage.size === 0) return settlement
+  let delta = 0n
+  const lines = settlement.lines.map((line) => {
+    const paid = coverage.get(line.memberId.toString())
+    if (paid === undefined || paid >= line.rentShare.amountMinor) return line
+    const change = paid - line.rentShare.amountMinor
+    delta += change
+    const amount = (minor: bigint) => Money.fromMinor(minor, line.rentShare.currency)
+    return {
+      ...line,
+      rentShare: amount(paid),
+      netDue: line.netDue.add(amount(change))
+    }
+  })
+  return {
+    ...settlement,
+    lines,
+    totalDue: settlement.totalDue.add(Money.fromMinor(delta, settlement.totalDue.currency))
+  }
+}
+
 async function buildCycleBaseMemberLines(input: {
   dependencies: FinanceCommandServiceDependencies
   cycle: FinanceCycleRecord
@@ -2771,7 +2852,14 @@ async function buildCycleBaseMemberLines(input: {
     (sum, amount) => sum.add(amount),
     Money.zero(input.cycle.currency)
   )
-  const settlement = calculateMonthlySettlement({
+  const paymentSettlementMinor = new Map<string, bigint>()
+  for (const payment of paymentRecords)
+    paymentSettlementMinor.set(
+      payment.id,
+      (await convertPaymentRecordAmount(input.dependencies, input.cycle, input.settings, payment))
+        .settlementAmount.amountMinor
+    )
+  const settlementBeforeEarlyRent = calculateMonthlySettlement({
     cycleId: BillingCycleId.from(input.cycle.id),
     period,
     rent: convertedRent.settlementAmount,
@@ -2792,19 +2880,29 @@ async function buildCycleBaseMemberLines(input: {
     }),
     purchases: []
   })
+  const settlement = withEarlyRent(
+    settlementBeforeEarlyRent,
+    earlyRentCoverage({
+      payments: paymentRecords,
+      settlementMinorOf: (payment) => paymentSettlementMinor.get(payment.id) ?? 0n,
+      period,
+      settings: input.settings,
+      rentCurrency,
+      cycleCurrency: input.cycle.currency
+    })
+  )
 
   const rentPaidByMemberId = new Map<string, Money>()
   const utilityPaidByMemberId = new Map<string, Money>()
   for (const payment of paymentRecords) {
-    const converted = await convertPaymentRecordAmount(
-      input.dependencies,
-      input.cycle,
-      input.settings,
-      payment
-    )
     const targetMap = payment.kind === 'rent' ? rentPaidByMemberId : utilityPaidByMemberId
     const current = targetMap.get(payment.memberId) ?? Money.zero(input.cycle.currency)
-    targetMap.set(payment.memberId, current.add(converted.settlementAmount))
+    targetMap.set(
+      payment.memberId,
+      current.add(
+        Money.fromMinor(paymentSettlementMinor.get(payment.id) ?? 0n, input.cycle.currency)
+      )
+    )
   }
 
   return settlement.lines.map((line) => ({
@@ -3873,31 +3971,43 @@ async function buildFinanceDashboardOnce(
     Money.zero(cycle.currency)
   )
 
-  const settlement = calculateMonthlySettlement({
-    cycleId: BillingCycleId.from(cycle.id),
-    period,
-    rent: convertedRent.settlementAmount,
-    utilities,
-    utilitySplitMode: 'weighted_by_days',
-    members: members.map((member) => {
-      const participation = resolvedParticipation.get(member.id)
+  const settlement = withEarlyRent(
+    calculateMonthlySettlement({
+      cycleId: BillingCycleId.from(cycle.id),
+      period,
+      rent: convertedRent.settlementAmount,
+      utilities,
+      utilitySplitMode: 'weighted_by_days',
+      members: members.map((member) => {
+        const participation = resolvedParticipation.get(member.id)
 
-      return {
-        memberId: MemberId.from(member.id),
-        active: member.status !== 'left',
-        participatesInRent: member.status !== 'left',
-        participatesInUtilities: member.status !== 'left' && (participation?.daysPresent ?? 0) > 0,
-        participatesInPurchases: member.status === 'active',
-        rentWeight: member.rentShareWeight,
-        utilityDays: Math.max(participation?.daysPresent ?? 0, 1)
-      }
+        return {
+          memberId: MemberId.from(member.id),
+          active: member.status !== 'left',
+          participatesInRent: member.status !== 'left',
+          participatesInUtilities:
+            member.status !== 'left' && (participation?.daysPresent ?? 0) > 0,
+          participatesInPurchases: member.status === 'active',
+          rentWeight: member.rentShareWeight,
+          utilityDays: Math.max(participation?.daysPresent ?? 0, 1)
+        }
+      }),
+      purchases: [],
+      balancesCarriedIn: [...balanceCarriedInByMemberId].map(([memberId, amountMinor]) => ({
+        memberId: MemberId.from(memberId),
+        amount: Money.fromMinor(amountMinor, cycle.currency)
+      }))
     }),
-    purchases: [],
-    balancesCarriedIn: [...balanceCarriedInByMemberId].map(([memberId, amountMinor]) => ({
-      memberId: MemberId.from(memberId),
-      amount: Money.fromMinor(amountMinor, cycle.currency)
-    }))
-  })
+    earlyRentCoverage({
+      payments: paymentRecords,
+      settlementMinorOf: (payment) =>
+        paymentConversions.get(payment.id)?.settlementAmount.amountMinor ?? 0n,
+      period,
+      settings,
+      rentCurrency,
+      cycleCurrency: cycle.currency
+    })
+  )
 
   const settlementSnapshotBase: SettlementSnapshotRecord = {
     cycleId: cycle.id,
@@ -6019,19 +6129,50 @@ export function createFinanceCommandService(
         return null
       }
 
+      // Rent stays out of the summary until its window opens, but it can be paid
+      // ahead: then the rent state says what is left, for those who pay rent this month.
+      const rentAheadSettings =
+        input.kind === 'rent' && kindSummary.unresolvedMembers.length === 0
+          ? await householdConfigurationRepository.getHouseholdBillingSettings(
+              dependencies.householdId
+            )
+          : null
+      const rentAhead =
+        rentAheadSettings !== null &&
+        Temporal.PlainDate.compare(
+          localDateInTimezone(rentAheadSettings.timezone),
+          billingPeriodLockDate(
+            BillingPeriod.fromString(dashboard.period),
+            rentAheadSettings.rentWarningDay
+          )
+        ) < 0
+      const unresolvedMembers = rentAhead
+        ? dashboard.rentBillingState.memberSummaries
+            .filter(
+              (member) =>
+                member.remaining.amountMinor > 0n &&
+                (dashboard.members.find((line) => line.memberId === member.memberId)?.rentShare
+                  .amountMinor ?? 0n) > 0n
+            )
+            .map((member) => ({
+              memberId: member.memberId,
+              displayName: member.displayName,
+              suggestedAmount: Money.fromMinor(
+                roundSuggestedPaymentMinor('rent', member.remaining.amountMinor),
+                dashboard.currency
+              )
+            }))
+        : kindSummary.unresolvedMembers
       const requestedMemberIds = new Set(input.memberIds ?? [])
       const requestedAll = input.allMembers === true
-      const candidateMembers = kindSummary.unresolvedMembers.filter((member) =>
+      const candidateMembers = unresolvedMembers.filter((member) =>
         requestedAll ? true : requestedMemberIds.has(member.memberId)
       )
       const memberNameById = new Map(
         dashboard.members.map((member) => [member.memberId, member.displayName])
       )
       const skippedMembers = [...requestedMemberIds]
-        .filter(
-          (memberId) =>
-            !kindSummary.unresolvedMembers.some((member) => member.memberId === memberId)
-        )
+        .filter((memberId) => !unresolvedMembers.some((member) => member.memberId === memberId))
         .map((memberId) => ({
           memberId,
           displayName: memberNameById.get(memberId) ?? memberId,
@@ -6146,14 +6287,28 @@ export function createFinanceCommandService(
           continue
         }
 
+        // The price it was paid at: rent paid in full before the rate is fixed stays paid.
+        const pricing = await capturePaymentFundingContext(
+          member.memberId,
+          input.kind,
+          dashboard.period,
+          dashboard.currency
+        )
         const payment = await repository.addPaymentRecordIfNew({
           cycleId: cycle.id,
           memberId: member.memberId,
           kind: input.kind,
           amountMinor: member.suggestedAmount.amountMinor,
           currency: dashboard.currency,
+          ...(pricing ? { purchaseFundingContext: pricing } : {}),
           recordedAt,
-          idempotencyKey: `close-payment-period:${dependencies.householdId}:${cycle.id}:${input.kind}:${member.memberId}`
+          // Keyed by what was paid before it, so a repeated tap records once but a later
+          // close (rent fixed higher, a partial payment) is recorded too.
+          idempotencyKey: `close-payment-period:${dependencies.householdId}:${cycle.id}:${input.kind}:${member.memberId}:${
+            dashboard.rentBillingState.memberSummaries.find(
+              (summary) => summary.memberId === member.memberId
+            )?.paid.amountMinor ?? 0n
+          }`
         })
         if (!payment) {
           skippedMembers.push({
