@@ -193,6 +193,19 @@ export async function createBotRuntimeApp(): Promise<BotRuntimeApp> {
             ...(input.replyMarkup ? { reply_markup: input.replyMarkup } : {})
           })
         },
+        editPhoto: async (input) => {
+          await bot.api.editMessageMedia(
+            input.chatId,
+            Number(input.messageId),
+            {
+              type: 'photo',
+              media: new InputFile(input.photo, 'bill.png'),
+              caption: input.caption,
+              parse_mode: input.parseMode
+            },
+            input.replyMarkup ? { reply_markup: input.replyMarkup } : {}
+          )
+        },
         ...(runtime.miniAppUrl ? { miniAppUrl: runtime.miniAppUrl } : {}),
         ...(bot.botInfo?.username ? { botUsername: bot.botInfo.username } : {}),
         logger: getLogger('payment-cards')

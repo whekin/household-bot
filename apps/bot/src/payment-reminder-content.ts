@@ -33,6 +33,11 @@ export interface PaymentReminderContentInput {
   viewMode: PaymentReminderViewMode
   botUsername?: string
   miniAppUrl?: string
+  /**
+   * The /bill photo draws the purchase arithmetic, so its caption leaves it out.
+   * `members-only` also drops the per-bill lines when the caption would not fit.
+   */
+  captionFor?: 'bill-photo' | 'bill-photo-members-only'
 }
 
 export type PaymentReminderRenderSurface =
@@ -108,6 +113,9 @@ function utilitiesByMemberLines(input: {
   period: string
   /** Show how to pay each open bill: the payments-topic card is where people pay from. */
   withPaymentDetails: boolean
+  /** The purchase arithmetic is drawn elsewhere (the /bill photo). */
+  withPurchaseLines: boolean
+  withBillLines: boolean
 }): string[] {
   const t = getBotTranslations(input.locale).reminders
   const copy = paymentCardCopy[input.locale]
@@ -206,7 +214,7 @@ function utilitiesByMemberLines(input: {
             total.amountMinor <= 0n ? copy.nothingToPayNow : moneyText(total, input.locale)
           )}`
     )
-    for (const category of memberCategories) {
+    for (const category of input.withBillLines ? memberCategories : []) {
       const paidMinor = category.assignedAmount.amountMinor - category.remainingAmount.amountMinor
       const paidByMember = isPaidByThisMember(category)
       const partial =
@@ -229,15 +237,17 @@ function utilitiesByMemberLines(input: {
         lines.push(...paymentDetailLines(category.paymentDetails, input.locale))
       }
     }
-    const purchaseLine = purchaseBalanceLine({
-      locale: input.locale,
-      currency: input.dashboard.currency,
-      policy: input.dashboard.paymentBalanceAdjustmentPolicy,
-      memberSummaries: plan?.memberSummaries ?? null,
-      memberId,
-      utilityShare: utilityShareById.get(memberId) ?? null,
-      liveOffset: purchaseBalanceById.get(memberId) ?? null
-    })
+    const purchaseLine = !input.withPurchaseLines
+      ? null
+      : purchaseBalanceLine({
+          locale: input.locale,
+          currency: input.dashboard.currency,
+          policy: input.dashboard.paymentBalanceAdjustmentPolicy,
+          memberSummaries: plan?.memberSummaries ?? null,
+          memberId,
+          utilityShare: utilityShareById.get(memberId) ?? null,
+          liveOffset: purchaseBalanceById.get(memberId) ?? null
+        })
     if (purchaseLine) {
       lines.push(`   ${escapeHtml(purchaseLine)}`)
     }
@@ -400,6 +410,7 @@ export function buildPaymentReminderMessageContentForSurface(
         escapeHtml(copy.remaining(moneyText(summary!.totalRemaining, input.locale)))
       )
       if (
+        !input.captionFor &&
         planIncludesPurchases({
           policy: input.dashboard.paymentBalanceAdjustmentPolicy,
           memberSummaries: input.dashboard.utilityBillingPlan?.memberSummaries ?? null,
@@ -414,7 +425,9 @@ export function buildPaymentReminderMessageContentForSurface(
           dashboard: input.dashboard,
           locale: input.locale,
           period: input.period,
-          withPaymentDetails: input.surface === 'payment-instruction'
+          withPaymentDetails: input.surface === 'payment-instruction',
+          withPurchaseLines: !input.captionFor,
+          withBillLines: input.captionFor !== 'bill-photo-members-only'
         })
       )
       if (input.surface === 'scheduled-reminder') {

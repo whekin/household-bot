@@ -6,6 +6,7 @@ export { splitEvenlyByMember } from './member-split'
 export {
   formatDayDisplay,
   formatMajorMoneyDisplay,
+  formatAmountDisplay,
   formatMoneyDisplay,
   formatMonthDisplay,
   nextPeriod,

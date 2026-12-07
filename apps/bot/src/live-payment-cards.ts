@@ -8,6 +8,7 @@ import type {
 } from '@household/ports'
 import type { InlineKeyboardMarkup } from 'grammy/types'
 
+import { buildBillPhotoContent } from './bill-photo'
 import { buildPaymentInstructionContent } from './payment-instruction-content'
 import { buildScheduledPaymentReminderContent } from './payment-reminder-content'
 
@@ -42,6 +43,15 @@ export function createLivePaymentCardService(options: {
     parseMode: 'HTML'
     replyMarkup?: InlineKeyboardMarkup
   }) => Promise<void>
+  /** Swaps the picture and caption of a /bill photo card. */
+  editPhoto?: (input: {
+    chatId: string
+    messageId: string
+    photo: Uint8Array
+    caption: string
+    parseMode: 'HTML'
+    replyMarkup?: InlineKeyboardMarkup
+  }) => Promise<void>
   botUsername?: string
   miniAppUrl?: string
   logger?: Logger
@@ -70,31 +80,70 @@ export function createLivePaymentCardService(options: {
 
       // Message ids of the cards that now show this dashboard.
       const current: string[] = []
-      await Promise.all(
-        cards.map(async (card) => {
-          const buildContent =
-            card.surface === 'instruction'
-              ? buildPaymentInstructionContent
-              : buildScheduledPaymentReminderContent
-          const content = buildContent({
-            locale: card.locale,
-            kind: card.kind,
-            dispatchKind: card.kind === 'utilities' ? 'utilities' : 'rent_due',
-            period: card.period,
+      // Drawing the picture is the slow part; cards in the same language share one.
+      const photos = new Map<string, ReturnType<typeof buildBillPhotoContent>>()
+      const photoFor = (locale: 'en' | 'ru') => {
+        let photo = photos.get(locale)
+        if (!photo) {
+          photo = buildBillPhotoContent({
+            locale,
+            period: input.period,
             dashboard,
-            viewMode: 'compact',
             ...(options.botUsername ? { botUsername: options.botUsername } : {}),
             ...(options.miniAppUrl ? { miniAppUrl: options.miniAppUrl } : {})
           })
-
+          photos.set(locale, photo)
+        }
+        return photo
+      }
+      await Promise.all(
+        cards.map(async (card) => {
           try {
-            await options.editMessage({
-              chatId: card.telegramChatId,
-              messageId: card.telegramMessageId,
-              text: content.text,
-              parseMode: content.parseMode,
-              ...(content.replyMarkup ? { replyMarkup: content.replyMarkup } : {})
-            })
+            if (card.surface === 'bill-photo') {
+              const photo = await photoFor(card.locale)
+              if (!photo || !options.editPhoto) {
+                options.logger?.warn(
+                  {
+                    event: 'payment_card.photo_unavailable',
+                    householdId: card.householdId,
+                    period: card.period,
+                    telegramMessageId: card.telegramMessageId
+                  },
+                  'Could not redraw a /bill photo card'
+                )
+                return
+              }
+              await options.editPhoto({
+                chatId: card.telegramChatId,
+                messageId: card.telegramMessageId,
+                photo: photo.photo,
+                caption: photo.caption,
+                parseMode: photo.parseMode,
+                ...(photo.replyMarkup ? { replyMarkup: photo.replyMarkup } : {})
+              })
+            } else {
+              const buildContent =
+                card.surface === 'instruction'
+                  ? buildPaymentInstructionContent
+                  : buildScheduledPaymentReminderContent
+              const content = buildContent({
+                locale: card.locale,
+                kind: card.kind,
+                dispatchKind: card.kind === 'utilities' ? 'utilities' : 'rent_due',
+                period: card.period,
+                dashboard,
+                viewMode: 'compact',
+                ...(options.botUsername ? { botUsername: options.botUsername } : {}),
+                ...(options.miniAppUrl ? { miniAppUrl: options.miniAppUrl } : {})
+              })
+              await options.editMessage({
+                chatId: card.telegramChatId,
+                messageId: card.telegramMessageId,
+                text: content.text,
+                parseMode: content.parseMode,
+                ...(content.replyMarkup ? { replyMarkup: content.replyMarkup } : {})
+              })
+            }
             current.push(card.telegramMessageId)
           } catch (error) {
             const message = error instanceof Error ? error.message : String(error)

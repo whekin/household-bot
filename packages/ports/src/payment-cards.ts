@@ -1,7 +1,8 @@
 import type { Instant, SupportedLocale } from '@household/domain'
 
 export type TelegramPaymentCardKind = 'rent' | 'utilities'
-export type TelegramPaymentCardSurface = 'bill' | 'reminder' | 'instruction'
+// 'bill-photo' is the /bill card sent as a picture with a caption; the rest are text.
+export type TelegramPaymentCardSurface = 'bill' | 'bill-photo' | 'reminder' | 'instruction'
 
 export interface TelegramPaymentCardRecord {
   householdId: string

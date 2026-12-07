@@ -7,6 +7,7 @@ import type {
   TelegramPendingActionRecord,
   TelegramPendingActionRepository
 } from '@household/ports'
+import { InputFile } from 'grammy'
 
 import { createTelegramBot } from './bot'
 import { createFinanceCommandsService } from './finance-commands'
@@ -1843,8 +1844,13 @@ describe('createFinanceCommandsService', () => {
 
     await bot.handleUpdate(billUpdate('/bill', 'ru') as never)
 
-    const payload = firstMessagePayload(calls)
-    const text = payload?.text ?? ''
+    // The group card is a picture of the arithmetic with the routing as its caption.
+    const call = calls.find((entry) => entry.method === 'sendPhoto')
+    const payload = call?.payload as
+      | (SentMessagePayload & { caption?: string; photo?: unknown })
+      | undefined
+    const text = payload?.caption ?? ''
+    expect(payload?.photo).toBeInstanceOf(InputFile)
     expect(payload?.parse_mode).toBe('HTML')
     expect(text.split('\n')[0]).toBe('💡 <b>Коммуналка за апрель · до 4 апреля</b>')
     expect(text).toContain('\nОсталось 380 ₾\n')
@@ -1867,7 +1873,7 @@ describe('createFinanceCommandsService', () => {
         householdId: 'household-1',
         kind: 'utilities',
         period: '2026-04',
-        surface: 'bill',
+        surface: 'bill-photo',
         telegramChatId: '-100123456'
       }
     ])

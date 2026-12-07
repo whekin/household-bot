@@ -13,7 +13,7 @@ import type {
   HouseholdConfigurationRepository,
   TelegramPendingActionRepository
 } from '@household/ports'
-import type { Bot, Context } from 'grammy'
+import { InputFile, type Bot, type Context } from 'grammy'
 
 import { ackCallbackQuery } from './telegram-callback-guards'
 import { getBotTranslations, type BotLocale } from './i18n'
@@ -24,6 +24,7 @@ import {
   purchaseBalanceLine,
   type PurchaseBalancePolicy
 } from './purchase-balance-line'
+import { buildBillPhotoContent } from './bill-photo'
 import { serializeUtilityResolutionAssignments } from './audit-metadata'
 import { escapeHtml } from './html'
 import { resolveReplyLocale } from './bot-locale'
@@ -1665,6 +1666,43 @@ export function createFinanceCommandsService(options: {
     if (isGroupChat(input.ctx) && view === 'household') {
       const dashboard = await input.service.generateDashboard(input.periodArg)
       const sharedKind = input.forcedMode ?? dashboard?.billingStage
+      if (dashboard && sharedKind === 'utilities' && !input.editMessage) {
+        const photo = await buildBillPhotoContent({
+          locale,
+          period: dashboard.period,
+          dashboard,
+          botUsername: input.ctx.me.username ?? options.botUsername,
+          ...(options.miniAppUrl ? { miniAppUrl: options.miniAppUrl } : {})
+        })
+        if (photo) {
+          const sentPhoto = await input.ctx.replyWithPhoto(new InputFile(photo.photo, 'bill.png'), {
+            caption: photo.caption,
+            parse_mode: photo.parseMode,
+            reply_markup: {
+              inline_keyboard: [
+                ...(photo.replyMarkup?.inline_keyboard ?? []),
+                billViewRow(locale, view)
+              ]
+            }
+          })
+          if (options.livePaymentCardService && input.ctx.chat) {
+            await options.livePaymentCardService.register({
+              householdId: input.householdId,
+              kind: 'utilities',
+              period: dashboard.period,
+              surface: 'bill-photo',
+              locale,
+              telegramChatId: input.ctx.chat.id.toString(),
+              telegramThreadId:
+                sentPhoto.message_thread_id !== undefined
+                  ? sentPhoto.message_thread_id.toString()
+                  : null,
+              telegramMessageId: sentPhoto.message_id.toString()
+            })
+          }
+          return
+        }
+      }
       if (dashboard && (sharedKind === 'rent' || sharedKind === 'utilities')) {
         const content = buildScheduledPaymentReminderContent({
           locale,

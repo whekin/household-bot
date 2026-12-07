@@ -56,14 +56,8 @@ function groupDigits(digits: string, separator: string): string {
   return digits.replace(/\B(?=(\d{3})+(?!\d))/g, separator)
 }
 
-/**
- * Whole amounts drop their kopecks ("455 ₾"); anything else keeps both digits ("5.50 ₾").
- */
-export function formatMoneyDisplay(
-  amountMinor: bigint,
-  currency: CurrencyCode | string,
-  locale: SupportedLocale = 'ru'
-): string {
+/** An amount without its currency ("455", "5.50", "−1 820"), for tables that name it once. */
+export function formatAmountDisplay(amountMinor: bigint, locale: SupportedLocale = 'ru'): string {
   const negative = amountMinor < 0n
   const absolute = negative ? -amountMinor : amountMinor
   const whole = groupDigits(
@@ -72,7 +66,19 @@ export function formatMoneyDisplay(
   )
   const fraction = absolute % 100n
   const number = fraction === 0n ? whole : `${whole}.${fraction.toString().padStart(2, '0')}`
-  const sign = negative ? MINUS : ''
+  return `${negative ? MINUS : ''}${number}`
+}
+
+/**
+ * Whole amounts drop their kopecks ("455 ₾"); anything else keeps both digits ("5.50 ₾").
+ */
+export function formatMoneyDisplay(
+  amountMinor: bigint,
+  currency: CurrencyCode | string,
+  locale: SupportedLocale = 'ru'
+): string {
+  const sign = amountMinor < 0n ? MINUS : ''
+  const number = formatAmountDisplay(amountMinor < 0n ? -amountMinor : amountMinor, locale)
 
   if (currency === 'USD') {
     return `${sign}$${number}`

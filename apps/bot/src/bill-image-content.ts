@@ -1,0 +1,194 @@
+import type { FinanceDashboard } from '@household/application'
+import { formatDayDisplay, formatMoneyDisplay } from '@household/domain'
+
+import type { BotLocale } from './i18n'
+import { billImageCopy } from './i18n/bill-image'
+import { purchaseBalanceLine } from './purchase-balance-line'
+
+// Past this many the picture grows too tall to read in a chat; the rest is counted.
+const MAX_PURCHASE_ROWS = 20
+
+export interface BillImageMember {
+  name: string
+  shareMinor: bigint
+  /** What this bill's purchases add (+) or take off (−); null when purchases go elsewhere. */
+  purchasesMinor: bigint | null
+  /** The rest of the purchase balance, from before this bill; null when purchases go elsewhere. */
+  carryMinor: bigint | null
+  /** What the member pays toward this month's bills, paid or not. */
+  amountMinor: bigint
+  status: 'paid' | 'nothing' | null
+  /** Why the columns do not add up to the amount, when they do not. */
+  note: string | null
+}
+
+export interface BillImagePurchase {
+  title: string
+  payerName: string | null
+  amountMinor: bigint
+  /** Everyone's part when the purchase was split equally between all members. */
+  eachMinor: bigint | null
+  /** Who was charged what otherwise, the payer's own part included. */
+  parts: readonly { name: string; amountMinor: bigint }[]
+}
+
+export interface BillImageView {
+  locale: BotLocale
+  currency: string
+  title: string
+  subtitle: string
+  members: readonly BillImageMember[]
+  columns: { purchases: boolean; carry: boolean }
+  purchases: {
+    count: number
+    totalMinor: bigint
+    equal: readonly BillImagePurchase[]
+    other: readonly BillImagePurchase[]
+    hidden: { count: number; totalMinor: bigint } | null
+  } | null
+}
+
+/** Each member's share of one purchase, the payer's own part included; null for not charged. */
+function purchaseShares(
+  entry: FinanceDashboard['ledger'][number],
+  memberIds: readonly string[]
+): Map<string, bigint | null> {
+  // The dashboard lists the other members' shares; the payer keeps the remainder.
+  const others = new Map(
+    (entry.originalShareByMember ?? []).map((share) => [share.memberId, share.amount.amountMinor])
+  )
+  const payer = entry.payerMemberId ?? entry.memberId
+  const othersMinor = [...others.values()].reduce((sum, value) => sum + value, 0n)
+  const shares = new Map<string, bigint | null>()
+  for (const memberId of memberIds) {
+    if (memberId === payer) {
+      const own = entry.displayAmount.amountMinor - othersMinor
+      shares.set(memberId, own > 0n ? own : null)
+    } else {
+      const share = others.get(memberId) ?? null
+      shares.set(memberId, share !== null && share > 0n ? share : null)
+    }
+  }
+  return shares
+}
+
+/**
+ * What the /bill picture shows for the open month's utilities: per member, the share,
+ * what this bill's purchases add or take off, what carries over from before, and the
+ * amount to pay; then the purchases behind it. Null when there is no plan to draw.
+ */
+export function buildBillImageView(input: {
+  dashboard: FinanceDashboard
+  locale: BotLocale
+}): BillImageView | null {
+  const { dashboard, locale } = input
+  const plan = dashboard.utilityBillingPlan
+  if (!plan || plan.memberSummaries.length === 0) return null
+
+  const t = billImageCopy[locale]
+  const currency = dashboard.currency
+  const money = (minor: bigint) => formatMoneyDisplay(minor, currency, locale)
+  const memberById = new Map(dashboard.members.map((member) => [member.memberId, member]))
+  const nameById = new Map(
+    plan.memberSummaries.map((summary) => [summary.memberId, summary.displayName])
+  )
+  const memberIds = plan.memberSummaries.map((summary) => summary.memberId)
+  // Purchases shift utilities only under this policy; otherwise they settle elsewhere.
+  const withPurchases = dashboard.paymentBalanceAdjustmentPolicy === 'utilities'
+
+  const entries = withPurchases
+    ? dashboard.ledger
+        .filter((entry) => entry.kind === 'purchase' && entry.billingPeriod === dashboard.period)
+        .toSorted((left, right) => (left.occurredAt ?? '').localeCompare(right.occurredAt ?? ''))
+    : []
+  const netById = new Map(memberIds.map((id) => [id, 0n]))
+  const purchases = entries.map((entry): BillImagePurchase => {
+    const shares = purchaseShares(entry, memberIds)
+    const payer = entry.payerMemberId ?? entry.memberId
+    for (const memberId of memberIds) {
+      const paid = memberId === payer ? entry.displayAmount.amountMinor : 0n
+      netById.set(memberId, (netById.get(memberId) ?? 0n) + (shares.get(memberId) ?? 0n) - paid)
+    }
+    const charged = memberIds.flatMap((memberId) => {
+      const share = shares.get(memberId) ?? null
+      return share === null ? [] : [{ name: nameById.get(memberId) ?? '—', amountMinor: share }]
+    })
+    const equal =
+      charged.length === memberIds.length &&
+      charged.every((part) => part.amountMinor === charged[0]!.amountMinor)
+    return {
+      title: entry.title === 'Shared purchase' ? t.untitledPurchase : entry.title,
+      payerName: payer ? (nameById.get(payer) ?? entry.actorDisplayName) : null,
+      amountMinor: entry.displayAmount.amountMinor,
+      eachMinor: equal ? charged[0]!.amountMinor : null,
+      parts: equal ? [] : charged
+    }
+  })
+
+  const members = plan.memberSummaries.map((summary): BillImageMember => {
+    const member = memberById.get(summary.memberId)
+    const shareMinor = member?.utilityShare.amountMinor ?? summary.fairShare.amountMinor
+    const amountMinor = summary.vendorPaid.amountMinor + summary.assignedThisCycle.amountMinor
+    const offsetMinor = member?.purchaseOffset.amountMinor ?? 0n
+    const purchasesMinor = withPurchases ? (netById.get(summary.memberId) ?? 0n) : null
+    const carryMinor = purchasesMinor === null ? null : offsetMinor - purchasesMinor
+    const adds = shareMinor + (purchasesMinor ?? 0n) + (carryMinor ?? 0n) === amountMinor
+    // The plan routes whole bills and clamps at zero, and it may be locked before a
+    // late change: then the row needs the same words the text card uses.
+    const explanation =
+      adds || !member
+        ? null
+        : purchaseBalanceLine({
+            locale,
+            currency,
+            policy: dashboard.paymentBalanceAdjustmentPolicy,
+            memberSummaries: plan.memberSummaries,
+            memberId: summary.memberId,
+            utilityShare: member.utilityShare,
+            liveOffset: member.purchaseOffset
+          })
+    return {
+      name: summary.displayName,
+      shareMinor,
+      purchasesMinor,
+      carryMinor,
+      amountMinor,
+      status:
+        summary.assignedThisCycle.amountMinor <= 0n && summary.vendorPaid.amountMinor > 0n
+          ? 'paid'
+          : amountMinor <= 0n
+            ? 'nothing'
+            : null,
+      note: explanation ? explanation.replace(/^🛒\s*/, '') : null
+    }
+  })
+
+  const totalMinor = members.reduce((sum, member) => sum + member.amountMinor, 0n)
+  const dueDate = plan.dueDate ? formatDayDisplay(plan.dueDate, locale) : null
+  const shown = purchases.slice(0, MAX_PURCHASE_ROWS)
+  const hidden = purchases.slice(MAX_PURCHASE_ROWS)
+  const sum = (list: readonly BillImagePurchase[]) =>
+    list.reduce((total, purchase) => total + purchase.amountMinor, 0n)
+
+  return {
+    locale,
+    currency,
+    title: t.title(dashboard.period),
+    subtitle: t.subtitle(money(totalMinor), dueDate),
+    members,
+    columns: {
+      purchases: members.some((member) => (member.purchasesMinor ?? 0n) !== 0n),
+      carry: members.some((member) => (member.carryMinor ?? 0n) !== 0n)
+    },
+    purchases:
+      purchases.length === 0
+        ? null
+        : {
+            count: purchases.length,
+            totalMinor: sum(purchases),
+            equal: shown.filter((purchase) => purchase.eachMinor !== null),
+            other: shown.filter((purchase) => purchase.eachMinor === null),
+            hidden: hidden.length > 0 ? { count: hidden.length, totalMinor: sum(hidden) } : null
+          }
+  }
+}

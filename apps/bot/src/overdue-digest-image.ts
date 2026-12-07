@@ -1,16 +1,7 @@
-import resvgWasmPath from '@resvg/resvg-wasm/index_bg.wasm' with { type: 'file' }
-
-import regularFontPath from '../assets/fonts/NotoSans-Regular.ttf' with { type: 'file' }
-import semiBoldFontPath from '../assets/fonts/NotoSans-SemiBold.ttf' with { type: 'file' }
 import type { OverdueDigestImageView } from './overdue-digest-content'
-
-// The image is drawn by code from the same numbers as the caption, never generated:
-// money figures must be exact. satori lays out a node tree into SVG (text becomes
-// paths, so no fonts are needed after it) and resvg turns that SVG into a PNG.
+import { div, FONT, renderPng, tabular, type SatoriNode } from './image-render'
 
 const WIDTH = 720
-const SCALE = 2
-const FONT = 'Noto Sans'
 
 const color = {
   canvas: '#F4F5F7',
@@ -24,25 +15,6 @@ const color = {
   utilitiesText: '#C2410C',
   moreBg: '#F3F4F6'
 }
-
-type Style = Record<string, string | number>
-interface SatoriNode {
-  type: 'div'
-  props: { style: Style; children?: string | SatoriNode | (string | SatoriNode)[] }
-}
-
-function div(style: Style, children?: SatoriNode['props']['children']): SatoriNode {
-  return {
-    type: 'div',
-    // border-box: satori otherwise adds padding outside the declared width.
-    props: {
-      style: { display: 'flex', boxSizing: 'border-box', ...style },
-      ...(children === undefined ? {} : { children })
-    }
-  }
-}
-
-const tabular = { fontFeatureSettings: '"tnum" 1' }
 
 function chip(input: { kind: 'rent' | 'utilities' | 'more'; label: string; amount?: string }) {
   const palette =
@@ -144,56 +116,9 @@ function tree(view: OverdueDigestImageView): SatoriNode {
   )
 }
 
-async function readAsset(path: string): Promise<ArrayBuffer> {
-  // Bundled, the import is a path relative to the bundle; from source, an absolute one.
-  return Bun.file(new URL(path, import.meta.url)).arrayBuffer()
-}
-
-let ready: Promise<{
-  satori: typeof import('satori').default
-  Resvg: typeof import('@resvg/resvg-wasm').Resvg
-  fonts: { name: string; data: ArrayBuffer; weight: 400 | 600; style: 'normal' }[]
-}> | null = null
-
-function load() {
-  ready ??= (async () => {
-    const [satori, resvg, regular, semiBold, wasm] = await Promise.all([
-      import('satori'),
-      import('@resvg/resvg-wasm'),
-      readAsset(regularFontPath),
-      readAsset(semiBoldFontPath),
-      readAsset(resvgWasmPath)
-    ])
-    await resvg.initWasm(wasm)
-    return {
-      satori: satori.default,
-      Resvg: resvg.Resvg,
-      fonts: [
-        { name: FONT, data: regular, weight: 400 as const, style: 'normal' as const },
-        { name: FONT, data: semiBold, weight: 600 as const, style: 'normal' as const }
-      ]
-    }
-  })().catch((error: unknown) => {
-    ready = null
-    throw error
-  })
-  return ready
-}
-
 export async function renderOverdueDigestImage(
   view: OverdueDigestImageView,
   options: { onMissingGlyphs?: (segments: string[]) => void } = {}
 ): Promise<Uint8Array> {
-  const { satori, Resvg, fonts } = await load()
-  const missing: string[] = []
-  const svg = await satori(tree(view) as never, {
-    width: WIDTH,
-    fonts,
-    loadAdditionalAsset: async (_code: string, segment: string) => {
-      missing.push(segment)
-      return []
-    }
-  })
-  if (missing.length > 0) options.onMissingGlyphs?.(missing)
-  return new Resvg(svg, { fitTo: { mode: 'zoom', value: SCALE } }).render().asPng()
+  return renderPng(tree(view), { width: WIDTH, onMissingGlyphs: options.onMissingGlyphs })
 }
