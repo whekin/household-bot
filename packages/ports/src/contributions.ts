@@ -19,9 +19,23 @@ export interface UtilityContribution {
   createdAt: string
 }
 
+/** What a contribution was checked against: the open month's payments and contributions. */
+export interface ContributionExpectedState {
+  cycleId: string
+  factIds: readonly string[]
+  contributionIds: readonly string[]
+}
+
 export interface ContributionRepository {
   listContributions(): Promise<readonly UtilityContribution[]>
-  /** Idempotent on id: the same details again return the stored record. */
-  addContribution(input: Omit<UtilityContribution, 'createdAt'>): Promise<UtilityContribution>
+  /**
+   * Idempotent on id: the same details again return the stored record. With
+   * `expected`, a new one is saved only if the month's provider payments and
+   * contributions are still the ones it was checked against.
+   */
+  addContribution(
+    input: Omit<UtilityContribution, 'createdAt'>,
+    expected?: ContributionExpectedState
+  ): Promise<UtilityContribution>
   deleteContribution(id: string): Promise<boolean>
 }

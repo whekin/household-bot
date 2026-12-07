@@ -177,9 +177,20 @@ class FinanceRepositoryStub implements FinanceRepository {
   async listContributions() {
     return this.contributions
   }
-  async addContribution(input: Omit<import('@household/ports').UtilityContribution, 'createdAt'>) {
+  async addContribution(
+    input: Omit<import('@household/ports').UtilityContribution, 'createdAt'>,
+    expected?: import('@household/ports').ContributionExpectedState
+  ) {
     const existing = this.contributions.find((record) => record.id === input.id)
     if (existing) return existing
+    if (
+      expected &&
+      (this.utilityVendorPaymentFacts.filter((fact) => fact.cycleId === expected.cycleId).length !==
+        expected.factIds.length ||
+        this.contributions.filter((record) => record.period === input.period).length !==
+          expected.contributionIds.length)
+    )
+      throw new FinanceWriteRefusedError('The bill changed meanwhile', 'state_changed')
     const record = { ...input, createdAt: '2026-03-20T00:00:00Z' }
     this.contributions.push(record)
     return record
@@ -4909,7 +4920,7 @@ describe('createFinanceCommandService', () => {
     ).toBe(aliceAssignedMinor)
   })
 
-  test('resolveUtilityBillAsPlanned repairs a missing utility payment record from matched plan facts', async () => {
+  test('resolveUtilityBillAsPlanned takes provider payments already made into the close record', async () => {
     const repository = new FinanceRepositoryStub()
     repository.members = [
       {
@@ -4983,14 +4994,104 @@ describe('createFinanceCommandService', () => {
     })
 
     expect(repository.utilityVendorPaymentFacts).toHaveLength(1)
+    // The record takes the payment in, so it still counts once.
     expect(repository.addedPaymentRecords).toHaveLength(1)
     expect(repository.addedPaymentRecords[0]).toMatchObject({
       memberId: 'alice',
       kind: 'utilities',
       amountMinor: aliceAssignedMinor
     })
+    expect(repository.utilityVendorPaymentFacts[0]?.paymentRecordId).toBe('payment-record-1')
     expect(repository.utilityBillingPlans).toHaveLength(1)
     expect(result?.plan?.version).toBe(1)
+  })
+
+  test('resolveUtilityBillAsPlanned closing the rest after a payment off the plan counts each payment once', async () => {
+    const repository = new FinanceRepositoryStub()
+    repository.members = [
+      {
+        id: 'alice',
+        telegramUserId: '1',
+        displayName: 'Alice',
+        rentShareWeight: 1,
+        isAdmin: true
+      },
+      {
+        id: 'bob',
+        telegramUserId: '2',
+        displayName: 'Bob',
+        rentShareWeight: 1,
+        isAdmin: false
+      }
+    ]
+    repository.openCycleRecord = {
+      id: 'cycle-2026-04',
+      period: '2026-04',
+      currency: 'GEL'
+    }
+    repository.latestCycleRecord = repository.openCycleRecord
+    repository.cycles = [repository.openCycleRecord]
+    repository.rentRule = { amountMinor: 70000n, currency: 'USD' }
+    repository.memberPresenceDays = [
+      { memberId: 'alice', period: '2026-04', daysPresent: 30 },
+      { memberId: 'bob', period: '2026-04', daysPresent: 30 }
+    ]
+    repository.utilityBills = [
+      {
+        id: 'bill-gas',
+        cycleId: 'cycle-2026-04',
+        billName: 'Gas',
+        amountMinor: 20000n,
+        currency: 'GEL',
+        createdByMemberId: 'alice',
+        createdAt: instantFromIso('2026-04-01T09:00:00.000Z')
+      }
+    ]
+
+    const service = createService(repository)
+    await service.generateDashboard('2026-04')
+
+    repository.utilityVendorPaymentFacts = [
+      {
+        id: 'fact-1',
+        cycleId: 'cycle-2026-04',
+        utilityBillId: 'bill-gas',
+        billName: 'Gas',
+        payerMemberId: 'alice',
+        amountMinor: 3000n,
+        currency: 'GEL',
+        plannedForMemberId: null,
+        planVersion: null,
+        matchedPlan: false,
+        paymentRecordId: null,
+        recordedByMemberId: 'alice',
+        recordedAt: instantFromIso('2026-04-03T09:00:00.000Z'),
+        createdAt: instantFromIso('2026-04-03T09:00:00.000Z')
+      }
+    ]
+
+    const result = await service.resolveUtilityBillAsPlanned({
+      memberId: 'alice',
+      periodArg: '2026-04'
+    })
+
+    // Paid to the provider: the 30 lari before, and whatever closing it just added.
+    const paidToProvider = repository.utilityVendorPaymentFacts
+      .filter((fact) => fact.payerMemberId === 'alice')
+      .reduce((sum, fact) => sum + fact.amountMinor, 0n)
+    expect(paidToProvider).toBeGreaterThan(3000n)
+    // Records and the provider payments outside them are separate money: together
+    // they are what was paid, with nothing counted twice.
+    const recordedMinor = repository.addedPaymentRecords
+      .filter((record) => record.memberId === 'alice' && record.kind === 'utilities')
+      .reduce((sum, record) => sum + record.amountMinor, 0n)
+    const unlinkedMinor = repository.utilityVendorPaymentFacts
+      .filter((fact) => fact.payerMemberId === 'alice' && !fact.paymentRecordId)
+      .reduce((sum, fact) => sum + fact.amountMinor, 0n)
+    expect(recordedMinor + unlinkedMinor).toBe(paidToProvider)
+    // The record holds all of it, so what pays purchase debts is worked out from it all.
+    expect(unlinkedMinor).toBe(0n)
+    expect(result?.plan).toBeTruthy()
   })
 
   test('resolveUtilityBillAsPlanned repairs purchase allocations for an existing planned payment', async () => {
@@ -5085,7 +5186,8 @@ describe('createFinanceCommandService', () => {
         plannedForMemberId: 'alice',
         planVersion: plan?.version ?? null,
         matchedPlan: true,
-        paymentRecordId: null,
+        // The record covers this payment: it is linked to it.
+        paymentRecordId: 'payment-existing',
         recordedByMemberId: 'alice',
         recordedAt: instantFromIso('2026-04-03T09:00:00.000Z'),
         createdAt: instantFromIso('2026-04-03T09:00:00.000Z')
@@ -7518,6 +7620,31 @@ describe('reverting utility payment state', () => {
     expect(repository.utilityBillingPlans.map((plan) => plan.status)).toEqual(['superseded'])
   })
 
+  test('a closed month keeps its payment records', async () => {
+    const repository = new FinanceRepositoryStub()
+    planFixture(repository, 'settled')
+    repository.cycles = repository.cycles.map((cycle) => ({
+      ...cycle,
+      closedAt: instantFromIso('2026-09-01T00:00:00Z')
+    }))
+    repository.paymentRecords = [
+      {
+        id: 'payment-1',
+        cycleId: 'cycle-current',
+        cyclePeriod: repository.openCycleRecord!.period,
+        memberId: 'alice',
+        kind: 'utilities',
+        amountMinor: 3704n,
+        currency: 'GEL',
+        recordedAt: instantFromIso('2026-08-05T10:15:31.000Z')
+      }
+    ]
+
+    const service = createService(repository)
+    await expect(service.deletePayment('payment-1')).rejects.toThrow('That month is closed')
+    expect(repository.paymentRecords).toHaveLength(1)
+  })
+
   test('deleting a vendor payment mark removes it and reopens the plan', async () => {
     const repository = new FinanceRepositoryStub()
     planFixture(repository, 'settled')
@@ -8387,6 +8514,66 @@ describe('contributions', () => {
     expect(bob.months.at(-1)!.contributionsMinor).toBe(3001n)
   })
 
+  test('checks a contribution against every one saved, even before the plan is redrawn', async () => {
+    const repository = seedApril()
+    const service = createService(repository)
+    await service.generateDashboard('2026-04')
+    // A payment locks the plan: it is redrawn only when told to.
+    await service.recordUtilityVendorPayment({
+      utilityBillId: 'gas',
+      payerMemberId: 'alice',
+      actorMemberId: 'alice',
+      amountArg: '100.00',
+      periodArg: '2026-04',
+      requestId: '00000000-0000-4000-8000-0000000000e0'
+    })
+    // Saved a moment ago by another request, which has not redrawn the plan yet.
+    repository.contributions.push({
+      id: '00000000-0000-4000-8000-0000000000e1',
+      memberId: 'bob',
+      amountMinor: 12000n,
+      currency: 'GEL',
+      period: '2026-04',
+      note: null,
+      shares: [
+        { memberId: 'alice', amountMinor: 6000n },
+        { memberId: 'carol', amountMinor: 6000n }
+      ],
+      vendorPaymentFactId: null,
+      createdAt: '2026-03-20T00:00:00Z'
+    })
+
+    await expect(
+      service.contributions.execute('bob', {
+        action: 'add',
+        id: '00000000-0000-4000-8000-0000000000e2',
+        amountMajor: '120.00',
+        period: '2026-04',
+        note: null
+      })
+    ).rejects.toThrow('That is more than the others pay in this bill')
+    expect(repository.contributions).toHaveLength(1)
+  })
+
+  test('an admin recording a payment sees what the member paid the provider themselves', async () => {
+    const repository = seedApril()
+    const service = createService(repository)
+    await service.generateDashboard('2026-04')
+    await service.recordUtilityVendorPayment({
+      utilityBillId: 'gas',
+      payerMemberId: 'bob',
+      actorMemberId: 'bob',
+      amountArg: '100.00',
+      periodArg: '2026-04',
+      requestId: '00000000-0000-4000-8000-0000000000f0'
+    })
+
+    await expect(
+      service.addPayment('bob', 'utilities', '100.00', 'GEL', '2026-04')
+    ).rejects.toThrow('Payment period is already settled')
+    expect(repository.addedPaymentRecords).toEqual([])
+  })
+
   describe('paying a bill beyond one’s share', () => {
     const requestId = '00000000-0000-4000-8000-0000000000d1'
     const pay = (
@@ -8479,6 +8666,23 @@ describe('contributions', () => {
       expect(repository.contributions).toEqual([])
       const dashboard = (await service.generateDashboard('2026-04'))!
       expect(owed(dashboard, 'bob')).toBe(0n)
+      expect(findBalanceInconsistencies(dashboard)).toEqual([])
+    })
+
+    test('a gift that pays the bill off settles the plan', async () => {
+      const repository = seedApril()
+      const service = createService(repository)
+      await service.generateDashboard('2026-04')
+
+      const result = await pay(service, {
+        amountArg: '300.00',
+        beyondShare: 'gift',
+        expectedBeyondMinor: 20000n
+      })
+      expect(result).toMatchObject({ giftMinor: 20000n, settledJustNow: true })
+      expect(result?.plan?.status).toBe('settled')
+      const dashboard = (await service.generateDashboard('2026-04'))!
+      expect(planAmounts(dashboard)).toEqual({ alice: 0n, bob: 30000n, carol: 0n })
       expect(findBalanceInconsistencies(dashboard)).toEqual([])
     })
 
@@ -8575,6 +8779,60 @@ describe('contributions', () => {
       ).rejects.toThrow('Take back the bill payment')
       const list = await service.contributions.execute('bob', { action: 'list' })
       expect(list.contributions[0]).toMatchObject({ canDelete: false })
+    })
+
+    test('a payment record and a provider payment outside it are both money paid', async () => {
+      const repository = seedApril()
+      exposePaymentWrites(repository)
+      const service = createService(repository)
+      await service.generateDashboard('2026-04')
+      await service.addPayment('bob', 'utilities', '40.00', 'GEL', '2026-04')
+      expect(owed((await service.generateDashboard('2026-04'))!, 'bob')).toBe(6000n)
+
+      await pay(service, { amountArg: '60.00', expectedBeyondMinor: 0n })
+      const dashboard = (await service.generateDashboard('2026-04'))!
+      expect(owed(dashboard, 'bob')).toBe(0n)
+      expect(findBalanceInconsistencies(dashboard)).toEqual([])
+    })
+
+    test('a contribution checked before a payment saved meanwhile is refused', async () => {
+      const repository = seedApril()
+      const service = createService(repository)
+      await service.generateDashboard('2026-04')
+      const add = repository.addContribution.bind(repository)
+      repository.addContribution = async (input, expected) => {
+        await pay(service, { amountArg: '10.00', expectedBeyondMinor: 0n })
+        return add(input, expected)
+      }
+
+      await expect(
+        service.contributions.execute('bob', {
+          action: 'add',
+          id: '00000000-0000-4000-8000-0000000000c1',
+          amountMajor: '20.00',
+          period: '2026-04',
+          note: null
+        })
+      ).rejects.toThrow('changed meanwhile')
+      expect(repository.contributions).toEqual([])
+    })
+
+    test('a closed month keeps its payments, even for an admin', async () => {
+      const repository = seedApril()
+      const service = createService(repository)
+      await service.generateDashboard('2026-04')
+      await pay(service, { beyondShare: 'refund', expectedBeyondMinor: 5000n })
+      const factId = repository.utilityVendorPaymentFacts.at(-1)!.id
+      repository.cycles = repository.cycles.map((cycle) =>
+        cycle.period === '2026-04'
+          ? { ...cycle, closedAt: instantFromIso('2026-05-01T00:00:00Z') }
+          : cycle
+      )
+
+      await expect(
+        service.deleteUtilityVendorPaymentFact(factId, { memberId: 'alice', isAdmin: true })
+      ).rejects.toMatchObject({ code: 'closed' })
+      expect(repository.utilityVendorPaymentFacts).toHaveLength(1)
     })
 
     test('paying no more than one owes needs no answer', async () => {

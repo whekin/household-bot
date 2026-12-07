@@ -366,6 +366,7 @@ export function MonthView() {
         <BillSheet
           bill={openBill}
           planOpen={model.planOpen}
+          monthOpen={model.monthOpen}
           editable={effectiveIsAdmin && plan?.status !== 'settled'}
           onOpenChange={(open) => !open && setBillId(null)}
           onEdit={() => {

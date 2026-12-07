@@ -1,6 +1,10 @@
 import { Money, splitEvenlyByMember } from '@household/domain'
 import type { CurrencyCode } from '@household/domain'
-import type { ContributionRepository, UtilityContribution } from '@household/ports'
+import type {
+  ContributionExpectedState,
+  ContributionRepository,
+  UtilityContribution
+} from '@household/ports'
 
 export class ContributionError extends Error {}
 
@@ -42,6 +46,11 @@ export function createContributionService(input: {
     members: readonly { id: string; status: string }[]
     /** What each member pays toward the open utilities bill now; null before it has a plan. */
     openAmounts: () => Promise<ReadonlyMap<string, bigint> | null>
+    /**
+     * The open month's provider payments and contributions as they are now: a new
+     * contribution is saved only if they have not changed by then.
+     */
+    state: () => Promise<ContributionExpectedState | null>
   }>
   /** Redraws the open bill's plan after a contribution was added or taken back. */
   changed: () => Promise<void>
@@ -137,6 +146,8 @@ export function createContributionService(input: {
           )
             throw new ContributionError('Contribution identifier already used')
         } else {
+          // Read before the check, so anything saved after it refuses the write.
+          const expected = await context.state()
           const record = await prepare(context, actorMemberId, {
             id: command.id,
             amountMinor: amount.amountMinor,
@@ -144,7 +155,7 @@ export function createContributionService(input: {
             note
           })
           try {
-            await input.repository.addContribution(record)
+            await input.repository.addContribution(record, expected ?? undefined)
           } catch (error) {
             throw new ContributionError(
               error instanceof Error ? error.message : 'Could not save the contribution'

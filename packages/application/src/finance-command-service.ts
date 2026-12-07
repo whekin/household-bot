@@ -2060,17 +2060,37 @@ function utilityPlanPaymentSummariesByMemberId(input: {
   )
 }
 
+/**
+ * Provider payments that no payment record covers, by payer. A payment record carries
+ * the provider payments it was made of; any other provider payment is money on top.
+ */
+function unlinkedProviderPaidByMemberId(
+  vendorFacts: readonly FinanceUtilityVendorPaymentFactRecord[]
+): Map<string, bigint> {
+  const paid = new Map<string, bigint>()
+  for (const fact of vendorFacts) {
+    if (fact.paymentRecordId) continue
+    paid.set(fact.payerMemberId, (paid.get(fact.payerMemberId) ?? 0n) + fact.amountMinor)
+  }
+  return paid
+}
+
 function utilityPlanRemainingAfterRecordedPayments(input: {
   plannedSummary: UtilityPlanPaymentMemberSummary
   recordedPaid: Money
+  /** Provider payments outside any payment record: paid on top of `recordedPaid`. */
+  unlinkedProviderPaidMinor: bigint
 }): UtilityPlanPaymentMemberSummary {
   if (input.plannedSummary.isSettled) {
     return input.plannedSummary
   }
 
+  // Payment records and the provider payments outside them are separate money; the
+  // plan's own count of provider payments may already hold all of it.
+  const recordedPaidMinor = input.recordedPaid.amountMinor + input.unlinkedProviderPaidMinor
   const effectivePaidMinor =
-    input.recordedPaid.amountMinor > input.plannedSummary.paid.amountMinor
-      ? input.recordedPaid.amountMinor
+    recordedPaidMinor > input.plannedSummary.paid.amountMinor
+      ? recordedPaidMinor
       : input.plannedSummary.paid.amountMinor
   const remainingMinor =
     input.plannedSummary.baseDue.amountMinor > effectivePaidMinor
@@ -3078,6 +3098,7 @@ async function pastCycleSettlements(input: {
       plan && computedPlan && utilityPlanHasPaymentTargets(computedPlan)
         ? new Map(computedPlan.memberSummaries.map((summary) => [summary.memberId, summary]))
         : null
+    const unlinkedProviderPaid = unlinkedProviderPaidByMemberId(vendorFacts)
     const matchedFactsByMemberId = new Map<string, bigint>()
     if (plan) {
       for (const fact of vendorFacts) {
@@ -3102,7 +3123,9 @@ async function pastCycleSettlements(input: {
       // Real money only: a settled plan reports the target as "paid", which it is not.
       const recordedUtilityPaidMinor = line.utilityPaid.amountMinor
       const planned = plannedSummaries?.get(line.memberId) ?? null
-      let utilityPaidMinor = recordedUtilityPaidMinor
+      // Provider payments outside any payment record are money on top of the records.
+      let utilityPaidMinor =
+        recordedUtilityPaidMinor + (unlinkedProviderPaid.get(line.memberId) ?? 0n)
       let utilityRemainingMinor: bigint
       if (plan && planned) {
         const factPaidMinor =
@@ -3188,6 +3211,7 @@ async function computeMemberOverduePayments(input: {
       BillingPeriod.fromString(cycle.period),
       input.settings.utilitiesDueDay
     )
+    const unlinkedProviderPaid = unlinkedProviderPaidByMemberId(vendorFacts)
     const utilityPlanSummaryByMemberId = (() => {
       const plan = currentUtilityBillingPlanRecord(utilityPlans)
       return plan ? utilityPlanPaymentSummariesByMemberId({ plan, vendorFacts }) : null
@@ -3215,12 +3239,16 @@ async function computeMemberOverduePayments(input: {
       const plannedUtilityRemainingMinor = plannedSummary
         ? utilityPlanRemainingAfterRecordedPayments({
             plannedSummary,
-            recordedPaid: line.utilityPaid
+            recordedPaid: line.utilityPaid,
+            unlinkedProviderPaidMinor: unlinkedProviderPaid.get(line.memberId) ?? 0n
           }).remaining.amountMinor
         : null
       const utilityRemainingMinor =
         plannedUtilityRemainingMinor ??
-        effectiveRemainingMinor(line.utilityShare.amountMinor, line.utilityPaid.amountMinor)
+        effectiveRemainingMinor(
+          line.utilityShare.amountMinor,
+          line.utilityPaid.amountMinor + (unlinkedProviderPaid.get(line.memberId) ?? 0n)
+        )
       if (
         Temporal.PlainDate.compare(localDate, utilitiesDueDate) > 0 &&
         utilityRemainingMinor > 0n
@@ -3343,12 +3371,14 @@ async function buildCyclePaymentPeriodSummary(input: {
   })
   const visibleRentMembers = rentIsActionable ? rentMembers : []
 
+  const unlinkedProviderPaid = unlinkedProviderPaidByMemberId(vendorFacts)
   const utilitiesMembers = baseLines.map((line) => {
     const plannedSummary = utilityPlanSummaryByMemberId?.get(line.memberId) ?? null
     if (plannedSummary) {
       const effectivePlannedSummary = utilityPlanRemainingAfterRecordedPayments({
         plannedSummary,
-        recordedPaid: line.utilityPaid
+        recordedPaid: line.utilityPaid,
+        unlinkedProviderPaidMinor: unlinkedProviderPaid.get(line.memberId) ?? 0n
       })
 
       return {
@@ -3368,13 +3398,17 @@ async function buildCyclePaymentPeriodSummary(input: {
       purchaseOffsetMinor: line.purchaseOffset.amountMinor,
       settings: input.settings
     })
-    const remainingMinor = effectiveRemainingMinor(dueMinor, line.utilityPaid.amountMinor)
+    // Provider payments outside any payment record are money on top of the records.
+    const paid = line.utilityPaid.add(
+      Money.fromMinor(unlinkedProviderPaid.get(line.memberId) ?? 0n, cycle.currency)
+    )
+    const remainingMinor = effectiveRemainingMinor(dueMinor, paid.amountMinor)
     return {
       memberId: line.memberId,
       displayName: memberNameById.get(line.memberId) ?? line.memberId,
       suggestedAmount: Money.fromMinor(remainingMinor, cycle.currency),
       baseDue: Money.fromMinor(dueMinor, cycle.currency),
-      paid: line.utilityPaid,
+      paid,
       remaining: Money.fromMinor(remainingMinor, cycle.currency),
       effectivelySettled: remainingMinor === 0n
     } satisfies FinanceDashboardPaymentMemberSummary
@@ -3462,6 +3496,19 @@ async function buildPaymentPeriodSummaries(input: {
   )
 }
 
+/** A member's provider payments outside any payment record: money on top of the records. */
+async function memberUnlinkedProviderPaidMinor(
+  dependencies: FinanceCommandServiceDependencies,
+  cycleId: string,
+  memberId: string
+): Promise<bigint> {
+  return (
+    unlinkedProviderPaidByMemberId(
+      await dependencies.repository.listUtilityVendorPaymentFactsForCycle(cycleId)
+    ).get(memberId) ?? 0n
+  )
+}
+
 async function getCycleKindBaseRemaining(input: {
   dependencies: FinanceCommandServiceDependencies
   cycle: FinanceCycleRecord
@@ -3487,7 +3534,15 @@ async function getCycleKindBaseRemaining(input: {
 
   return input.kind === 'rent'
     ? effectiveRemainingMinor(baseLine.rentShare.amountMinor, baseLine.rentPaid.amountMinor)
-    : effectiveRemainingMinor(baseLine.utilityShare.amountMinor, baseLine.utilityPaid.amountMinor)
+    : effectiveRemainingMinor(
+        baseLine.utilityShare.amountMinor,
+        baseLine.utilityPaid.amountMinor +
+          (await memberUnlinkedProviderPaidMinor(
+            input.dependencies,
+            input.cycle.id,
+            input.memberId
+          ))
+      )
 }
 
 async function resolveAutomaticPaymentTargets(input: {
@@ -3540,7 +3595,12 @@ async function resolveAutomaticPaymentTargets(input: {
           ? effectiveRemainingMinor(baseLine.rentShare.amountMinor, baseLine.rentPaid.amountMinor)
           : effectiveRemainingMinor(
               baseLine.utilityShare.amountMinor,
-              baseLine.utilityPaid.amountMinor
+              baseLine.utilityPaid.amountMinor +
+                (await memberUnlinkedProviderPaidMinor(
+                  input.dependencies,
+                  cycle.id,
+                  input.memberId
+                ))
             )
 
       if (remainingMinor <= 0n) {
@@ -4132,15 +4192,23 @@ async function buildFinanceDashboardOnce(
     settings,
     ...(options.todayOverride ? { todayOverride: options.todayOverride } : {})
   })
+  const unlinkedProviderPaid = unlinkedProviderPaidByMemberId(
+    await dependencies.repository.listUtilityVendorPaymentFactsForCycle(cycle.id)
+  )
   const dashboardMembers = settlement.lines.map((line) => {
     const memberId = line.memberId.toString()
-    const recordedPaid = paymentsByMemberId.get(memberId) ?? Money.zero(cycle.currency)
-    const recordedUtilityPaidMinor = paymentRecords
-      .filter((payment) => payment.memberId === memberId && payment.kind === 'utilities')
-      .reduce(
-        (sum, payment) => sum + paymentConversions.get(payment.id)!.settlementAmount.amountMinor,
-        0n
-      )
+    const unlinkedMinor = unlinkedProviderPaid.get(memberId) ?? 0n
+    // Provider payments outside any payment record are money on top of the records.
+    const recordedPaid = (paymentsByMemberId.get(memberId) ?? Money.zero(cycle.currency)).add(
+      Money.fromMinor(unlinkedMinor, cycle.currency)
+    )
+    const recordedUtilityPaidMinor =
+      paymentRecords
+        .filter((payment) => payment.memberId === memberId && payment.kind === 'utilities')
+        .reduce(
+          (sum, payment) => sum + paymentConversions.get(payment.id)!.settlementAmount.amountMinor,
+          0n
+        ) + unlinkedMinor
     const planned = ensuredUtilityPlan.computed?.memberSummaries.find(
       (member) => member.memberId === memberId
     )
@@ -5408,10 +5476,19 @@ export function createFinanceCommandService(
             .filter((p) => p.memberId === input.memberId && p.kind === 'utilities')
             .sort((a, b) => b.recordedAt.toString().localeCompare(a.recordedAt.toString()))[0]
         : undefined)
-    const effectivePaymentAmountMinor =
-      existingVendorPaidMinor + insertedMatchedPlanPaidMinor > existingUtilityPaymentMinor
-        ? existingVendorPaidMinor + insertedMatchedPlanPaidMinor - existingUtilityPaymentMinor
-        : 0n
+    // Payment records and the provider payments outside them are separate money. The
+    // record takes in this member's provider payments not yet in a record, so it holds
+    // all they put into the bill (what pays purchase debts is worked out from it), and
+    // each payment still counts once.
+    const unlinkedOwnFacts = input.existingVendorFacts.filter(
+      (fact) => !fact.paymentRecordId && fact.payerMemberId === input.memberId
+    )
+    const unlinkedOwnMinor = (
+      await Promise.all(
+        unlinkedOwnFacts.map((fact) => normalizeAmount(fact.amountMinor, fact.currency))
+      )
+    ).reduce((n, a) => n + a, 0n)
+    const effectivePaymentAmountMinor = insertedMatchedPlanPaidMinor + unlinkedOwnMinor
     // Allocate against the money the member actually put into this cycle, never the
     // plan target: when the cycle's bills are smaller than the member's adjusted
     // target, the target overstates the payment and purchase debt clears for free.
@@ -5474,19 +5551,7 @@ export function createFinanceCommandService(
         })
       }
       await repository.attachUtilityVendorPaymentFactsToPayment({
-        factIds: [
-          ...new Set([
-            ...insertedFactIds,
-            ...input.existingVendorFacts
-              .filter(
-                (f) =>
-                  !f.paymentRecordId &&
-                  f.payerMemberId === input.memberId &&
-                  utilityFactMatchesPlan(f, input.utilityPlan)
-              )
-              .map((f) => f.id)
-          ])
-        ],
+        factIds: [...new Set([...insertedFactIds, ...unlinkedOwnFacts.map((fact) => fact.id)])],
         paymentRecordId: payment.id
       })
       await reconcilePaymentPurchaseAllocations(payment.id)
@@ -5535,8 +5600,16 @@ export function createFinanceCommandService(
           members,
           async openAmounts() {
             if (!cycle) return null
-            const plan = (await buildFinanceDashboard(dependencies, cycle.period))
-              ?.utilityBillingPlan
+            // The plan as the next redraw draws it: a stored one can still miss a
+            // contribution saved a moment ago, and would let a second one through.
+            // With no plan saved yet, the regular build draws one fresh, from them all.
+            const plan =
+              (
+                await buildFinanceDashboard(dependencies, cycle.period, {
+                  previewPlanRefresh: true
+                })
+              )?.utilityBillingPlan ??
+              (await buildFinanceDashboard(dependencies, cycle.period))?.utilityBillingPlan
             if (!plan || plan.memberSummaries.length === 0) return null
             return new Map(
               plan.memberSummaries.map((summary) => [
@@ -5544,6 +5617,20 @@ export function createFinanceCommandService(
                 summary.vendorPaid.amountMinor + summary.assignedThisCycle.amountMinor
               ])
             )
+          },
+          async state() {
+            if (!cycle) return null
+            const [facts, contributions] = await Promise.all([
+              repository.listUtilityVendorPaymentFactsForCycle(cycle.id),
+              repository.listContributions()
+            ])
+            return {
+              cycleId: cycle.id,
+              factIds: facts.map((fact) => fact.id),
+              contributionIds: contributions
+                .filter((entry) => entry.period === cycle.period)
+                .map((entry) => entry.id)
+            }
           }
         }
       },
@@ -6510,6 +6597,11 @@ export function createFinanceCommandService(
 
     async deletePayment(paymentId) {
       const existing = await repository.getPaymentRecord(paymentId)
+      // A closed month keeps its payments: its provider payments go with the record.
+      if (existing) {
+        const cycle = (await repository.listCycles()).find((entry) => entry.id === existing.cycleId)
+        if (cycle?.closedAt) throw new Error('That month is closed; the payment stays')
+      }
       await prepareFundingContexts(paymentId)
       const deleted = await repository.deletePaymentRecord(paymentId)
       if (!deleted || !existing) {
@@ -6547,6 +6639,12 @@ export function createFinanceCommandService(
           throw new BillPaymentError('This mark belongs to a payment record', 'forbidden')
         const openCycle = await getDefaultOpenCycle(dependencies)
         if (openCycle?.id !== fact.cycleId)
+          throw new BillPaymentError('That month is closed; the payment stays', 'closed')
+      }
+      // A closed month keeps its payments, whoever asks.
+      if (fact) {
+        const cycle = (await repository.listCycles()).find((entry) => entry.id === fact.cycleId)
+        if (cycle?.closedAt)
           throw new BillPaymentError('That month is closed; the payment stays', 'closed')
       }
       if (fact?.paymentRecordId) await prepareFundingContexts(fact.paymentRecordId)
@@ -6974,10 +7072,22 @@ export function createFinanceCommandService(
         const nextDashboard = await buildFinanceDashboard(dependencies, dashboard.period, {
           forcePlanRefresh: true
         })
+        // The redrawn plan may be paid in full by now, this payment included.
+        const nextPlan = nextDashboard?.utilityBillingPlan ?? null
+        const coveredNow = Boolean(
+          nextPlan &&
+          (nextPlan.status === 'settled' ||
+            utilityPlanFullyCovered({
+              plan: nextPlan,
+              vendorFacts: await repository.listUtilityVendorPaymentFactsForCycle(cycle.id)
+            }))
+        )
+        if (coveredNow && nextPlan!.status !== 'settled')
+          await repository.updateUtilityBillingPlanStatus(nextPlan!.id, 'settled')
         return {
           period: dashboard.period,
-          settledJustNow: false,
-          plan: nextDashboard?.utilityBillingPlan ?? null,
+          settledJustNow: coveredNow && dashboard.utilityBillingPlan?.status !== 'settled',
+          plan: coveredNow ? { ...nextPlan!, status: 'settled' } : nextPlan,
           beyondMinor,
           giftMinor,
           replayed: false
