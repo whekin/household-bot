@@ -557,7 +557,8 @@ function buildLedger(period: string, facts: ScenarioFacts): Ledger {
       purchaseParticipants: MEMBER_IDS.map((id) => ({
         memberId: id,
         included: true,
-        shareAmountMajor: money(purchase.shares[id])
+        shareAmountMajor: money(purchase.shares[id]),
+        displayShareAmountMajor: money(purchase.shares[id])
       }))
     })
   }

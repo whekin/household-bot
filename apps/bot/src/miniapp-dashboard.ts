@@ -347,7 +347,8 @@ export async function loadMiniAppDashboardPayload(input: {
                 entry.purchaseParticipants?.map((participant) => ({
                   memberId: participant.memberId,
                   included: participant.included,
-                  shareAmountMajor: participant.shareAmount?.toMajorString() ?? null
+                  shareAmountMajor: participant.shareAmount?.toMajorString() ?? null,
+                  displayShareAmountMajor: participant.displayShareAmount?.toMajorString() ?? null
                 })) ?? []
             }
           : {})

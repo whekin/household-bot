@@ -277,7 +277,6 @@ export const ruBotTranslations: BotTranslationCatalog = {
     chipInStartedToast: 'Готово: теперь каждый скидывается по желанию',
     chipInPayerOnly: 'Предложить скинуться может только тот, кто платил',
     chipInClosed: 'Этот счёт уже закрыт',
-    chipInOtherCurrency: 'Скинуться по желанию можно только на покупку в валюте счёта',
     chipInBillNotOpen:
       'Счёт для этой покупки сейчас не открыт, так что сбор не начать. Можно записать поровну.',
     payerLine: (displayName) => `💳 ${displayName}`,

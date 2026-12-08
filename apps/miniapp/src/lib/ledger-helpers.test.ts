@@ -43,8 +43,18 @@ describe('purchaseDraftForEntry', () => {
     const draft = purchaseDraftForEntry(
       purchaseLedgerEntry({
         purchaseParticipants: [
-          { memberId: 'member-a', included: true, shareAmountMajor: null },
-          { memberId: 'member-b', included: false, shareAmountMajor: null }
+          {
+            memberId: 'member-a',
+            included: true,
+            shareAmountMajor: null,
+            displayShareAmountMajor: null
+          },
+          {
+            memberId: 'member-b',
+            included: false,
+            shareAmountMajor: null,
+            displayShareAmountMajor: null
+          }
         ]
       }),
       [

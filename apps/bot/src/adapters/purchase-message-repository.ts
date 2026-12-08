@@ -784,8 +784,7 @@ export function createPurchaseMessageRepository(databaseUrl: string): {
             status: schema.purchaseMessages.processingStatus,
             householdId: schema.purchaseMessages.householdId,
             payerMemberId: schema.purchaseMessages.payerMemberId,
-            parsedAmountMinor: schema.purchaseMessages.parsedAmountMinor,
-            parsedCurrency: schema.purchaseMessages.parsedCurrency
+            parsedAmountMinor: schema.purchaseMessages.parsedAmountMinor
           })
           .from(schema.purchaseMessages)
           .where(eq(schema.purchaseMessages.id, purchaseMessageId))
@@ -826,12 +825,10 @@ export function createPurchaseMessageRepository(databaseUrl: string): {
           return { status: 'closed' as const }
         // The open bill and the one the purchase goes into, shared and oldest first: closing
         // either waits until this is saved. The open bill was looked up before the
-        // transaction, so it is checked again here. A later bill may not exist yet; it will
-        // be opened in the household's currency.
+        // transaction, so it is checked again here. A later bill may not exist yet.
         const bills = await tx
           .select({
             period: schema.billingCycles.period,
-            currency: schema.billingCycles.currency,
             closedAt: schema.billingCycles.closedAt
           })
           .from(schema.billingCycles)
@@ -846,17 +843,6 @@ export function createPurchaseMessageRepository(databaseUrl: string): {
         const stillOpen = bills.find((row) => row.period === openPeriod)
         const bill = bills.find((row) => row.period === billingPeriod)
         if (!stillOpen || stillOpen.closedAt || bill?.closedAt) return { status: 'closed' as const }
-        const [settings] = bill
-          ? []
-          : await tx
-              .select({ currency: schema.householdBillingSettings.settlementCurrency })
-              .from(schema.householdBillingSettings)
-              .where(eq(schema.householdBillingSettings.householdId, existing.householdId))
-              .limit(1)
-        // Shares are kept in the purchase's currency and read in the bill's, so a
-        // chip-in on a purchase in another currency would count its answers wrong.
-        if (existing.parsedCurrency !== (bill?.currency ?? settings?.currency))
-          return { status: 'currency' as const }
 
         await tx
           .update(schema.purchaseMessages)
@@ -899,11 +885,7 @@ export function createPurchaseMessageRepository(databaseUrl: string): {
         return { status: 'confirmed' as const }
       })
 
-      if (
-        outcome.status === 'payer_only' ||
-        outcome.status === 'closed' ||
-        outcome.status === 'currency'
-      )
+      if (outcome.status === 'payer_only' || outcome.status === 'closed')
         return { status: outcome.status, householdId: found.householdId }
       if (outcome.status === 'not_pending')
         return { status: 'not_pending', householdId: found.householdId }

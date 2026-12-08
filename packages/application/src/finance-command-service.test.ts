@@ -3147,17 +3147,20 @@ describe('createFinanceCommandService', () => {
       {
         memberId: 'alice',
         included: true,
-        shareAmount: Money.fromMinor(2000n, 'GEL')
+        shareAmount: Money.fromMinor(2000n, 'GEL'),
+        displayShareAmount: Money.fromMinor(2000n, 'GEL')
       },
       {
         memberId: 'bob',
         included: true,
-        shareAmount: Money.fromMinor(1000n, 'GEL')
+        shareAmount: Money.fromMinor(1000n, 'GEL'),
+        displayShareAmount: Money.fromMinor(1000n, 'GEL')
       },
       {
         memberId: 'carol',
         included: false,
-        shareAmount: null
+        shareAmount: null,
+        displayShareAmount: null
       }
     ])
   })
@@ -3230,6 +3233,146 @@ describe('createFinanceCommandService', () => {
     const aliceLine = dashboard?.members.find((m) => m.memberId === 'alice')
     // Alice paid 1000n and her share is 1000n -> offset 0n
     expect(aliceLine?.purchaseOffset.amountMinor).toBe(0n)
+  })
+
+  test('custom shares of a dollar purchase count in the bill currency', async () => {
+    const repository = new FinanceRepositoryStub()
+    repository.members = ['alice', 'bob', 'carol'].map((id, index) => ({
+      id,
+      telegramUserId: String(index + 1),
+      displayName: id,
+      rentShareWeight: 1,
+      isAdmin: index === 0
+    }))
+    repository.openCycleRecord = { id: 'cycle-2026-03', period: '2026-03', currency: 'GEL' }
+    repository.rentRule = { amountMinor: 90000n, currency: 'GEL' }
+    const purchase = (id: string, aliceShare: bigint, bobShare: bigint | null) => ({
+      id,
+      cycleId: 'cycle-2026-03',
+      cyclePeriod: '2026-03',
+      payerMemberId: 'alice',
+      amountMinor: 1001n,
+      currency: 'USD' as const,
+      description: id,
+      occurredAt: instantFromIso('2026-03-10T12:00:00.000Z'),
+      splitMode: 'custom_amounts' as const,
+      participants: [
+        { memberId: 'alice', included: true, shareAmountMinor: aliceShare },
+        bobShare === null
+          ? { memberId: 'bob', included: false, shareAmountMinor: null }
+          : { memberId: 'bob', included: true, shareAmountMinor: bobShare },
+        { memberId: 'carol', included: false, shareAmountMinor: null }
+      ]
+    })
+
+    // A chip-in nobody answered yet: the payer covers $10.01, so nobody owes anything.
+    repository.purchases = [purchase('chip-in', 1001n, null)]
+    let dashboard = await createService(repository).generateDashboard()
+    for (const line of dashboard!.members) expect(line.purchaseOffset.amountMinor).toBe(0n)
+
+    // Bob chips in $5.00 of $10.01: ₾27.03 split the same way, ₾13.50 for Bob.
+    repository.purchases = [purchase('chipped', 501n, 500n)]
+    dashboard = await createService(repository).generateDashboard()
+    const offset = (id: string) =>
+      dashboard!.members.find((line) => line.memberId === id)!.purchaseOffset.amountMinor
+    expect(offset('bob')).toBe(1350n)
+    expect(offset('carol')).toBe(0n)
+    expect(offset('alice')).toBe(-1350n)
+
+    // Shown both ways: as entered, for editing, and as the bill counts it.
+    const entry = dashboard!.ledger.find((item) => item.id === 'chipped')
+    expect(entry?.purchaseParticipants?.slice(0, 2)).toEqual([
+      {
+        memberId: 'alice',
+        included: true,
+        shareAmount: Money.fromMinor(501n, 'USD'),
+        displayShareAmount: Money.fromMinor(1353n, 'GEL')
+      },
+      {
+        memberId: 'bob',
+        included: true,
+        shareAmount: Money.fromMinor(500n, 'USD'),
+        displayShareAmount: Money.fromMinor(1350n, 'GEL')
+      }
+    ])
+    // The bill's own line says the same: Alice is owed ₾13.50, not dollars as lari.
+    repository.cycles = [{ id: 'cycle-2026-03', period: '2026-03', currency: 'GEL' }]
+    const plan = await createService(repository).generateCurrentBillPlan('2026-03')
+    const driversOf = (id: string) =>
+      plan!
+        .members!.find((member) => member.memberId === id)!
+        .purchaseDrivers.map((driver) => [driver.direction, driver.amount.amountMinor])
+    expect(driversOf('alice')).toEqual([['credit', 1350n]])
+  })
+
+  test('odd custom shares: kept as they are in the bill currency, converted otherwise', async () => {
+    const repository = new FinanceRepositoryStub()
+    repository.members = ['alice', 'bob'].map((id, index) => ({
+      id,
+      telegramUserId: String(index + 1),
+      displayName: id,
+      rentShareWeight: 1,
+      isAdmin: index === 0
+    }))
+    repository.openCycleRecord = { id: 'cycle-2026-03', period: '2026-03', currency: 'GEL' }
+    repository.rentRule = { amountMinor: 90000n, currency: 'GEL' }
+    const purchase = (
+      currency: 'GEL' | 'USD',
+      amountMinor: bigint,
+      alice: bigint | null,
+      bob: bigint | null
+    ) => ({
+      id: 'odd',
+      cycleId: 'cycle-2026-03',
+      cyclePeriod: '2026-03',
+      payerMemberId: 'alice',
+      amountMinor,
+      currency,
+      description: 'odd',
+      occurredAt: instantFromIso('2026-03-10T12:00:00.000Z'),
+      splitMode: 'custom_amounts' as const,
+      participants: [
+        { memberId: 'alice', included: true, shareAmountMinor: alice },
+        { memberId: 'bob', included: true, shareAmountMinor: bob }
+      ]
+    })
+    const bobOwes = async () => {
+      const dashboard = await createService(repository).generateDashboard()
+      return dashboard!.members.find((line) => line.memberId === 'bob')!.purchaseOffset.amountMinor
+    }
+
+    // Shares short of the price, from before amounts were checked: unchanged in lari.
+    repository.purchases = [purchase('GEL', 1000n, 200n, 300n)]
+    expect(await bobOwes()).toBe(300n)
+    // In dollars: $3.00 of $10.01 is ₾8.10 of ₾27.03, the uncovered rest stays unassigned.
+    repository.purchases = [purchase('USD', 1001n, 200n, 300n)]
+    expect(await bobOwes()).toBe(810n)
+    // The bill's line agrees with the balance: the payer is owed what Bob owes, not the
+    // price less their own share (₾21.63). Only the payer's purchases are listed there.
+    repository.cycles = [{ id: 'cycle-2026-03', period: '2026-03', currency: 'GEL' }]
+    const plan = await createService(repository).generateCurrentBillPlan('2026-03')
+    expect(
+      plan!.members!.map((member) => [
+        member.memberId,
+        member.purchaseDrivers.map((driver) => [driver.direction, driver.amount.amountMinor])
+      ])
+    ).toEqual([
+      ['alice', [['credit', 810n]]],
+      ['bob', []]
+    ])
+    // Nothing on anyone: nobody owes, never an even split.
+    repository.purchases = [purchase('USD', 1001n, 0n, 0n)]
+    expect(await bobOwes()).toBe(0n)
+    // Someone included without a share of their own is shown owing nothing, as counted.
+    repository.purchases = [purchase('USD', 1001n, 1001n, null)]
+    expect(await bobOwes()).toBe(0n)
+    const dashboard = await createService(repository).generateDashboard()
+    expect(dashboard!.ledger.find((item) => item.id === 'odd')?.purchaseParticipants?.[1]).toEqual({
+      memberId: 'bob',
+      included: true,
+      shareAmount: null,
+      displayShareAmount: Money.zero('GEL')
+    })
   })
 
   test('generateDashboard succeeds even if rent rule is missing', async () => {

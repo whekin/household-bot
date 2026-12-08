@@ -220,7 +220,6 @@ export interface BotTranslationCatalog {
     chipInPayerOnly: string
     chipInClosed: string
     chipInBillNotOpen: string
-    chipInOtherCurrency: string
     payerLine: (displayName: string) => string
     payerSplitLine: (displayName: string, split: string) => string
     billLine: (month: string) => string

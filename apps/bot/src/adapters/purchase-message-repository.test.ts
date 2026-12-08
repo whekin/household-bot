@@ -239,10 +239,7 @@ describe('createPurchaseMessageRepository auto-confirm', () => {
       return { ...purchase!, participants, chipIns }
     }
 
-    function setBill(
-      values: { closedAt?: Date | null; currency?: string },
-      billPeriod: string = period
-    ) {
+    function setBill(values: { closedAt: Date | null }, billPeriod: string = period) {
       return db
         .update(schema.billingCycles)
         .set(values)
@@ -302,13 +299,7 @@ describe('createPurchaseMessageRepository auto-confirm', () => {
       status: 'closed'
     })
     await fixture.setBill({ closedAt: null })
-    // A purchase in another currency than its bill.
-    await fixture.setBill({ currency: 'USD' })
-    await expect(chipIn(fixture.purchaseId, fixture.payerTelegramId, open)).resolves.toMatchObject({
-      status: 'currency'
-    })
-    await fixture.setBill({ currency: 'GEL' })
-    // A bill not opened yet will be in the household's currency.
+    // A purchase in dollars, going into a bill not opened yet: nothing stops it.
     await db
       .delete(schema.billingCycles)
       .where(
@@ -317,16 +308,10 @@ describe('createPurchaseMessageRepository auto-confirm', () => {
           eq(schema.billingCycles.period, fixture.period)
         )
       )
-    const setPurchaseCurrency = (currency: string) =>
-      db
-        .update(schema.purchaseMessages)
-        .set({ parsedCurrency: currency })
-        .where(eq(schema.purchaseMessages.id, fixture.purchaseId))
-    await setPurchaseCurrency('USD')
-    await expect(chipIn(fixture.purchaseId, fixture.payerTelegramId, open)).resolves.toMatchObject({
-      status: 'currency'
-    })
-    await setPurchaseCurrency('GEL')
+    await db
+      .update(schema.purchaseMessages)
+      .set({ parsedCurrency: 'USD' })
+      .where(eq(schema.purchaseMessages.id, fixture.purchaseId))
     expect((await fixture.state()).status).toBe('pending_confirmation')
 
     await expect(chipIn(fixture.purchaseId, fixture.payerTelegramId, open)).resolves.toMatchObject({

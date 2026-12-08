@@ -286,7 +286,10 @@ export interface MiniAppDashboard {
     purchaseParticipants?: readonly {
       memberId: string
       included: boolean
+      /** As entered, in the purchase's currency: what editing starts from. */
       shareAmountMajor: string | null
+      /** As the bill counts it, in the bill's currency: what is shown. */
+      displayShareAmountMajor?: string | null
     }[]
     payerMemberId?: string
     createdByMemberId?: string | null

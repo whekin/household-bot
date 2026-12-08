@@ -1261,12 +1261,14 @@ describe('createFinanceCommandsService', () => {
               {
                 memberId: 'member-1',
                 included: true,
-                shareAmount: Money.fromMajor('15', 'GEL')
+                shareAmount: Money.fromMajor('15', 'GEL'),
+                displayShareAmount: Money.fromMajor('15', 'GEL')
               },
               {
                 memberId: 'member-2',
                 included: true,
-                shareAmount: Money.fromMajor('15', 'GEL')
+                shareAmount: Money.fromMajor('15', 'GEL'),
+                displayShareAmount: Money.fromMajor('15', 'GEL')
               }
             ]
           }

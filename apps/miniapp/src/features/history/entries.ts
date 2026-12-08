@@ -56,7 +56,10 @@ export function purchaseShareForMember(entry: LedgerEntry, memberId: string): st
   const explicit = entry.purchaseParticipants?.find(
     (participant) => participant.memberId === memberId
   )
-  if (explicit?.shareAmountMajor) return explicit.shareAmountMajor
+  if (explicit?.displayShareAmountMajor) return explicit.displayShareAmountMajor
+  // A bot from before the bill-currency share: the entered one is right in one currency.
+  if (explicit?.shareAmountMajor && entry.currency === entry.displayCurrency)
+    return explicit.shareAmountMajor
 
   const included = (entry.purchaseParticipants ?? [])
     .filter((participant) => participant.included)

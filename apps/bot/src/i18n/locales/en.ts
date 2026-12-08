@@ -282,7 +282,6 @@ export const enBotTranslations: BotTranslationCatalog = {
     chipInStartedToast: 'Done: everyone chips in if they like',
     chipInPayerOnly: 'Only the one who paid can ask for this',
     chipInClosed: 'This bill is already closed',
-    chipInOtherCurrency: 'A chip-in works only for a purchase in the bill currency',
     chipInBillNotOpen:
       'The bill for this purchase is not open, so a chip-in cannot start. You can split it evenly.',
     payerLine: (displayName) => `💳 ${displayName}`,

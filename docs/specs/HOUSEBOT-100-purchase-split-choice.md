@@ -43,22 +43,32 @@ card.
   ticked or not.
 - The purchase's bill (by confirmation time) must be the open bill or later, and that
   bill must not be closed; otherwise the proposal stays pending and the tap explains why.
-- The purchase must be in its own bill's currency (the household's currency when that
-  bill is not opened yet), from the proposal and from the saved card. It is checked on
-  every answer and ask change too: a bill opened later in another currency freezes the
-  chip-in (the payer can still stop it, back to an even split). Custom shares are stored in the purchase's currency but read as the bill's
-  (a known gap for every `custom_amounts` purchase in another currency, to fix
-  separately), so a chip-in in dollars would count its answers wrong.
+- Any currency works. Custom shares are stored in the purchase's currency and the bill
+  splits its converted amount in the same proportions (see Currency below).
 - «🤝 По желанию» also stays on the saved card for purchases saved another way
   (mini app, auto-confirm, «Поровну»).
+
+## Currency
+
+- Custom shares (`custom_amounts`) are kept as entered, in the purchase's currency.
+- In the bill's own currency the stored shares are the bill's shares, as they are.
+- In another currency each share is converted at the purchase's own rate: the bill takes
+  the part of the converted total the shares cover (converted × their sum ÷ price,
+  rounded half up) and splits it by the shares as weights (`Money.splitByWeights`,
+  members in id order). Shares that add up to the price, which every new save
+  guarantees, split the converted total exactly.
+- The payer is owed what the others owe, on the balance and on `/bill` alike.
+- The ledger sends both: `shareAmount` as entered, which the mini app's edit form starts
+  from, and `displayShareAmount` as the bill counts it, which the mini app shows.
 
 ## Consistency
 
 - Confirming as a chip-in is one transaction: lock the proposal row, then the open
   bill's row and the purchase's bill row, oldest first (shared, so closing either
-  waits). The open bill was looked up before the transaction, so it must still be open. Locks go purchase, then bill, the
-  same order as leaving a saved purchase's split. Check the actor is a member, the
-  proposal is still pending, payer, bill and currency, then write the confirmation,
+  waits). The open bill was looked up before the transaction, so it must still be open.
+  Locks go purchase, then bill, the same order as leaving a saved purchase's split.
+  Check the actor is a member, the proposal is still pending, payer and bill, then
+  write the confirmation,
   billing period, split and the chip-in row together. The open period is looked up
   before the transaction, so the transaction never waits on a second pooled connection.
 - Someone outside the household gets «payer only» and learns nothing about the purchase.
@@ -80,7 +90,7 @@ card.
 
 - Callback `purchase:chipin:<purchaseMessageId>` next to `purchase:confirm:<id>`.
 - `PurchaseMessageIngestionRepository.confirmAsChipIn(id, actorTelegramUserId,
-  { ask, openPeriod })` returns the confirm result, or `payer_only` / `closed` / `currency`.
+  { ask, openPeriod })` returns the confirm result, or `payer_only` / `closed`.
 - After success the card is replaced through `replaceExistingPurchaseMessage`, which
   renders the chip-in card with «🤝 Скинуться» (`startapp=chipin_<id>`).
 - Audit event `purchase.confirmed` with `metadata.chipIn = true`.
@@ -91,8 +101,11 @@ card.
   toast, card redrawn); payer-only and no-open-bill alerts; late taps only resync the
   purchase's own card; toggle and payer redraws restore a saved or cancelled card.
 - DB: chip-in save writes status, split, shares and ask; refused for non-payer,
-  outsider, no open bill, a closed bill, and another currency (including the
-  household's currency when the bill is not opened yet); a failing write rolls everything back; competing chip-in, confirm,
+  outsider, no open bill, and a closed bill; a purchase in dollars going into a bill not
+  opened yet saves; a failing write rolls everything back; competing chip-in, confirm,
   cancel and toggle end with one outcome.
+- Application: a $10.01 purchase on a ₾ bill: no answers, nobody owes; Bob chips in
+  $5.00, and the ₾27.03 total splits ₾13.50 for Bob and ₾13.53 for the payer, shown as
+  both $ and ₾ in the ledger. Mini app: shows the ₾ share and edits the $ one.
 - Domain: 10.01 ₾ started from the proposal is all on the payer; with three others on
   equal it is 2.50 ₾ each and 2.51 ₾ for the payer.

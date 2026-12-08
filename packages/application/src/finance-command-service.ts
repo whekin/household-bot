@@ -412,7 +412,10 @@ export interface FinanceDashboardLedgerEntry {
   purchaseParticipants?: readonly {
     memberId: string
     included: boolean
+    /** The share as entered, in the purchase's currency. */
     shareAmount: Money | null
+    /** The same share as the bill counts it, in the bill's currency. */
+    displayShareAmount: Money | null
   }[]
   payerMemberId?: string
   originPeriod?: string | null
@@ -2534,8 +2537,8 @@ function purchaseShareForMember(input: {
   }
 
   const participant = participants[participantIndex]
-  if (participant?.shareAmount) {
-    return participant.shareAmount
+  if (participant?.displayShareAmount) {
+    return participant.displayShareAmount
   }
 
   return (
@@ -2575,13 +2578,16 @@ function purchaseDriverForMember(input: {
   let impactMinor = 0n
 
   if (isCurrentPeriod && hasParticipantData) {
-    const shareMinor =
-      purchaseShareForMember({ entry: input.entry, memberId: input.memberId })?.amountMinor ?? null
-    const paidMinor = payerMemberId === input.memberId ? input.entry.displayAmount.amountMinor : 0n
-    if (shareMinor === null && paidMinor === 0n) {
-      return null
-    }
-    impactMinor = (shareMinor ?? 0n) - paidMinor
+    const shareOf = (memberId: string) =>
+      purchaseShareForMember({ entry: input.entry, memberId })?.amountMinor ?? 0n
+    // The payer is owed what the others owe, the same as their balance: never the price
+    // less their own share, which differs whenever the shares miss the price.
+    impactMinor =
+      payerMemberId === input.memberId
+        ? -(input.entry.purchaseParticipants ?? [])
+            .filter((participant) => participant.included && participant.memberId !== payerMemberId)
+            .reduce((sum, participant) => sum + shareOf(participant.memberId), 0n)
+        : shareOf(input.memberId)
   } else {
     const outstanding = input.entry.outstandingByMember ?? []
     const memberOutstandingMinor =
@@ -2710,13 +2716,33 @@ function buildPurchaseShareMap(input: {
       (participant) => participant.shareAmountMinor !== null
     )
     if (explicitShares.length > 0) {
-      for (const participant of explicitShares) {
-        shares.set(
-          participant.memberId,
-          Money.fromMinor(participant.shareAmountMinor!, input.amount.currency)
-        )
+      const currency = input.amount.currency
+      for (const participant of explicitShares)
+        shares.set(participant.memberId, Money.zero(currency))
+      // In the purchase's own currency the stored shares are the bill's shares as they are.
+      if (input.purchase.currency === currency) {
+        for (const participant of explicitShares)
+          shares.set(participant.memberId, Money.fromMinor(participant.shareAmountMinor!, currency))
+        return shares
       }
-
+      // In another currency they are converted at the purchase's own rate: the part of
+      // the converted total they cover, split in their proportions, members in id order.
+      // Shares that add up to the price split the converted total exactly.
+      const ordered = explicitShares
+        .filter((participant) => participant.shareAmountMinor! > 0n)
+        .sort((left, right) =>
+          left.memberId < right.memberId ? -1 : left.memberId > right.memberId ? 1 : 0
+        )
+      const covered = ordered.reduce((sum, participant) => sum + participant.shareAmountMinor!, 0n)
+      const price = input.purchase.amountMinor
+      const coveredMinor =
+        price > 0n ? (input.amount.amountMinor * covered * 2n + price) / (price * 2n) : 0n
+      if (coveredMinor > 0n) {
+        const parts = Money.fromMinor(coveredMinor, currency).splitByWeights(
+          ordered.map((participant) => participant.shareAmountMinor!)
+        )
+        ordered.forEach((participant, index) => shares.set(participant.memberId, parts[index]!))
+      }
       return shares
     }
 
@@ -4387,7 +4413,12 @@ async function buildFinanceDashboardOnce(
             included: participant.included !== false,
             shareAmount:
               participant.shareAmountMinor !== null
-                ? Money.fromMinor(participant.shareAmountMinor, converted.settlementAmount.currency)
+                ? Money.fromMinor(participant.shareAmountMinor, purchase.currency)
+                : null,
+            displayShareAmount:
+              participant.included !== false
+                ? (shareByMemberId.get(participant.memberId) ??
+                  Money.zero(converted.settlementAmount.currency))
                 : null
           }))
         }
@@ -5747,14 +5778,8 @@ export function createFinanceCommandService(
         ])
         return { members, openPeriod: cycle?.period ?? null }
       },
-      async bill(period) {
-        const cycle = await rawDependencies.repository.getCycleByPeriod(period)
-        if (cycle) return { currency: cycle.currency, closed: Boolean(cycle.closedAt) }
-        const settings = await householdConfigurationRepository.getHouseholdBillingSettings(
-          dependencies.householdId
-        )
-        return { currency: settings.settlementCurrency, closed: false }
-      },
+      billClosed: async (period) =>
+        Boolean((await rawDependencies.repository.getCycleByPeriod(period))?.closedAt),
       purchase: (purchaseId) => rawDependencies.repository.getParsedPurchase(purchaseId),
       async saveSplit(purchase, shares) {
         const members = await householdConfigurationRepository.listHouseholdMembers(

@@ -152,7 +152,7 @@ export type PurchaseProposalActionResult =
 export type PurchaseProposalChipInResult =
   | PurchaseProposalActionResult
   | {
-      status: 'payer_only' | 'closed' | 'currency'
+      status: 'payer_only' | 'closed'
       householdId: string
     }
 
@@ -1402,9 +1402,7 @@ function registerPurchaseProposalCallbacks(
               ? t.chipInPayerOnly
               : result.status === 'closed'
                 ? t.chipInBillNotOpen
-                : result.status === 'currency'
-                  ? t.chipInOtherCurrency
-                  : t.proposalUnavailable,
+                : t.proposalUnavailable,
         show_alert: true
       })
       return

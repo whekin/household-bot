@@ -835,9 +835,7 @@ export function createPurchaseTopicNoticeService(input: {
               ? t.chipInPayerOnly
               : code === 'closed'
                 ? t.chipInClosed
-                : code === 'currency'
-                  ? t.chipInOtherCurrency
-                  : t.proposalUnavailable,
+                : t.proposalUnavailable,
           show_alert: true
         })
         return
