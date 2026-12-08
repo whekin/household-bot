@@ -247,10 +247,19 @@ export interface PurchaseMessageIngestionRepository {
   ): Promise<PurchaseProposalParticipantToggleResult>
   /** Where the proposal stands now, e.g. `pending_confirmation` or `confirmed`. */
   proposalStatus?(purchaseMessageId: string): Promise<string | null>
+  /**
+   * Picks the payer of a purchase that asked who paid, turning it into a proposal. The
+   * message it sits in is remembered with it, so it confirms itself after a day.
+   */
   selectPayer?(
     purchaseMessageId: string,
     memberId: string,
-    actorTelegramUserId: string
+    actorTelegramUserId: string,
+    proposalMessage?: {
+      telegramChatId: string
+      telegramThreadId: string
+      telegramMessageId: string
+    }
   ): Promise<PurchaseProposalPayerSelectionResult>
   requestAmountCorrection?(
     purchaseMessageId: string,
@@ -1150,7 +1159,18 @@ function registerPurchaseProposalCallbacks(
         return
       }
 
-      const result = await repository.selectPayer(purchaseMessageId, memberId, actorTelegramUserId)
+      const message = ctx.callbackQuery?.message
+      const result = await repository.selectPayer(
+        purchaseMessageId,
+        memberId,
+        actorTelegramUserId,
+        message && {
+          telegramChatId: String(message.chat.id),
+          telegramThreadId:
+            message.message_thread_id !== undefined ? String(message.message_thread_id) : '',
+          telegramMessageId: String(message.message_id)
+        }
+      )
       const locale = 'householdId' in result ? await resolveLocale(result.householdId) : 'en'
       const t = getBotTranslations(locale).purchase
 

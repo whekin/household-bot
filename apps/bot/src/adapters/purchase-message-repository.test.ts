@@ -46,7 +46,12 @@ describe('createPurchaseMessageRepository auto-confirm', () => {
         .returning({ id: schema.members.id })
 
       const hoursAgo = (hours: number) => new Date(Date.now() - hours * 3_600_000)
-      async function proposal(input: { ingestedAt: Date; withMessage: boolean; label: string }) {
+      async function proposal(input: {
+        ingestedAt: Date
+        postedAt?: Date
+        withMessage: boolean
+        label: string
+      }) {
         const [row] = await db
           .insert(schema.purchaseMessages)
           .values({
@@ -76,7 +81,8 @@ describe('createPurchaseMessageRepository auto-confirm', () => {
             householdId,
             telegramChatId: 'chat',
             telegramThreadId: 'thread',
-            telegramMessageId: randomUUID()
+            telegramMessageId: randomUUID(),
+            createdAt: input.postedAt ?? input.ingestedAt
           })
         }
         return row!.id
@@ -95,6 +101,20 @@ describe('createPurchaseMessageRepository auto-confirm', () => {
         label: 'ancient'
       })
 
+      // Asked who paid first: aged from when the payer was picked.
+      const pickedLate = await proposal({
+        ingestedAt: hoursAgo(24 * 10),
+        postedAt: hoursAgo(30),
+        withMessage: true,
+        label: 'payer picked a day ago'
+      })
+      const pickedJustNow = await proposal({
+        ingestedAt: hoursAgo(30),
+        postedAt: hoursAgo(2),
+        withMessage: true,
+        label: 'payer picked just now'
+      })
+
       const client = createPurchaseMessageRepository(databaseUrl!)
       const now = instantFromIso(new Date().toISOString())
       const confirmed = await client.autoConfirm.autoConfirmStale({
@@ -102,7 +122,7 @@ describe('createPurchaseMessageRepository auto-confirm', () => {
         notOlderThan: now.subtract({ hours: 24 * 7 })
       })
 
-      expect(confirmed.map((purchase) => purchase.purchaseMessageId)).toEqual([due])
+      expect(confirmed.map((purchase) => purchase.purchaseMessageId)).toEqual([due, pickedLate])
       expect(confirmed[0]).toMatchObject({
         status: 'confirmed',
         householdId,
@@ -124,6 +144,7 @@ describe('createPurchaseMessageRepository auto-confirm', () => {
       expect(statusOf(fresh)?.status).toBe('pending_confirmation')
       expect(statusOf(unrecorded)?.status).toBe('pending_confirmation')
       expect(statusOf(ancient)?.status).toBe('pending_confirmation')
+      expect(statusOf(pickedJustNow)?.status).toBe('pending_confirmation')
 
       // A second sweep finds nothing left to confirm.
       await expect(
@@ -416,9 +437,14 @@ describe('createPurchaseMessageRepository auto-confirm', () => {
       const client = createPurchaseMessageRepository(databaseUrl!)
       const select = client.repository.selectPayer!
 
+      const where = {
+        telegramChatId: 'chat',
+        telegramThreadId: 'thread',
+        telegramMessageId: randomUUID()
+      }
       const results = await Promise.all([
-        select(fixture.purchaseId, fixture.payerId, fixture.senderTelegramId),
-        select(fixture.purchaseId, fixture.senderId, fixture.senderTelegramId)
+        select(fixture.purchaseId, fixture.payerId, fixture.senderTelegramId, where),
+        select(fixture.purchaseId, fixture.senderId, fixture.senderTelegramId, where)
       ])
       expect(results.filter((result) => result.status === 'selected')).toHaveLength(1)
       expect(results.filter((result) => result.status === 'not_pending')).toHaveLength(1)
@@ -435,6 +461,12 @@ describe('createPurchaseMessageRepository auto-confirm', () => {
         .where(eq(schema.purchaseMessageParticipants.purchaseMessageId, fixture.purchaseId))
       // Rebuilt once, by the winner: no duplicates from the loser.
       expect(new Set(participants.map((row) => row.memberId)).size).toBe(participants.length)
+      // Remembered with the pick, so the proposal confirms itself after a day.
+      const posted = await db
+        .select({ messageId: schema.purchaseTopicMessages.telegramMessageId })
+        .from(schema.purchaseTopicMessages)
+        .where(eq(schema.purchaseTopicMessages.purchaseMessageId, fixture.purchaseId))
+      expect(posted).toEqual([{ messageId: where.telegramMessageId }])
 
       await client.close()
       await close()

@@ -1062,6 +1062,40 @@ describe('registerPurchaseTopicCallbacks', () => {
     }
   })
 
+  test('picking the payer turns the question into a proposal that can confirm itself', async () => {
+    const bot = createTestBot()
+    captureCalls(bot)
+    const picks: unknown[][] = []
+    const repository = {
+      ...createRepositoryFake(),
+      selectPayer: async (...args: unknown[]) => {
+        picks.push(args)
+        return { ...savedResult('confirmed'), status: 'selected' as const }
+      },
+      proposalStatus: async () => 'pending_confirmation' as const
+    }
+    registerPurchaseTopicCallbacks(
+      bot,
+      createHouseholdRepositoryForPurchases(),
+      repository as never
+    )
+
+    await bot.handleUpdate(callbackUpdate('purchase:payer:pm-1:member-1') as never)
+
+    expect(picks).toEqual([
+      [
+        'pm-1',
+        'member-1',
+        expect.any(String),
+        {
+          telegramChatId: expect.any(String),
+          telegramThreadId: expect.any(String),
+          telegramMessageId: expect.any(String)
+        }
+      ]
+    ])
+  })
+
   test('a cancel that lost to a save keeps the saved card', async () => {
     const bot = createTestBot()
     const calls = captureCalls(bot)

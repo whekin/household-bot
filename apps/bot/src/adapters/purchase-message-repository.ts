@@ -223,9 +223,9 @@ export type AutoConfirmedPurchase = Extract<
 
 export interface PurchaseAutoConfirmRepository {
   /**
-   * Confirms proposals that nobody answered between `notOlderThan` and `olderThan`.
-   * Only proposals the bot posted a chat message for qualify, so rows from before
-   * that message was recorded are never confirmed on someone's behalf.
+   * Confirms proposals that nobody answered, posted between `notOlderThan` and
+   * `olderThan`. Only proposals the bot posted a chat message for qualify, so rows from
+   * before that message was recorded are never confirmed on someone's behalf.
    */
   autoConfirmStale(input: {
     olderThan: Instant
@@ -1053,7 +1053,7 @@ export function createPurchaseMessageRepository(databaseUrl: string): {
       }
     },
 
-    async selectPayer(purchaseMessageId, memberId, actorTelegramUserId) {
+    async selectPayer(purchaseMessageId, memberId, actorTelegramUserId, proposalMessage) {
       const existing = await getStoredMessage(purchaseMessageId)
       if (!existing) {
         return {
@@ -1139,6 +1139,18 @@ export function createPurchaseMessageRepository(databaseUrl: string): {
             }))
           )
         }
+        // Saved with the pick: a proposal is only confirmed by itself once its message
+        // is known, and a redraw that fails after this is fixed by that confirmation.
+        if (proposalMessage)
+          await tx
+            .insert(schema.purchaseTopicMessages)
+            .values({
+              purchaseMessageId,
+              householdId: existing.householdId,
+              ...proposalMessage,
+              status: 'sent'
+            })
+            .onConflictDoNothing()
         return true
       })
       if (!selected) {
@@ -1254,11 +1266,13 @@ export function createPurchaseMessageRepository(databaseUrl: string): {
         .where(
           and(
             eq(schema.purchaseMessages.processingStatus, 'pending_confirmation'),
-            lt(schema.purchaseMessages.ingestedAt, instantToDate(olderThan)),
-            gt(schema.purchaseMessages.ingestedAt, instantToDate(notOlderThan))
+            // Aged from when the proposal was posted: one that first asked who paid
+            // becomes a proposal only once someone picks the payer.
+            lt(schema.purchaseTopicMessages.createdAt, instantToDate(olderThan)),
+            gt(schema.purchaseTopicMessages.createdAt, instantToDate(notOlderThan))
           )
         )
-        .orderBy(schema.purchaseMessages.ingestedAt)
+        .orderBy(schema.purchaseTopicMessages.createdAt)
 
       const confirmed: AutoConfirmedPurchase[] = []
       for (const { id } of candidates) {
