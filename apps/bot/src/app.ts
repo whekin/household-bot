@@ -217,6 +217,8 @@ export async function createBotRuntimeApp(): Promise<BotRuntimeApp> {
             input.replyMarkup ? { reply_markup: input.replyMarkup } : {}
           )
         },
+        // The digest service is built further down; by the first payment it exists.
+        redrawOverdueDigest: async (householdId) => overdueDigestService?.redraw(householdId),
         ...(runtime.miniAppUrl ? { miniAppUrl: runtime.miniAppUrl } : {}),
         ...(bot.botInfo?.username ? { botUsername: bot.botInfo.username } : {}),
         logger: getLogger('payment-cards')
@@ -470,6 +472,25 @@ export async function createBotRuntimeApp(): Promise<BotRuntimeApp> {
             },
             async deleteMessage(input) {
               await bot.api.deleteMessage(input.chatId, Number(input.messageId))
+            },
+            async editPhoto(input) {
+              await bot.api.editMessageMedia(
+                input.chatId,
+                Number(input.messageId),
+                {
+                  type: 'photo',
+                  media: new InputFile(input.photo, 'unpaid.png'),
+                  caption: input.caption,
+                  parse_mode: 'HTML'
+                },
+                { reply_markup: input.replyMarkup }
+              )
+            },
+            async editText(input) {
+              await bot.api.editMessageText(input.chatId, Number(input.messageId), input.text, {
+                parse_mode: 'HTML',
+                reply_markup: input.replyMarkup
+              })
             }
           },
           logger: getLogger('overdue-digest')
@@ -867,6 +888,7 @@ export async function createBotRuntimeApp(): Promise<BotRuntimeApp> {
       financeServiceForHousehold,
       ...(auditNotificationService ? { auditNotificationService } : {}),
       ...(livePaymentCardService ? { livePaymentCardService } : {}),
+      ...(overdueDigestService ? { overdueDigests: overdueDigestService } : {}),
       ...(runtime.miniAppUrl ? { miniAppUrl: runtime.miniAppUrl } : {}),
       ...(bot.botInfo?.username ? { botUsername: bot.botInfo.username } : {}),
       logger: getLogger('payment-reminders')

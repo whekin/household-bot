@@ -22,6 +22,7 @@ import { buildPaymentInstructionContent } from './payment-instruction-content'
 import { paymentCardCopy } from './i18n/payment-cards'
 import type { BotLocale } from './i18n'
 import type { LivePaymentCardService } from './live-payment-cards'
+import type { OverdueDigestService } from './overdue-digest'
 
 // An optional member id names the payer: receipt replies record the sender's payment.
 const PAYMENT_REMINDER_PAID_PATTERN = new RegExp(
@@ -139,6 +140,7 @@ export function registerPaymentReminderActions(options: {
   financeServiceForHousehold: (householdId: string) => FinanceCommandService
   auditNotificationService?: HouseholdAuditNotificationService
   livePaymentCardService?: LivePaymentCardService
+  overdueDigests?: Pick<OverdueDigestService, 'find' | 'redraw'>
   botUsername?: string
   miniAppUrl?: string
   logger?: Logger
@@ -334,6 +336,25 @@ export function registerPaymentReminderActions(options: {
 
     // The payment is recorded and the member told so; what follows only reports it.
     try {
+      // Looked up before anything redraws: the last payment removes the digest.
+      const householdId = action.actorContext.householdId
+      const pressed = ctx.callbackQuery?.message
+      // A failed lookup costs only the digest handling, never the audit or the cards.
+      const digest =
+        pressed && options.overdueDigests
+          ? await options.overdueDigests.find(householdId).catch((error: unknown) => {
+              options.logger?.warn(
+                { event: 'payment_reminder.digest_lookup_failed', ...context, error },
+                'Could not tell whether the tapped message is the overdue digest'
+              )
+              return null
+            })
+          : null
+      const onDigest =
+        digest !== null &&
+        digest.telegramChatId === String(pressed?.chat.id) &&
+        digest.telegramMessageId === String(pressed?.message_id)
+
       // closePaymentPeriod already computed a post-mutation dashboard; only fall back to
       // building one when it bailed out without producing anything.
       action.dashboard = result?.dashboard ?? (await action.loadDashboard())
@@ -379,7 +400,13 @@ export function registerPaymentReminderActions(options: {
         }
       }
 
-      if (payerMemberId) {
+      if (onDigest) {
+        // The digest is redrawn whole, picture and all. The live card refresh above
+        // started that when it ran; otherwise do it here.
+        if (!(closed > 0 && options.livePaymentCardService)) {
+          await options.overdueDigests!.redraw(householdId)
+        }
+      } else if (payerMemberId) {
         await settleReceiptButton(ctx, action.actorContext.locale, options.logger)
       } else {
         await refresh(ctx, action, 'compact')

@@ -33,9 +33,9 @@ integration('a day is claimed once, released only while sending, then cleared on
     expect(await repository.claimDigest(day)).toBe(false)
 
     expect(
-      await repository.listDigestsToClear({ householdId, beforeLocalDate: '2026-12-06' })
+      await repository.listDigestsInChat({ householdId, beforeLocalDate: '2026-12-06' })
     ).toEqual([])
-    const toClear = await repository.listDigestsToClear({
+    const toClear = await repository.listDigestsInChat({
       householdId,
       beforeLocalDate: '2026-12-07'
     })
@@ -48,9 +48,12 @@ integration('a day is claimed once, released only while sending, then cleared on
       clearedAt: null
     })
 
+    // Without a date, the same day's digest counts too.
+    expect(await repository.listDigestsInChat({ householdId })).toHaveLength(1)
+
     await repository.markDigestCleared({ ...day, clearedAt: now })
     expect(
-      await repository.listDigestsToClear({ householdId, beforeLocalDate: '2026-12-07' })
+      await repository.listDigestsInChat({ householdId, beforeLocalDate: '2026-12-07' })
     ).toEqual([])
   } finally {
     await client.db

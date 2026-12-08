@@ -9,8 +9,9 @@ type Kind = 'rent' | 'utilities'
 
 const ru = {
   captionTitle: (date: string) => `Не оплачено на ${date}`,
-  partLabel: (kind: Kind, month: string) =>
-    `${kind === 'rent' ? 'аренда' : 'коммуналка'} за ${month}`,
+  // "газ, свет за декабрь" names what to pay; plain "коммуналка" when the plan does not say.
+  partLabel: (kind: Kind, month: string, bills: readonly string[]) =>
+    `${bills.length > 0 ? bills.join(', ') : kind === 'rent' ? 'аренда' : 'коммуналка'} за ${month}`,
   memberWithParts: (name: string, total: string) => `${name} — ${total}`,
   partLine: (label: string, amount: string) => `· ${label} — ${amount}`,
   memberSinglePart: (name: string, label: string, amount: string) =>
@@ -34,7 +35,8 @@ const ru = {
 
 const en: typeof ru = {
   captionTitle: (date) => `Unpaid as of ${date}`,
-  partLabel: (kind, month) => `${month} ${kind === 'rent' ? 'rent' : 'utilities'}`,
+  partLabel: (kind, month, bills) =>
+    `${month} ${bills.length > 0 ? bills.join(', ') : kind === 'rent' ? 'rent' : 'utilities'}`,
   memberWithParts: (name, total) => `${name} — ${total}`,
   partLine: (label, amount) => `· ${label} — ${amount}`,
   memberSinglePart: (name, label, amount) => `${name} — ${label}, ${amount}`,

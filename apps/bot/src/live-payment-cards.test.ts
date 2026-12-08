@@ -186,6 +186,29 @@ describe('replaced plan cards', () => {
     }
   }
 
+  test('any payment redraws the overdue digest too, even with no cards to redraw', async () => {
+    const redrawn: string[] = []
+    const service = createLivePaymentCardService({
+      repository: {
+        findPaymentCard: async () => null,
+        upsertPaymentCard: async () => {},
+        listPaymentCards: async () => [],
+        deletePaymentCard: async () => {}
+      },
+      financeServiceForHousehold: () =>
+        ({ generateDashboard: async () => null }) as unknown as FinanceCommandService,
+      editMessage: async () => {},
+      redrawOverdueDigest: async (householdId) => {
+        redrawn.push(householdId)
+      }
+    })
+
+    expect(
+      await service.refresh({ householdId: 'household-1', kind: 'rent', period: '2026-06' })
+    ).toEqual([])
+    expect(redrawn).toEqual(['household-1'])
+  })
+
   test('a new plan card in a topic shrinks the earlier ones there and stops redrawing them', async () => {
     const dashboard = utilitiesDashboard()
     const card = (

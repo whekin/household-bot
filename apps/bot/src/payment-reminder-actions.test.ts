@@ -341,6 +341,10 @@ function setupBot(
     paymentsThreadId?: string
     dashboard?: FinanceDashboard
     failAudit?: boolean
+    overdueDigests?: Parameters<typeof registerPaymentReminderActions>[0]['overdueDigests']
+    livePaymentCardService?: Parameters<
+      typeof registerPaymentReminderActions
+    >[0]['livePaymentCardService']
   } = {}
 ) {
   const bot = createTelegramBot('000000:test-token')
@@ -394,6 +398,10 @@ function setupBot(
     householdConfigurationRepository: createHouseholdRepository(options),
     financeServiceForHousehold: () => financeService,
     auditNotificationService,
+    ...(options.overdueDigests ? { overdueDigests: options.overdueDigests } : {}),
+    ...(options.livePaymentCardService
+      ? { livePaymentCardService: options.livePaymentCardService }
+      : {}),
     logger
   })
 
@@ -645,6 +653,107 @@ describe('registerPaymentReminderActions', () => {
         caption: 'Unpaid as of May 20\n✅ Recorded.',
         caption_entities: [{ type: 'bold', offset: 0, length: 19 }],
         reply_markup: { inline_keyboard: [] }
+      })
+    })
+
+    test('on the live daily digest, the whole digest is redrawn instead', async () => {
+      const shown = { telegramChatId: '-10012345', telegramMessageId: '77' }
+      const redraws: string[] = []
+      const overdueDigests = {
+        find: async () => shown,
+        redraw: async (householdId: string) => {
+          redraws.push(householdId)
+          return shown
+        }
+      }
+      const { bot, calls, financeService } = setupBot({ overdueDigests })
+      financeService.actorIsAdmin = true
+
+      await bot.handleUpdate(withButtons(rentReminderCallbackUpdate(receiptButton)) as never)
+
+      expect(financeService.closeInputs).toHaveLength(1)
+      expect(redraws).toHaveLength(1)
+      expect(
+        calls.filter((call) =>
+          ['editMessageText', 'editMessageCaption', 'editMessageReplyMarkup'].includes(call.method)
+        )
+      ).toEqual([])
+
+      // The live cards redraw it with every payment; it is not drawn twice.
+      const refreshed: string[] = []
+      const withCards = setupBot({
+        overdueDigests,
+        livePaymentCardService: {
+          refresh: async (input: { householdId: string }) => {
+            refreshed.push(input.householdId)
+            return []
+          }
+        } as never
+      })
+      withCards.financeService.actorIsAdmin = true
+      redraws.length = 0
+      await withCards.bot.handleUpdate(
+        withButtons(rentReminderCallbackUpdate(receiptButton)) as never
+      )
+      expect(refreshed.length).toBeGreaterThan(0)
+      expect(redraws).toEqual([])
+    })
+
+    test('the last payment, which removes the digest, leaves it alone', async () => {
+      let removed = false
+      const { bot, calls, financeService } = setupBot({
+        overdueDigests: {
+          find: async () =>
+            removed ? null : { telegramChatId: '-10012345', telegramMessageId: '77' },
+          redraw: async () => null
+        },
+        livePaymentCardService: {
+          refresh: async () => {
+            removed = true
+            return []
+          }
+        } as never
+      })
+      financeService.actorIsAdmin = true
+
+      await bot.handleUpdate(withButtons(rentReminderCallbackUpdate(receiptButton)) as never)
+
+      expect(removed).toBe(true)
+      expect(
+        calls.filter((call) =>
+          ['editMessageText', 'editMessageCaption', 'editMessageReplyMarkup'].includes(call.method)
+        )
+      ).toEqual([])
+    })
+
+    test('a failed digest lookup still records the audit event', async () => {
+      const { bot, financeService, auditEvents } = setupBot({
+        overdueDigests: {
+          find: async () => {
+            throw new Error('pool exhausted')
+          },
+          redraw: async () => null
+        }
+      })
+      financeService.actorIsAdmin = true
+
+      await bot.handleUpdate(withButtons(rentReminderCallbackUpdate(receiptButton)) as never)
+
+      expect(auditEvents).toHaveLength(1)
+    })
+
+    test('an older digest that is no longer the live one only loses its button', async () => {
+      const overdueDigests = {
+        find: async () => ({ telegramChatId: '-10012345', telegramMessageId: '78' }),
+        redraw: async () => null
+      }
+      const { bot, calls, financeService } = setupBot({ overdueDigests })
+      financeService.actorIsAdmin = true
+
+      await bot.handleUpdate(withButtons(rentReminderCallbackUpdate(receiptButton)) as never)
+
+      expect(calls.find((call) => call.method === 'editMessageText')?.payload).toMatchObject({
+        text: 'Rent reminder\n✅ Recorded.'
       })
     })
   })

@@ -95,6 +95,8 @@ export function createLivePaymentCardService(options: {
     parseMode: 'HTML'
     replyMarkup?: InlineKeyboardMarkup
   }) => Promise<void>
+  /** Redraws the daily overdue digest; it never throws. */
+  redrawOverdueDigest?: (householdId: string) => Promise<unknown>
   botUsername?: string
   miniAppUrl?: string
   logger?: Logger
@@ -167,6 +169,136 @@ export function createLivePaymentCardService(options: {
     }
   }
 
+  async function refreshCards(
+    input: Parameters<LivePaymentCardService['refresh']>[0]
+  ): Promise<readonly string[]> {
+    const [dashboard, cards] = await Promise.all([
+      input.dashboard ??
+        options.financeServiceForHousehold(input.householdId).generateDashboard(input.period),
+      options.repository.listPaymentCards({
+        householdId: input.householdId,
+        kind: input.kind,
+        period: input.period
+      })
+    ])
+    if (!dashboard) {
+      return []
+    }
+
+    // Message ids of the cards that now show this dashboard.
+    const current: string[] = []
+    // Drawing the picture is the slow part; cards in the same language share one.
+    const photos = new Map<string, ReturnType<typeof buildBillPhotoContent>>()
+    const photoFor = (locale: 'en' | 'ru') => {
+      let photo = photos.get(locale)
+      if (!photo) {
+        photo = buildBillPhotoContent({
+          locale,
+          period: input.period,
+          dashboard,
+          ...(options.botUsername ? { botUsername: options.botUsername } : {}),
+          ...(options.miniAppUrl ? { miniAppUrl: options.miniAppUrl } : {})
+        })
+        photos.set(locale, photo)
+      }
+      return photo
+    }
+    // Text /bill cards carry the switch row under the content. Only the household view is
+    // registered as a live card, so the row is always its [mine, details] variant. The
+    // picture card has none: it already is the detailed view.
+    const withBillViewRow = (
+      card: (typeof cards)[number],
+      replyMarkup: InlineKeyboardMarkup | undefined
+    ): InlineKeyboardMarkup | undefined =>
+      card.surface === 'bill'
+        ? {
+            inline_keyboard: [
+              ...(replyMarkup?.inline_keyboard ?? []),
+              billViewRow(card.locale, 'household')
+            ]
+          }
+        : replyMarkup
+    await Promise.all(
+      cards.map(async (card) => {
+        try {
+          if (card.surface === 'bill-photo' || card.surface === 'reminder-photo') {
+            const photo = await photoFor(card.locale)
+            if (!photo || !options.editPhoto) {
+              options.logger?.warn(
+                {
+                  event: 'payment_card.photo_unavailable',
+                  householdId: card.householdId,
+                  period: card.period,
+                  telegramMessageId: card.telegramMessageId
+                },
+                'Could not redraw a photo payment card'
+              )
+              return
+            }
+            const replyMarkup = withBillViewRow(card, photo.replyMarkup)
+            await options.editPhoto({
+              chatId: card.telegramChatId,
+              messageId: card.telegramMessageId,
+              photo: photo.photo,
+              caption: photo.caption,
+              parseMode: photo.parseMode,
+              ...(replyMarkup ? { replyMarkup } : {})
+            })
+          } else {
+            const buildContent =
+              card.surface === 'instruction'
+                ? buildPaymentInstructionContent
+                : buildScheduledPaymentReminderContent
+            const content = buildContent({
+              locale: card.locale,
+              kind: card.kind,
+              dispatchKind: card.kind === 'utilities' ? 'utilities' : 'rent_due',
+              period: card.period,
+              dashboard,
+              viewMode: 'compact',
+              ...(options.botUsername ? { botUsername: options.botUsername } : {}),
+              ...(options.miniAppUrl ? { miniAppUrl: options.miniAppUrl } : {})
+            })
+            const replyMarkup = withBillViewRow(card, content.replyMarkup)
+            await options.editMessage({
+              chatId: card.telegramChatId,
+              messageId: card.telegramMessageId,
+              text: content.text,
+              parseMode: content.parseMode,
+              ...(replyMarkup ? { replyMarkup } : {})
+            })
+          }
+          current.push(card.telegramMessageId)
+        } catch (error) {
+          const message = error instanceof Error ? error.message : String(error)
+          if (/message is not modified/i.test(message)) {
+            current.push(card.telegramMessageId)
+            return
+          }
+          if (/message to edit not found|message can't be edited/i.test(message)) {
+            await options.repository.deletePaymentCard({
+              telegramChatId: card.telegramChatId,
+              telegramMessageId: card.telegramMessageId
+            })
+            return
+          }
+          options.logger?.warn(
+            {
+              event: 'payment_card.refresh_failed',
+              householdId: card.householdId,
+              kind: card.kind,
+              period: card.period,
+              telegramChatId: card.telegramChatId,
+              telegramMessageId: card.telegramMessageId,
+              error
+            },
+            'Failed to refresh live payment card'
+          )
+        }
+      })
+    )
+    return current
+  }
   return {
     async register({ dashboard, ...input }) {
       await options.repository.upsertPaymentCard({
@@ -223,132 +355,11 @@ export function createLivePaymentCardService(options: {
     freeze,
 
     async refresh(input) {
-      const [dashboard, cards] = await Promise.all([
-        input.dashboard ??
-          options.financeServiceForHousehold(input.householdId).generateDashboard(input.period),
-        options.repository.listPaymentCards({
-          householdId: input.householdId,
-          kind: input.kind,
-          period: input.period
-        })
-      ])
-      if (!dashboard) {
-        return []
-      }
-
-      // Message ids of the cards that now show this dashboard.
-      const current: string[] = []
-      // Drawing the picture is the slow part; cards in the same language share one.
-      const photos = new Map<string, ReturnType<typeof buildBillPhotoContent>>()
-      const photoFor = (locale: 'en' | 'ru') => {
-        let photo = photos.get(locale)
-        if (!photo) {
-          photo = buildBillPhotoContent({
-            locale,
-            period: input.period,
-            dashboard,
-            ...(options.botUsername ? { botUsername: options.botUsername } : {}),
-            ...(options.miniAppUrl ? { miniAppUrl: options.miniAppUrl } : {})
-          })
-          photos.set(locale, photo)
-        }
-        return photo
-      }
-      // Text /bill cards carry the switch row under the content. Only the household view is
-      // registered as a live card, so the row is always its [mine, details] variant. The
-      // picture card has none: it already is the detailed view.
-      const withBillViewRow = (
-        card: (typeof cards)[number],
-        replyMarkup: InlineKeyboardMarkup | undefined
-      ): InlineKeyboardMarkup | undefined =>
-        card.surface === 'bill'
-          ? {
-              inline_keyboard: [
-                ...(replyMarkup?.inline_keyboard ?? []),
-                billViewRow(card.locale, 'household')
-              ]
-            }
-          : replyMarkup
-      await Promise.all(
-        cards.map(async (card) => {
-          try {
-            if (card.surface === 'bill-photo' || card.surface === 'reminder-photo') {
-              const photo = await photoFor(card.locale)
-              if (!photo || !options.editPhoto) {
-                options.logger?.warn(
-                  {
-                    event: 'payment_card.photo_unavailable',
-                    householdId: card.householdId,
-                    period: card.period,
-                    telegramMessageId: card.telegramMessageId
-                  },
-                  'Could not redraw a photo payment card'
-                )
-                return
-              }
-              const replyMarkup = withBillViewRow(card, photo.replyMarkup)
-              await options.editPhoto({
-                chatId: card.telegramChatId,
-                messageId: card.telegramMessageId,
-                photo: photo.photo,
-                caption: photo.caption,
-                parseMode: photo.parseMode,
-                ...(replyMarkup ? { replyMarkup } : {})
-              })
-            } else {
-              const buildContent =
-                card.surface === 'instruction'
-                  ? buildPaymentInstructionContent
-                  : buildScheduledPaymentReminderContent
-              const content = buildContent({
-                locale: card.locale,
-                kind: card.kind,
-                dispatchKind: card.kind === 'utilities' ? 'utilities' : 'rent_due',
-                period: card.period,
-                dashboard,
-                viewMode: 'compact',
-                ...(options.botUsername ? { botUsername: options.botUsername } : {}),
-                ...(options.miniAppUrl ? { miniAppUrl: options.miniAppUrl } : {})
-              })
-              const replyMarkup = withBillViewRow(card, content.replyMarkup)
-              await options.editMessage({
-                chatId: card.telegramChatId,
-                messageId: card.telegramMessageId,
-                text: content.text,
-                parseMode: content.parseMode,
-                ...(replyMarkup ? { replyMarkup } : {})
-              })
-            }
-            current.push(card.telegramMessageId)
-          } catch (error) {
-            const message = error instanceof Error ? error.message : String(error)
-            if (/message is not modified/i.test(message)) {
-              current.push(card.telegramMessageId)
-              return
-            }
-            if (/message to edit not found|message can't be edited/i.test(message)) {
-              await options.repository.deletePaymentCard({
-                telegramChatId: card.telegramChatId,
-                telegramMessageId: card.telegramMessageId
-              })
-              return
-            }
-            options.logger?.warn(
-              {
-                event: 'payment_card.refresh_failed',
-                householdId: card.householdId,
-                kind: card.kind,
-                period: card.period,
-                telegramChatId: card.telegramChatId,
-                telegramMessageId: card.telegramMessageId,
-                error
-              },
-              'Failed to refresh live payment card'
-            )
-          }
-        })
-      )
-      return current
+      // A payment changes the overdue digest too, whatever bill and month it was for.
+      // Not awaited: redrawing it means another dashboard, a picture and an upload, and
+      // the payment's own request should not wait for that. It never throws.
+      void options.redrawOverdueDigest?.(input.householdId)
+      return refreshCards(input)
     }
   }
 }

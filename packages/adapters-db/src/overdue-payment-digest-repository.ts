@@ -40,7 +40,7 @@ export function createDbOverduePaymentDigestRepository(databaseUrl: string): {
           .where(sameDay(input))
       },
 
-      async listDigestsToClear(input) {
+      async listDigestsInChat(input) {
         const rows = await db
           .select()
           .from(table)
@@ -49,7 +49,7 @@ export function createDbOverduePaymentDigestRepository(databaseUrl: string): {
               eq(table.householdId, input.householdId),
               eq(table.status, 'sent'),
               isNull(table.clearedAt),
-              lt(table.localDate, input.beforeLocalDate)
+              input.beforeLocalDate ? lt(table.localDate, input.beforeLocalDate) : undefined
             )
           )
           .orderBy(asc(table.localDate))

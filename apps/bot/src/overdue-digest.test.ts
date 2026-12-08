@@ -101,14 +101,14 @@ function memoryRepository(): OverduePaymentDigestRepository & {
         sentAt: input.sentAt
       })
     },
-    async listDigestsToClear(input) {
+    async listDigestsInChat(input) {
       return [...rows.values()]
         .filter(
           (row) =>
             row.householdId === input.householdId &&
             row.status === 'sent' &&
             row.clearedAt === null &&
-            row.localDate < input.beforeLocalDate
+            (!input.beforeLocalDate || row.localDate < input.beforeLocalDate)
         )
         .sort((left, right) => left.localDate.localeCompare(right.localDate))
     },
@@ -128,12 +128,16 @@ function setup(
     failRender?: boolean
     renderTakes?: { minutes: number }
     noTopic?: boolean
+    editPhotoError?: () => Error | null
   } = {}
 ) {
   const repository = input.repository ?? memoryRepository()
   const sent: { kind: 'photo' | 'text'; caption: string; messageId: string }[] = []
   const deleted: string[] = []
+  const edited: { kind: 'photo' | 'text'; caption: string; messageId: string; buttons: number }[] =
+    []
   const errors: string[] = []
+  const dashboardCalls = { count: 0 }
   let nextMessageId = 100
   const service = createOverdueDigestService({
     householdConfigurationRepository: {
@@ -157,7 +161,10 @@ function setup(
           : { householdId: 'h', role: 'payments', telegramThreadId: '136', topicName: 'Оплаты' }
     },
     financeServiceForHousehold: () => ({
-      generateDashboard: input.dashboard ?? (async () => overdueDashboard())
+      generateDashboard: async () => {
+        dashboardCalls.count += 1
+        return input.dashboard ? input.dashboard() : overdueDashboard()
+      }
     }),
     repository,
     renderImage: async () => {
@@ -184,6 +191,24 @@ function setup(
         const error = input.deleteError?.()
         if (error) throw error
         deleted.push(message.messageId)
+      },
+      async editPhoto(message) {
+        const error = input.editPhotoError?.()
+        if (error) throw error
+        edited.push({
+          kind: 'photo',
+          caption: message.caption,
+          messageId: message.messageId,
+          buttons: message.replyMarkup.inline_keyboard.length
+        })
+      },
+      async editText(message) {
+        edited.push({
+          kind: 'text',
+          caption: message.text,
+          messageId: message.messageId,
+          buttons: message.replyMarkup.inline_keyboard.length
+        })
       }
     },
     now: () => clock.now,
@@ -194,7 +219,7 @@ function setup(
       debug: () => {}
     } as never
   })
-  return { service, repository, sent, deleted, errors }
+  return { service, repository, sent, deleted, edited, errors, dashboardCalls }
 }
 
 describe('overdue digest', () => {
@@ -353,5 +378,117 @@ describe('overdue digest', () => {
     const noTopic = setup({ noTopic: true })
     await noTopic.service.tick()
     expect(noTopic.sent).toEqual([])
+  })
+
+  test("redraws today's digest after a payment, and removes it once nobody owes", async () => {
+    let owes = 11621n
+    at('2026-12-06T06:05:00Z')
+    const f = setup({ dashboard: async () => overdueDashboard(owes) })
+    await f.service.tick()
+
+    owes = 5000n
+    at('2026-12-06T08:00:00Z')
+    expect(await f.service.redraw('h')).toEqual({
+      telegramChatId: '-100',
+      telegramMessageId: '100'
+    })
+    expect(f.edited).toEqual([
+      {
+        kind: 'photo',
+        caption: expect.stringContaining('Всего 50 ₾'),
+        messageId: '100',
+        buttons: 1
+      }
+    ])
+
+    owes = 0n
+    await f.service.redraw('h')
+    expect(f.deleted).toEqual(['100'])
+    expect(f.repository.rows.get('h:2026-12-06')!.clearedAt).not.toBeNull()
+    expect(await f.service.find('h')).toBeNull()
+  })
+
+  test("a payment while the day's digest is on its way still reaches it", async () => {
+    let owes = 11621n
+    let service: { redraw(householdId: string): Promise<unknown> } | null = null
+    at('2026-12-06T06:05:00Z')
+    const f = setup({
+      dashboard: async () => {
+        const shown = overdueDashboard(owes)
+        if (owes === 11621n) {
+          // Paid in the app right after the digest read the bills.
+          owes = 5000n
+          void service!.redraw('h')
+        }
+        return shown
+      }
+    })
+    service = f.service
+    await f.service.tick()
+
+    expect(f.sent[0]!.caption).toContain('Всего 116.21 ₾')
+    expect(f.edited.map((item) => item.caption)).toEqual([expect.stringContaining('Всего 50 ₾')])
+  })
+
+  test('with no digest in the chat, a redraw does nothing and builds no dashboard', async () => {
+    const f = setup()
+    expect(await f.service.redraw('h')).toBeNull()
+    expect(f.dashboardCalls.count).toBe(0)
+    expect(f.edited).toEqual([])
+  })
+
+  test('a digest sent as words is redrawn as words', async () => {
+    at('2026-12-06T06:05:00Z')
+    const f = setup({ failRender: true })
+    await f.service.tick()
+
+    const g = setup({ repository: f.repository, editPhotoError: rejected })
+    await g.service.redraw('h')
+    expect(g.edited.map((item) => item.kind)).toEqual(['text'])
+    expect(g.edited[0]!.caption).toContain('Алиса — коммуналка за ноябрь, 116.21 ₾')
+  })
+
+  test('redraws asked for during a run share one follow-up run', async () => {
+    at('2026-12-06T06:05:00Z')
+    let release: () => void = () => {}
+    let started: () => void = () => {}
+    let gate: Promise<void> | null = null
+    const f = setup({
+      dashboard: async () => {
+        if (gate) {
+          started()
+          await gate
+        }
+        return overdueDashboard()
+      }
+    })
+    await f.service.tick()
+    const before = f.dashboardCalls.count
+
+    gate = new Promise((resolve) => (release = resolve))
+    const running = new Promise<void>((resolve) => (started = resolve))
+    const first = f.service.redraw('h')
+    await running
+    // Asked while the first one reads: it may have read too early, so one more runs.
+    const rest = [f.service.redraw('h'), f.service.redraw('h'), f.service.redraw('h')]
+    gate = null
+    release()
+    await Promise.all([first, ...rest])
+    expect(f.dashboardCalls.count - before).toBe(2)
+  })
+
+  test('a failing redraw is reported and never throws', async () => {
+    at('2026-12-06T06:05:00Z')
+    let fail = false
+    const f = setup({
+      dashboard: async () => {
+        if (fail) throw new Error('db down')
+        return overdueDashboard()
+      }
+    })
+    await f.service.tick()
+    fail = true
+    expect(await f.service.redraw('h')).toBeNull()
+    expect(f.errors).toContain('overdue_digest.redraw_failed')
   })
 })

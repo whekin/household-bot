@@ -147,7 +147,7 @@ describe('buildOverdueDigestMessage', () => {
         'Уже оплатили? Нажмите свою кнопку — платёж запишется.'
       ].join('\n')
     )
-    expect(message.caption).toContain('Алиса — коммуналка за декабрь, 103 ₾')
+    expect(message.caption).toContain('Алиса — Gas за декабрь, 103 ₾')
   })
 
   test('a partly paid bill says what is already paid', () => {
@@ -214,6 +214,63 @@ describe('buildOverdueDigestMessage', () => {
     }
     expect(message.imageView.total).toBe('690.21 ₾')
     expect(message.imageView.members.map((member) => member.name)).toEqual(['Дима', 'Алиса'])
+  })
+
+  test("names the bills from this month's plan a member still pays", () => {
+    const category = (billName: string, memberId: string, remainingMinor: bigint) => ({
+      billName,
+      assignedMemberId: memberId,
+      remainingAmount: gel(remainingMinor)
+    })
+    const digest = buildOverdueDigest(
+      dashboard({
+        utilityBillingPlan: {
+          id: 'plan',
+          memberSummaries: [],
+          categories: [
+            category('Газ', ALISA, 9000n),
+            category('Вода', ALISA, 0n),
+            category(' Свет ', ALISA, 3000n),
+            category('Газ', ALISA, 1000n),
+            category('Интернет', DIMA, 5000n)
+          ]
+        }
+      } as never),
+      day('2026-12-06')
+    )
+    const message = buildOverdueDigestMessage(digest, 'ru')
+
+    // A paid bill is left out; a past month, which the plan no longer covers, stays general.
+    expect(message.caption).toContain('· Газ, Свет за декабрь — 120 ₾')
+    expect(message.caption).toContain('· коммуналка за ноябрь — 116.21 ₾')
+    expect(message.imageView.members[1]!.chips.map((chip) => chip.label)).toEqual([
+      'коммуналка · ноябрь',
+      'Газ, Свет · декабрь'
+    ])
+    // A long list is cut in the picture, never in the words.
+    const long = buildOverdueDigest(
+      dashboard({
+        utilityBillingPlan: {
+          id: 'plan',
+          memberSummaries: [],
+          categories: ['Электричество', 'Вода', 'Интернет', 'Уборка подъезда'].map((name) =>
+            category(name, ALISA, 1000n)
+          )
+        }
+      } as never),
+      day('2026-12-06')
+    )
+    const longMessage = buildOverdueDigestMessage(long, 'ru')
+    expect(longMessage.imageView.members[1]!.chips[1]!.label).toBe(
+      'Электричество, Вода +2 · декабрь'
+    )
+    expect(longMessage.caption).toContain(
+      '· Электричество, Вода, Интернет, Уборка подъезда за декабрь'
+    )
+    // Rent never names a utility bill.
+    expect(message.imageView.members[0]!.chips.map((chip) => chip.label)).toEqual([
+      'аренда · ноябрь'
+    ])
   })
 
   test('escapes names and states months from another year', () => {

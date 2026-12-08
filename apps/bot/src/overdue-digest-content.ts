@@ -25,6 +25,8 @@ export const MAX_BUTTONS = 8
 const MAX_IMAGE_MEMBERS = 8
 const MAX_IMAGE_CHIPS = 6
 const BUTTON_NAME_MAX = 14
+// Longer, and a chip wraps out of its pill in the picture.
+const CHIP_BILLS_MAX = 28
 
 export interface OverduePart {
   memberId: string
@@ -33,6 +35,11 @@ export interface OverduePart {
   period: string
   /** What the paid button records: `suggestedAmount`, net of partial payments. */
   amount: Money
+  /**
+   * The utility bills this member still pays this month ("Газ", "Свет"), from the
+   * month's plan. Empty for rent, and for months the plan no longer shows.
+   */
+  bills: readonly string[]
 }
 
 export interface OverdueDigestMember {
@@ -102,6 +109,7 @@ export function selectOverdueParts(
   today: Temporal.PlainDate
 ): OverduePart[] {
   const parts: OverduePart[] = []
+  const bills = planBillsByMember(dashboard)
   for (const summary of dashboard.paymentPeriods ?? []) {
     for (const kindSummary of summary.kinds) {
       if (
@@ -127,7 +135,11 @@ export function selectOverdueParts(
           displayName: member.displayName,
           kind: kindSummary.kind,
           period: summary.period,
-          amount: member.suggestedAmount
+          amount: member.suggestedAmount,
+          bills:
+            kindSummary.kind === 'utilities' && summary.isCurrentPeriod
+              ? (bills.get(member.memberId) ?? [])
+              : []
         })
       }
     }
@@ -139,6 +151,19 @@ export function selectOverdueParts(
       left.displayName.localeCompare(right.displayName) ||
       left.memberId.localeCompare(right.memberId)
   )
+}
+
+/** The month's plan routes whole bills to members: which ones each still has to pay. */
+function planBillsByMember(dashboard: FinanceDashboard): Map<string, string[]> {
+  const bills = new Map<string, string[]>()
+  for (const category of dashboard.utilityBillingPlan?.categories ?? []) {
+    if (category.remainingAmount.amountMinor <= 0n) continue
+    const names = bills.get(category.assignedMemberId) ?? []
+    const name = category.billName.trim()
+    if (name && !names.includes(name)) names.push(name)
+    bills.set(category.assignedMemberId, names)
+  }
+  return bills
 }
 
 function sumByCurrency(amounts: readonly Money[]): Money[] {
@@ -212,6 +237,17 @@ function monthLabel(period: string, localDate: string, locale: BotLocale): strin
   return period.slice(0, 4) === localDate.slice(0, 4) ? month : `${month} ${period.slice(0, 4)}`
 }
 
+/** "Электричество, Вода +2": as many bill names as fit a chip, then how many more. */
+function chipBills(bills: readonly string[]): string {
+  let shown = bills[0] ?? ''
+  let count = 1
+  while (count < bills.length && `${shown}, ${bills[count]}`.length <= CHIP_BILLS_MAX) {
+    shown = `${shown}, ${bills[count]}`
+    count += 1
+  }
+  return count < bills.length ? `${shown} +${bills.length - count}` : shown
+}
+
 function shortName(name: string): string {
   return name.length > BUTTON_NAME_MAX ? `${name.slice(0, BUTTON_NAME_MAX - 1)}…` : name
 }
@@ -251,7 +287,7 @@ export function buildOverdueDigestMessage(
 ): OverdueDigestMessage {
   const t = overdueDigestCopy[locale]
   const label = (part: OverduePart) =>
-    t.partLabel(part.kind, monthLabel(part.period, digest.localDate, locale))
+    t.partLabel(part.kind, monthLabel(part.period, digest.localDate, locale), part.bills)
   const date = formatDayDisplay(digest.localDate, locale)
 
   const fullBlock = (member: OverdueDigestMember): string => {
@@ -323,7 +359,7 @@ export function buildOverdueDigestMessage(
       total: totalsText(member.totals, locale),
       chips: member.parts.slice(0, MAX_IMAGE_CHIPS).map((part) => ({
         kind: part.kind,
-        label: `${t.imageKind(part.kind)} · ${monthLabel(part.period, digest.localDate, locale)}`,
+        label: `${part.bills.length > 0 ? chipBills(part.bills) : t.imageKind(part.kind)} · ${monthLabel(part.period, digest.localDate, locale)}`,
         amount: money(part.amount, locale)
       })),
       moreChips: Math.max(0, member.parts.length - MAX_IMAGE_CHIPS),

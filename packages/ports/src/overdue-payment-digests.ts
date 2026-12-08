@@ -27,10 +27,13 @@ export interface OverduePaymentDigestRepository {
     telegramMessageId: string
     sentAt: Instant
   }): Promise<void>
-  /** Earlier digests whose message is still in the chat, oldest first. */
-  listDigestsToClear(input: {
+  /**
+   * Sent digests whose message is still in the chat, oldest first; with
+   * `beforeLocalDate`, only the ones from earlier days.
+   */
+  listDigestsInChat(input: {
     householdId: string
-    beforeLocalDate: string
+    beforeLocalDate?: string
   }): Promise<OverduePaymentDigestRecord[]>
   markDigestCleared(input: {
     householdId: string
