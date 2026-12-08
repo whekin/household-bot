@@ -2,7 +2,9 @@
 
 ## Status
 
-Accepted
+Accepted; partly superseded. Production now runs on Coolify (Docker Compose) with
+Postgres on the same host and a self-hosted scheduler; the mini app is React (see
+AGENTS.md). Cloud Run, Cloud Scheduler and the AWS path were removed on 2026-12-09.
 
 Decision Date: 2026-03-05
 Owners: Stanislav Kalishin

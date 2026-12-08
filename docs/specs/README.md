@@ -82,7 +82,7 @@ Short description of the feature and user value.
 - Tests for new behavior are included and passing.
 - Lint and typecheck pass in CI.
 - Docs/ADR updates included if behavior or architecture changed.
-- No TODOs without a linked follow-up spec, OMX goal, or explicit user-approved follow-up.
+- No TODOs without a linked follow-up spec or explicit user-approved follow-up.
 
 ## Boundary Rules (Hexagonal)
 

@@ -7,11 +7,8 @@ export const SCHEDULED_DISPATCH_KINDS = [
   'rent_due'
 ] as const
 export const SCHEDULED_DISPATCH_STATUSES = ['scheduled', 'sent', 'cancelled'] as const
-export const SCHEDULED_DISPATCH_PROVIDERS = [
-  'gcp-cloud-tasks',
-  'aws-eventbridge',
-  'self-hosted'
-] as const
+// Rows from before the move to Coolify may still say 'gcp-cloud-tasks'; all are sent.
+export const SCHEDULED_DISPATCH_PROVIDERS = ['self-hosted'] as const
 
 export type ScheduledDispatchKind = (typeof SCHEDULED_DISPATCH_KINDS)[number]
 export type ScheduledDispatchStatus = (typeof SCHEDULED_DISPATCH_STATUSES)[number]

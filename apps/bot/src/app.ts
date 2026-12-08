@@ -793,7 +793,7 @@ export async function createBotRuntimeApp(): Promise<BotRuntimeApp> {
         event: 'runtime.feature_disabled',
         feature: 'scheduled-dispatch'
       },
-      'Scheduled dispatch is disabled. Configure DATABASE_URL and SCHEDULED_DISPATCH_PROVIDER to enable reminder delivery.'
+      'Scheduled dispatch is disabled. Configure DATABASE_URL and SCHEDULER_SHARED_SECRET to enable reminder delivery.'
     )
   }
 
@@ -1405,50 +1405,22 @@ export async function createBotRuntimeApp(): Promise<BotRuntimeApp> {
         ? {
             pathPrefix: '/jobs',
             authorize: createSchedulerRequestAuthorizer({
-              sharedSecret: runtime.schedulerSharedSecret,
-              oidcAllowedEmails: runtime.schedulerOidcAllowedEmails
+              sharedSecret: runtime.schedulerSharedSecret
             }).authorize,
             handler: async (request, jobPath) => {
               if (jobPath === 'dispatch-due') {
                 await runBackgroundTick()
-                return scheduledDispatchHandler
-                  ? scheduledDispatchHandler.handleDueDispatches(request)
-                  : new Response('Not Found', { status: 404 })
+                return scheduledDispatchHandler.handleDueDispatches(request)
               }
 
               if (jobPath.startsWith('dispatch/')) {
-                return scheduledDispatchHandler
-                  ? scheduledDispatchHandler.handle(request, jobPath.slice('dispatch/'.length))
-                  : new Response('Not Found', { status: 404 })
+                return scheduledDispatchHandler.handle(request, jobPath.slice('dispatch/'.length))
               }
 
               return new Response('Not Found', { status: 404 })
             }
           }
-        : scheduledDispatchHandler
-          ? {
-              pathPrefix: '/jobs',
-              authorize: createSchedulerRequestAuthorizer({
-                oidcAllowedEmails: runtime.schedulerOidcAllowedEmails
-              }).authorize,
-              handler: async (request, jobPath) => {
-                if (jobPath === 'dispatch-due') {
-                  await runBackgroundTick()
-                  return scheduledDispatchHandler
-                    ? scheduledDispatchHandler.handleDueDispatches(request)
-                    : new Response('Not Found', { status: 404 })
-                }
-
-                if (jobPath.startsWith('dispatch/')) {
-                  return scheduledDispatchHandler
-                    ? scheduledDispatchHandler.handle(request, jobPath.slice('dispatch/'.length))
-                    : new Response('Not Found', { status: 404 })
-                }
-
-                return new Response('Not Found', { status: 404 })
-              }
-            }
-          : undefined
+        : undefined
   })
 
   if (scheduledDispatchService) {
@@ -1460,10 +1432,9 @@ export async function createBotRuntimeApp(): Promise<BotRuntimeApp> {
     })
   }
 
-  // The self-hosted provider has no external scheduler, so poll for due
-  // dispatches in-process. gcp/aws are driven by their own scheduler calling
-  // /jobs/dispatch-due, so we must not double-poll there.
-  if (scheduledDispatchHandler && runtime.scheduledDispatch?.provider === 'self-hosted') {
+  // Poll for due dispatches in-process too: delivery is claimed per dispatch, so this
+  // and the scheduler service calling /jobs/dispatch-due never send one twice.
+  if (scheduledDispatchHandler) {
     const schedulerLogger = getLogger('scheduler')
     const intervalMs = runtime.schedulerPollIntervalMs
     let pollTimer: ReturnType<typeof setTimeout> | undefined
@@ -1506,7 +1477,7 @@ export async function createBotRuntimeApp(): Promise<BotRuntimeApp> {
 
   // Without a scheduler (local development) nothing else drives the background tick,
   // and chores would never be posted.
-  if (choreRuntime && !runtime.scheduledDispatch) {
+  if (choreRuntime && !runtime.scheduledDispatchEnabled) {
     let stopped = false
     let timer: ReturnType<typeof setTimeout>
     const tick = async () => {

@@ -29,13 +29,13 @@ function instrumented<C extends RepositoryClient<object>>(
 }
 
 export function createBotRepositoryClients(
-  runtime: Pick<BotRuntimeConfig, 'databaseUrl' | 'scheduledDispatch'>
+  runtime: Pick<BotRuntimeConfig, 'databaseUrl' | 'scheduledDispatchEnabled'>
 ) {
   const householdConfiguration = runtime.databaseUrl
     ? instrumented('householdConfig', createDbHouseholdConfigurationRepository(runtime.databaseUrl))
     : null
   const scheduledDispatch =
-    runtime.databaseUrl && runtime.scheduledDispatch
+    runtime.databaseUrl && runtime.scheduledDispatchEnabled
       ? instrumented('scheduledDispatch', createDbScheduledDispatchRepository(runtime.databaseUrl))
       : null
   const telegramPendingAction = runtime.databaseUrl

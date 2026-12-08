@@ -10,7 +10,7 @@ This is not a toy Telegram bot repo with a thin webhook and some string parsing.
 
 - deterministic money-safe settlement logic with integer minor-unit math
 - a hexagonal TypeScript monorepo with explicit domain / application / ports / adapter boundaries
-- real operational concerns: idempotency, onboarding flows, localized UX, bot topic setup, reminder scheduling, Terraform-managed infrastructure
+- real operational concerns: idempotency, onboarding flows, localized UX, bot topic setup, reminder scheduling, a self-hosted deploy
 - a tool-calling household agent (`gpt-6.1-terra`) with a wake gate and confirmation-backed writes
 - a product that mixes structured command flows with LLM-assisted parsing while keeping writes deterministic
 
@@ -26,7 +26,6 @@ Implemented today:
 - deterministic household accounting for rent, utilities, purchases, payments, lifecycle status, and days-present handling
 - mini app authentication, member/admin controls, ledger view, balance dashboard, and household settings
 - production deployment on Coolify with a private PostgreSQL 17 database, bot, mini app, and scheduler
-- GCP deployment baseline with Cloud Run, Cloud Scheduler, Secret Manager, Artifact Registry, and Terraform-managed alerting
 
 Still evolving:
 
@@ -62,7 +61,7 @@ Core invariants:
 - grammY for Telegram bot delivery
 - React + Vite + Tailwind CSS for the mini app
 - Drizzle for schema and persistence layer
-- Terraform for GCP infrastructure
+- Docker Compose on Coolify for production
 - Oxlint + Oxfmt + Lefthook for local quality gates
 
 ## Monorepo Layout
@@ -121,13 +120,6 @@ bun run db:migrate
 bun run db:seed
 ```
 
-Infrastructure validation:
-
-```bash
-bun run infra:fmt:check
-bun run infra:validate
-```
-
 Container smoke flow:
 
 ```bash
@@ -139,9 +131,9 @@ For a fuller setup walkthrough, see the [development setup runbook](docs/runbook
 
 ## Development Workflow
 
-Day-to-day implementation is tracked with OMX goals/plans. Use repo specs in `docs/specs/` for
-durable feature context when a change needs a written contract, and keep OMX state/checkpoints
-current while working.
+Use repo specs in `docs/specs/` for durable feature context when a change needs a written
+contract. Production deploys from `main` through Coolify; see the
+[Coolify runbook](docs/runbooks/coolify-compose-deploy.md).
 
 ## Engineering Notes
 
@@ -151,7 +143,7 @@ Some product choices here are intentional:
 - The bot uses a wake gate and tool-calling household agent so casual chatter stays quiet while finance actions remain explicit and confirmation-backed.
 - Topic-specific ingestion stays separate from the general assistant so finance actions do not degrade into vague chat behavior.
 - Telegram UX is treated as a real product surface: onboarding, confirmation buttons, topic setup, tagged replies, and localization are part of the design, not afterthoughts.
-- Infra is versioned alongside the app so deployability, alerts, and runtime configuration are reviewable in the same repo.
+- The production Compose file is versioned alongside the app, so runtime configuration is reviewable in the same repo.
 
 ## Read More
 

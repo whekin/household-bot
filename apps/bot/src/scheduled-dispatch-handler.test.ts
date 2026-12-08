@@ -29,7 +29,7 @@ function scheduledDispatch(
     dueAt: input.dueAt ?? Temporal.Now.instant().subtract({ minutes: 1 }),
     timezone: input.timezone ?? 'Asia/Tbilisi',
     status: input.status ?? 'scheduled',
-    provider: input.provider ?? 'gcp-cloud-tasks',
+    provider: input.provider ?? 'self-hosted',
     providerDispatchId: input.providerDispatchId ?? 'provider-1',
     adHocNotificationId: input.adHocNotificationId ?? null,
     period: input.period ?? null,

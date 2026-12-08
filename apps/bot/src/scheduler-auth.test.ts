@@ -1,75 +1,28 @@
 import { describe, expect, test } from 'bun:test'
 
-import { createSchedulerRequestAuthorizer, type IdTokenVerifier } from './scheduler-auth'
+import { createSchedulerRequestAuthorizer } from './scheduler-auth'
+
+const request = (headers: Record<string, string>) =>
+  new Request('http://localhost/jobs/dispatch/test-dispatch', { headers })
 
 describe('createSchedulerRequestAuthorizer', () => {
-  test('accepts matching shared secret header', async () => {
-    const authorizer = createSchedulerRequestAuthorizer({
-      sharedSecret: 'secret'
-    })
+  const authorizer = createSchedulerRequestAuthorizer({ sharedSecret: 'secret' })
 
-    const authorized = await authorizer.authorize(
-      new Request('http://localhost/jobs/dispatch/test-dispatch', {
-        headers: {
-          'x-household-scheduler-secret': 'secret'
-        }
-      })
+  test('accepts the shared secret in its header or as a bearer token', async () => {
+    expect(await authorizer.authorize(request({ 'x-household-scheduler-secret': 'secret' }))).toBe(
+      true
     )
-
-    expect(authorized).toBe(true)
+    expect(await authorizer.authorize(request({ authorization: 'Bearer secret' }))).toBe(true)
   })
 
-  test('accepts verified oidc token from an allowed service account', async () => {
-    const verifier: IdTokenVerifier = {
-      verifyIdToken: async () => ({
-        getPayload: () => ({
-          email: 'dev-scheduler@example.iam.gserviceaccount.com',
-          email_verified: true
-        })
-      })
-    }
-
-    const authorizer = createSchedulerRequestAuthorizer({
-      oidcAudience: 'https://household-dev-bot-api.run.app',
-      oidcAllowedEmails: ['dev-scheduler@example.iam.gserviceaccount.com'],
-      verifier
-    })
-
-    const authorized = await authorizer.authorize(
-      new Request('http://localhost/jobs/dispatch/test-dispatch', {
-        headers: {
-          authorization: 'Bearer signed-id-token'
-        }
-      })
-    )
-
-    expect(authorized).toBe(true)
-  })
-
-  test('rejects oidc token from an unexpected service account', async () => {
-    const verifier: IdTokenVerifier = {
-      verifyIdToken: async () => ({
-        getPayload: () => ({
-          email: 'someone-else@example.iam.gserviceaccount.com',
-          email_verified: true
-        })
-      })
-    }
-
-    const authorizer = createSchedulerRequestAuthorizer({
-      oidcAudience: 'https://household-dev-bot-api.run.app',
-      oidcAllowedEmails: ['dev-scheduler@example.iam.gserviceaccount.com'],
-      verifier
-    })
-
-    const authorized = await authorizer.authorize(
-      new Request('http://localhost/jobs/dispatch/test-dispatch', {
-        headers: {
-          authorization: 'Bearer signed-id-token'
-        }
-      })
-    )
-
-    expect(authorized).toBe(false)
+  test('rejects anything else', async () => {
+    expect(await authorizer.authorize(request({}))).toBe(false)
+    expect(await authorizer.authorize(request({ authorization: 'Bearer nope' }))).toBe(false)
+    expect(await authorizer.authorize(request({ 'x-household-scheduler-secret': '' }))).toBe(false)
+    expect(
+      await createSchedulerRequestAuthorizer({ sharedSecret: ' ' }).authorize(
+        request({ 'x-household-scheduler-secret': ' ' })
+      )
+    ).toBe(false)
   })
 })

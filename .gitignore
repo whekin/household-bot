@@ -33,29 +33,9 @@ report.[0-9]*.[0-9]*.[0-9]*.[0-9]*.json
 # Finder (MacOS) folder config
 .DS_Store
 
-# terraform env files
-*.tfvars
-*.tfvars.json
-!infra/terraform/terraform.tfvars.example
-
-# pulumi state
-infra/pulumi/aws/.pulumi
-
-# omx runtime state
-.omx
-
-# Oh My OpenAgent local runtime state
-.sisyphus/
-.sysphus/
-.omo/
-.opencode/
-
 # Codex local runtime config
 .codex
 .mcp.json
-
-# kiro specs and config
-.kiro
 
 # local database dumps (never commit household data)
 tmp/

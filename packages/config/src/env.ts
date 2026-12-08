@@ -26,10 +26,6 @@ const server = {
     .string()
     .optional()
     .transform((value) => parseOptionalCsv(value)),
-  SCHEDULER_OIDC_ALLOWED_EMAILS: z
-    .string()
-    .optional()
-    .transform((value) => parseOptionalCsv(value)),
   OPENAI_API_KEY: z.string().min(1).optional(),
   ASSISTANT_MODEL: z.string().min(1).default('gpt-6.1-terra'),
   ASSISTANT_TIMEOUT_MS: z.coerce.number().int().positive().default(20000),

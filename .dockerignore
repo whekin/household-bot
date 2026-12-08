@@ -1,13 +1,9 @@
 .git
 .github
-.linear
 .codex
-.omx
 node_modules
 **/node_modules
 **/dist
-infra/terraform/.terraform
-infra/terraform/.terraform.lock.hcl
 .env
 .env.*
 !.env.example

@@ -13,29 +13,10 @@ export interface BotRuntimeConfig {
   schedulerSharedSecret?: string
   // Telegram user who gets a DM for every error the bot logs (the operator).
   opsAlertTelegramUserId?: string
-  schedulerOidcAllowedEmails: readonly string[]
-  // In-process poll cadence for the self-hosted provider (which has no external
-  // scheduler). Ignored for gcp/aws, where an external scheduler drives delivery.
+  // Reminders and other scheduled messages: on with a database and the shared secret
+  // the scheduler service calls /jobs with. The bot also polls for due ones itself.
+  scheduledDispatchEnabled: boolean
   schedulerPollIntervalMs: number
-  scheduledDispatch?:
-    | {
-        provider: 'gcp-cloud-tasks'
-        publicBaseUrl: string
-        projectId: string
-        location: string
-        queue: string
-      }
-    | {
-        provider: 'aws-eventbridge'
-        region: string
-        targetLambdaArn: string
-        roleArn: string
-        groupName: string
-      }
-    | {
-        provider: 'self-hosted'
-      }
-    | undefined
   openaiApiKey?: string
   assistantModel: string
   assistantTimeoutMs: number
@@ -105,62 +86,6 @@ function parseOptionalCsv(value: string | undefined): readonly string[] {
     .filter(Boolean)
 }
 
-function parseScheduledDispatchConfig(
-  env: NodeJS.ProcessEnv
-): BotRuntimeConfig['scheduledDispatch'] {
-  const provider = parseOptionalValue(env.SCHEDULED_DISPATCH_PROVIDER)
-  if (!provider) {
-    return undefined
-  }
-
-  if (provider === 'gcp-cloud-tasks') {
-    const publicBaseUrl = parseOptionalValue(env.SCHEDULED_DISPATCH_PUBLIC_BASE_URL)
-    const projectId = parseOptionalValue(env.GCP_SCHEDULED_DISPATCH_PROJECT_ID)
-    const location = parseOptionalValue(env.GCP_SCHEDULED_DISPATCH_LOCATION)
-    const queue = parseOptionalValue(env.GCP_SCHEDULED_DISPATCH_QUEUE)
-    if (!publicBaseUrl || !projectId || !location || !queue) {
-      throw new Error(
-        'GCP scheduled dispatch requires SCHEDULED_DISPATCH_PUBLIC_BASE_URL, GCP_SCHEDULED_DISPATCH_PROJECT_ID, GCP_SCHEDULED_DISPATCH_LOCATION, and GCP_SCHEDULED_DISPATCH_QUEUE'
-      )
-    }
-
-    return {
-      provider,
-      publicBaseUrl,
-      projectId,
-      location,
-      queue
-    }
-  }
-
-  if (provider === 'aws-eventbridge') {
-    const region = parseOptionalValue(env.AWS_SCHEDULED_DISPATCH_REGION)
-    const targetLambdaArn = parseOptionalValue(env.AWS_SCHEDULED_DISPATCH_TARGET_LAMBDA_ARN)
-    const roleArn = parseOptionalValue(env.AWS_SCHEDULED_DISPATCH_ROLE_ARN)
-    if (!region || !targetLambdaArn || !roleArn) {
-      throw new Error(
-        'AWS scheduled dispatch requires AWS_SCHEDULED_DISPATCH_REGION, AWS_SCHEDULED_DISPATCH_TARGET_LAMBDA_ARN, and AWS_SCHEDULED_DISPATCH_ROLE_ARN'
-      )
-    }
-
-    return {
-      provider,
-      region,
-      targetLambdaArn,
-      roleArn,
-      groupName: parseOptionalValue(env.AWS_SCHEDULED_DISPATCH_GROUP_NAME) ?? 'default'
-    }
-  }
-
-  if (provider === 'self-hosted') {
-    return {
-      provider
-    }
-  }
-
-  throw new Error(`Invalid SCHEDULED_DISPATCH_PROVIDER value: ${provider}`)
-}
-
 function parsePositiveInteger(raw: string | undefined, fallback: number, key: string): number {
   if (raw === undefined) {
     return fallback
@@ -178,10 +103,8 @@ export function getBotRuntimeConfig(env: NodeJS.ProcessEnv = process.env): BotRu
   const databaseUrl = parseOptionalValue(env.DATABASE_URL)
   const schedulerSharedSecret = parseOptionalValue(env.SCHEDULER_SHARED_SECRET)
   const opsAlertTelegramUserId = parseOptionalValue(env.OPS_ALERT_TELEGRAM_USER_ID)
-  const schedulerOidcAllowedEmails = parseOptionalCsv(env.SCHEDULER_OIDC_ALLOWED_EMAILS)
   const miniAppAllowedOrigins = parseOptionalCsv(env.MINI_APP_ALLOWED_ORIGINS)
   const miniAppUrl = parseOptionalValue(env.MINI_APP_URL)
-  const scheduledDispatch = parseScheduledDispatchConfig(env)
 
   const financeCommandsEnabled = databaseUrl !== undefined
   const anonymousFeedbackEnabled = databaseUrl !== undefined
@@ -199,7 +122,7 @@ export function getBotRuntimeConfig(env: NodeJS.ProcessEnv = process.env): BotRu
     assistantEnabled,
     miniAppAllowedOrigins,
     miniAppAuthEnabled,
-    schedulerOidcAllowedEmails,
+    scheduledDispatchEnabled: databaseUrl !== undefined && schedulerSharedSecret !== undefined,
     schedulerPollIntervalMs: parsePositiveInteger(
       env.SCHEDULER_POLL_INTERVAL_MS,
       60_000,
@@ -246,19 +169,6 @@ export function getBotRuntimeConfig(env: NodeJS.ProcessEnv = process.env): BotRu
   }
   if (opsAlertTelegramUserId !== undefined) {
     runtime.opsAlertTelegramUserId = opsAlertTelegramUserId
-  }
-  if (scheduledDispatch !== undefined) {
-    if (
-      (scheduledDispatch.provider === 'self-hosted' ||
-        scheduledDispatch.provider === 'gcp-cloud-tasks') &&
-      schedulerSharedSecret === undefined
-    ) {
-      throw new Error(
-        `${scheduledDispatch.provider} scheduled dispatch requires SCHEDULER_SHARED_SECRET`
-      )
-    }
-
-    runtime.scheduledDispatch = scheduledDispatch
   }
   if (miniAppUrl !== undefined) {
     runtime.miniAppUrl = miniAppUrl

@@ -165,7 +165,7 @@ function createSchedulerStub(): ScheduledDispatchScheduler & {
   let nextId = 1
 
   return {
-    provider: 'gcp-cloud-tasks',
+    provider: 'self-hosted',
     scheduled: [],
     cancelled: [],
     async scheduleOneShotDispatch(input) {

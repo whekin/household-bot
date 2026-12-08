@@ -88,7 +88,7 @@ Goal: automate key payment reminders.
 
 Deliverables:
 
-- Cloud Scheduler jobs.
+- Scheduled reminder delivery (now the self-hosted scheduler).
 - Reminder handlers that evaluate per-household utility and rent reminder dates.
 - Dedicated topic posting for reminders.
 

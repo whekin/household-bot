@@ -126,16 +126,6 @@ TELEGRAM_WEBHOOK_PATH=/webhook/telegram
 DB_SCHEMA=public
 ```
 
-## Cloud compatibility rule
-
-Keep these intact in the app/config layer even if Coolify becomes the main path:
-
-- Cloud Run compatibility
-- AWS compatibility
-- existing cloud-specific scheduler env vars/adapters
-
-The deployment target changes; the app should not become Coolify-only.
-
 ## Recommended rollout
 
 1. Create a Coolify Application from this Git repository.
@@ -176,8 +166,8 @@ application page.
 
 There is no CD workflow. One used to call Coolify's deploy webhook from GitHub Actions, but the
 webhook stopped resolving and every run failed for weeks while Coolify kept deploying on its own, so
-the workflow was removed rather than repaired. Former cloud deployment workflows stay archived under
-`docs/archive/github-workflows/` in case GCP or AWS deployment needs to be restored later.
+the workflow was removed rather than repaired. The former GCP and AWS deployment paths were removed
+on 2026-12-09; they live in git history before that date.
 
 If a GitHub-triggered deploy is ever wanted again, it needs a fresh resource webhook URL and an API
 token with deploy permission — the old `COOLIFY_WEBHOOK` and `COOLIFY_TOKEN` secrets on the
@@ -187,6 +177,4 @@ token with deploy permission — the old `COOLIFY_WEBHOOK` and `COOLIFY_TOKEN` s
 
 Possible future upgrades:
 
-- add Codex/CodeRabbit review automation around PRs
 - move migrations to a dedicated release/predeploy step
-- codify Coolify resources with Terraform/Pulumi later if that still feels worth it

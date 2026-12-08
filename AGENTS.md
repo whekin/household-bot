@@ -54,15 +54,12 @@ Boundary rules:
 
 ## Workflow
 
-- Work from OMX goals/plans and linked specs in `docs/specs/`
-- Keep the corresponding OMX state/plan/checkpoint in sync while working
-- One OMX goal or implementation thread at a time, small commits
-- Before implementation: re-check the active OMX goal/spec and assumptions
+- Work from the linked spec in `docs/specs/` when a change has one
+- One implementation thread at a time, small commits
+- Before implementation: re-check the spec and assumptions
 - Do not commit without explicit user approval
 - Use pre-commit and pre-push hooks as the default validation path
 - Run manual checks selectively for targeted validation or when hooks do not cover the relevant risk
-- After push: record branch/commit and validation status in OMX state/notepad or the relevant PR
-- After merge to `main`: mark the OMX goal complete unless the user says otherwise
 - Treat removal of fresh legacy code and config as normal pre-1.0 cleanup, not as a risky exception
 - Before merge, review the change with the sol loop (`review-loop` skill), not `codex review`
 
@@ -95,7 +92,6 @@ Required before PR/merge:
 
 - CI workflow runs parallel quality jobs on push/PR to `main`
 - Coolify auto-deploys the production Compose app from `main`; there is no active CD workflow
-- The former GCP deployment remains available in the repository as a separate infrastructure path
 
 ## Docs as source of truth
 
