@@ -42,11 +42,20 @@ import {
 import {
   assessWake,
   isRecentBotConversationFollowUp,
+  mentionsBotName,
   type WakeClassifier,
   type WakeGateTopicRole
 } from './wake-gate'
 
 const AGENT_HISTORY_LIMIT = 12
+
+/** The model's answer when a message needs nothing from it; never posted. */
+const AGENT_SILENT_REPLY = '<silent>'
+
+/** What to post for the model's text: nothing when it chose silence. */
+export function agentReplyText(text: string | null): string | null {
+  return text === null || text.trim() === AGENT_SILENT_REPLY ? null : text
+}
 
 const AGENT_SYSTEM_PROMPT = [
   'You are Kojori (Кожур), the assistant of one shared household on Telegram (group topics and private chats).',
@@ -62,6 +71,7 @@ const AGENT_SYSTEM_PROMPT = [
   '',
   'Behavior:',
   '- Reply in the language of the user message (household members mostly speak Russian).',
+  `- Answer only when it helps. A message that needs nothing from you gets no reply, even when it replies to your message: a rhetorical question or sigh ("ну и когда это кончится)", "эх, опять платить"), a remark or nudge meant for the others, banter between members. Then output exactly ${AGENT_SILENT_REPLY} and nothing else. A remark said to you on purpose ("а ты прикольный))") still gets a short reply.`,
   '- Be brief: one to three short sentences. No follow-up questions after finishing a task. No bullet lists unless asked.',
   '- Do not volunteer capability disclaimers such as "I cannot confirm that" when nobody asked you to perform the action. Lead with the verified fact. If the user asks about a human agreement, naturally point to the named person: «Стас: аренда $800 за июль записана, обычная сумма осталась $700. Про договорённость с хозяином лучше спросить у Стаса».',
   '- Prefer a useful next owner over self-limitation: say "an admin can change that in Billing" or "ask Stas about the agreement" instead of centering the reply on what you cannot do.',
@@ -80,6 +90,9 @@ const AGENT_SYSTEM_PROMPT = [
   '- For non-financial household questions (Wi-Fi, door codes, trash days, landlord, appliances, house rules), call get_household_facts and answer only from it. Never guess such an answer. If the fact is missing, say so and offer to remember it.',
   '- When a member tells you to remember or correct such a detail, use set_household_fact; use delete_household_fact when they ask you to forget one. Both only post a confirmation card.',
   '- Plans, intentions, and future talk ("надо оплатить", "завтра закину") are NOT completed facts: do not post cards for them; reply briefly only if addressed.',
+  `- A nudge to pay said to one named member and not to you ("Саша, желательно сегодня погасить"; see Addressing) is between them: call no tools, post nothing about anyone's debts, and output ${AGENT_SILENT_REPLY}. A report that someone paid or bought something is not a nudge. This comes before the next rule.`,
+  `- In the payments topic, a member urging the others to pay ("желательно сегодня погасить", "давайте закроем") is not a payment report and not a question about their own payment. Said to the whole chat, it is for the others: output ${AGENT_SILENT_REPLY}. Answer only when it is said to you (see Addressing) and the facts add something the chat does not show yet, or when they ask you ("кто ещё не скинул?"). Then call get_bill_status and back them up: whether the due date passed and how many days ago (or when it is), then who still owes what. Talk about the bill the conversation is about; if it does not say and several are unpaid, cover each in a few words. Name the people, never the sender if they owe nothing. Never ask the sender what they paid. A friendly nudge or a light joke fits; never shame anyone.`,
+  '- Never say anything about rent or utility deadlines, lateness, or who owes what without get_bill_status in this turn: earlier chat messages and cards can be stale.',
   '- Rent is billed in its source currency; the settlement-currency figure is only fixed on the rent reminder day (get_bill_status reports fxRateStatus). While provisional, quote per-member rent in the source currency (e.g. "175 USD") and give the settlement amount only as approximate.',
   '- When asked whether a rent change was applied or what rent is configured for a period, always call get_rent_settings. Never use the household default as the effective current-period amount.',
   '- Confirmation cards explicitly ask people to confirm or cancel and are pending. Notification lines such as "🏠 Стас: аренда теперь 1 820 ₾ с ноября", "🏠 Ион: аренда за октябрь оплачена" or "🛒 Ион: Масло · 6 ₾" describe changes that were already saved; verify the exact period with get_rent_settings when asked. The name before the colon is whose payment or purchase it is; "✍️ Стас" at the end names who recorded it. Treat the recorder (✍️), or the name before the colon when there is no ✍️, as the owner of any unresolved real-world agreement.',
@@ -88,7 +101,7 @@ const AGENT_SYSTEM_PROMPT = [
   "- When a payment names a utility bill, preserve that bill via utility_bill_id in propose_payment. Explain remaining amounts as additional to amounts already recorded. A rounding adjustment is a separate small correction, never the member's reported transfer. If someone says an old payment was already made, inspect existing records and clarify whether this is another transfer before proposing it again.",
   '- To edit or delete saved records, find the exact record via list_ledger first.',
   '- When a member asks for a reminder/notification in the reminders topic, use propose_notification with the date computed from the current local time. If they change their mind before confirming, call it again with the corrected values.',
-  '- If a request is ambiguous (which member, which payment), ask one short question instead of guessing.'
+  '- If a request to record or change something is ambiguous (which member, which payment), ask one short question instead of guessing.'
 ].join('\n')
 
 export interface HouseholdAgentOptions {
@@ -138,6 +151,30 @@ function formatRetryDelay(locale: BotLocale, retryAfterMs: number): string {
   )
 
   return t.retryIn(parts.join(' '))
+}
+
+/**
+ * Whether a group message was said to the agent, from what Telegram shows and the text
+ * itself, whatever woke it: a pending card or a purchase can wake it for a message that
+ * also names it.
+ */
+export function addressingLine(input: {
+  reason: string
+  tagged: boolean
+  repliesToBot: boolean
+  namesBot: boolean
+}): string | null {
+  if (input.reason === 'private_chat') return null
+  if (input.tagged) return 'Addressing: the sender tagged you, so the message is said to you.'
+  if (input.repliesToBot)
+    return 'Addressing: the message replies to your own message, so it is said to you.'
+  if (input.reason === 'addressed')
+    return 'Addressing: the message calls you by name, so it is said to you.'
+  if (input.namesBot)
+    return 'Addressing: nobody tagged or replied to you, but the text mentions a bot; judge from it whether it is said to you or only about you, and treat a message said to a named member as theirs.'
+  if (input.reason === 'conversation_followup')
+    return 'Addressing: the sender is following up their recent exchange with you.'
+  return `Addressing: nobody tagged, replied to, or named you; you were woken because the message may be a payment, purchase, reminder or an answer to a pending confirmation. If it is none of these, output ${AGENT_SILENT_REPLY}.`
 }
 
 function toAgentTopicRole(role: string): WakeGateTopicRole {
@@ -566,7 +603,15 @@ export function registerHouseholdAgent(bot: Bot, options: HouseholdAgentOptions)
         record.attachmentCount > 0
           ? 'The message carries a photo or document you cannot see (usually a receipt).'
           : null,
-        replyToText ? `The user's message replies to: ${replyToText}` : null
+        addressingLine({
+          reason: wake.reason,
+          tagged: stripExplicitBotMention(ctx) !== null,
+          repliesToBot: isReplyToCurrentBotMessage(ctx),
+          namesBot: mentionsBotName(record.rawText, ctx.me?.username ?? null)
+        }),
+        replyToText
+          ? `The user's message replies to ${isReplyToCurrentBotMessage(ctx) ? 'your message' : "a member's message"}: ${replyToText}`
+          : null
       ]
         .filter(Boolean)
         .join('\n\n')
@@ -630,6 +675,8 @@ export function registerHouseholdAgent(bot: Bot, options: HouseholdAgentOptions)
           ...(options.logger ? { logger: options.logger } : {})
         })
 
+        const replyText = agentReplyText(session.text)
+
         options.usageTracker?.record({
           householdId: target.householdId,
           telegramUserId: record.senderTelegramUserId,
@@ -642,14 +689,15 @@ export function registerHouseholdAgent(bot: Bot, options: HouseholdAgentOptions)
             event: 'agent.reply',
             cardPosted: session.cardPosted,
             toolCallCount: session.toolCallCount,
-            hasText: session.text !== null,
+            hasText: replyText !== null,
+            silent: session.text !== null && replyText === null,
             totalTokens: session.usage.totalTokens
           },
           'Agent session finished'
         )
 
-        if (!session.cardPosted && session.text) {
-          const reply = await ctx.reply(session.text, {
+        if (!session.cardPosted && replyText) {
+          const reply = await ctx.reply(replyText, {
             reply_parameters: { message_id: Number(record.messageId) }
           })
           await persistTopicHistoryMessage({
@@ -662,11 +710,11 @@ export function registerHouseholdAgent(bot: Bot, options: HouseholdAgentOptions)
             senderTelegramUserId: ctx.me?.id?.toString() ?? null,
             senderDisplayName: null,
             isBot: true,
-            rawText: session.text,
+            rawText: replyText,
             messageSentAt: telegramMessageSentAtFromMessage(reply)
           })
           options.memoryStore?.appendTurn(memoryKey, { role: 'user', text: record.rawText })
-          options.memoryStore?.appendTurn(memoryKey, { role: 'assistant', text: session.text })
+          options.memoryStore?.appendTurn(memoryKey, { role: 'assistant', text: replyText })
         }
       } finally {
         typing.stop()

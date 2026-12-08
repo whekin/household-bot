@@ -13,6 +13,7 @@ import {
   householdFactKey,
   normalizeHouseholdFact,
   nowInstant,
+  Temporal,
   type Instant
 } from '@household/domain'
 import type { Context } from 'grammy'
@@ -303,11 +304,16 @@ async function getBillStatus(
                 paymentKindDueDate(period.period, kind.kind, settings)
           const overdue =
             kind.totalRemaining.amountMinor > 0n && dueDate !== null && dueDate < today
+          const daysOverdue =
+            overdue && dueDate !== null
+              ? Temporal.PlainDate.from(dueDate).until(Temporal.PlainDate.from(today)).days
+              : 0
 
           return {
             kind: kind.kind,
             dueDate,
             overdue,
+            daysOverdue,
             due: formatMoney(kind.totalDue),
             paid: formatMoney(kind.totalPaid),
             remaining: formatMoney(kind.totalRemaining),

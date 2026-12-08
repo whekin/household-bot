@@ -11,7 +11,7 @@ import type {
 } from '@household/ports'
 
 import { createTelegramBot } from './bot'
-import { registerHouseholdAgent } from './household-agent'
+import { addressingLine, agentReplyText, registerHouseholdAgent } from './household-agent'
 import { HouseholdContextCache } from './household-context-cache'
 import type { WakeClassifier } from './wake-gate'
 
@@ -389,6 +389,24 @@ describe('registerHouseholdAgent in private chats', () => {
     expect(requestBody.tools?.map((tool) => tool.name)).toContain('get_household_facts')
   })
 
+  test('posts nothing when the model chooses silence', async () => {
+    const model = mockAgentModel(' <silent> ')
+    const calls: Array<{ method: string; payload: unknown }> = []
+    const bot = createAgentBot(calls)
+
+    registerHouseholdAgent(bot, {
+      ...agentOptions,
+      householdConfigurationRepository: createHouseholdRepositoryFake(1),
+      financeServiceForHousehold: () => createFinanceServiceFake(),
+      contextCache: new HouseholdContextCache()
+    })
+
+    await bot.handleUpdate(dmUpdate('ну и погодка'))
+
+    expect(model.calls.length).toBe(1)
+    expect(calls.find((call) => call.method === 'sendMessage')).toBeUndefined()
+  })
+
   test('tells non-members there is no household', async () => {
     const model = mockAgentModel('unused')
     const calls: Array<{ method: string; payload: unknown }> = []
@@ -561,4 +579,42 @@ describe('registerHouseholdAgent reminder tools', () => {
     ])
     expect(model.calls).toHaveLength(2)
   })
+})
+
+describe('addressingLine', () => {
+  const line = (input: Partial<Parameters<typeof addressingLine>[0]>) =>
+    addressingLine({
+      reason: 'silent',
+      tagged: false,
+      repliesToBot: false,
+      namesBot: false,
+      ...input
+    })
+
+  test('says the message is to the bot whatever woke it', () => {
+    // A pending card or a purchase wakes the bot first, yet the sender still named it.
+    expect(line({ reason: 'addressed', namesBot: true })).toContain('calls you by name')
+    expect(line({ reason: 'purchase_fact', tagged: true })).toContain('tagged you')
+    expect(line({ reason: 'payment_fact', repliesToBot: true })).toContain('replies to your own')
+  })
+
+  test('leaves a bare bot mention for the model to judge', () => {
+    // «Саша, бот вчера напоминал…» names the bot but is said to Саша.
+    const mention = line({ reason: 'active_workflow', namesBot: true })
+    expect(mention).toContain('judge from it whether it is said to you')
+    expect(mention).not.toContain('calls you by name')
+  })
+
+  test('says nobody spoke to it only when nothing points at it', () => {
+    expect(line({ reason: 'active_workflow' })).toContain('nobody tagged, replied to, or named you')
+    expect(line({ reason: 'conversation_followup' })).toContain('following up')
+    expect(line({ reason: 'private_chat' })).toBeNull()
+  })
+})
+
+test('agentReplyText drops only the silence marker', () => {
+  expect(agentReplyText('<silent>')).toBeNull()
+  expect(agentReplyText('\n<silent>\n')).toBeNull()
+  expect(agentReplyText(null)).toBeNull()
+  expect(agentReplyText('Окей)')).toBe('Окей)')
 })

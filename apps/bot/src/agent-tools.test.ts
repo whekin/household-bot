@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 
-import { HOUSEHOLD_FACT_LIMIT, instantFromIso, Money } from '@household/domain'
+import { HOUSEHOLD_FACT_LIMIT, instantFromIso, Money, Temporal } from '@household/domain'
 import type { Context } from 'grammy'
 
 import type { FinanceCommandService } from '@household/application'
@@ -335,6 +335,32 @@ function createAllMembersPaymentToolContext(input: {
     postCard: async () => {}
   }
 }
+
+describe('executeAgentTool get_bill_status', () => {
+  test('says how many days a bill is overdue, so a nudge can name it', async () => {
+    const context = createAllMembersPaymentToolContext({
+      rawText: 'желательно сегодня погасить',
+      replies: [],
+      pending: []
+    })
+
+    const { result } = await executeAgentTool(context, { name: 'get_bill_status', arguments: {} })
+
+    const status = result as {
+      today: string
+      paymentPeriods: {
+        kinds: { kind: string; dueDate: string; overdue: boolean; daysOverdue: number }[]
+      }[]
+    }
+    const utilities = status.paymentPeriods[0]!.kinds.find((kind) => kind.kind === 'utilities')!
+    expect(utilities).toMatchObject({ dueDate: '2026-07-05', overdue: true })
+    // Counted from the day the tool itself reports, in the household's timezone.
+    expect(utilities.daysOverdue).toBe(
+      Temporal.PlainDate.from(status.today).since('2026-07-05').days
+    )
+    expect(utilities.daysOverdue).toBeGreaterThan(0)
+  })
+})
 
 describe('executeAgentTool get_payment_instructions', () => {
   test('quotes the remaining assignment and marks a settled bill paid', async () => {
