@@ -407,7 +407,7 @@ function createFinanceService(): FinanceCommandService {
       },
       execute: async () => ({ contributions: [], periods: [] })
     },
-    chipIns: { view: async () => null, execute: async () => null },
+    chipIns: { view: async () => null, canStart: async () => false, execute: async () => null },
     getMemberByTelegramUserId: async (telegramUserId) =>
       telegramUserId === '123456'
         ? {

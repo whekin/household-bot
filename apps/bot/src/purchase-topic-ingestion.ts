@@ -1,8 +1,8 @@
-import { instantFromEpochSeconds, Money, type Instant } from '@household/domain'
+import { instantFromEpochSeconds, Money, type ChipInAsk, type Instant } from '@household/domain'
 import type { Bot, Context } from 'grammy'
 import type { Message } from 'grammy/types'
 import type { Logger } from '@household/observability'
-import type { HouseholdAuditNotificationService } from '@household/application'
+import { DEFAULT_CHIP_IN_ASK, type HouseholdAuditNotificationService } from '@household/application'
 import type {
   HouseholdConfigurationRepository,
   HouseholdTopicBindingRecord,
@@ -29,6 +29,7 @@ import type { PurchaseTopicNoticeService } from './purchase-topic-notices'
 
 const PURCHASE_CONFIRM_CALLBACK_PREFIX = 'purchase:confirm:'
 const PURCHASE_CANCEL_CALLBACK_PREFIX = 'purchase:cancel:'
+const PURCHASE_CHIP_IN_CALLBACK_PREFIX = 'purchase:chipin:'
 const PURCHASE_PARTICIPANT_CALLBACK_PREFIX = 'purchase:participant:'
 const PURCHASE_PAYER_CALLBACK_PREFIX = 'purchase:payer:'
 const PURCHASE_FIX_AMOUNT_CALLBACK_PREFIX = 'purchase:fix_amount:'
@@ -147,6 +148,14 @@ export type PurchaseProposalActionResult =
       status: 'not_found'
     }
 
+/** Saving a proposal as a chip-in: only the payer may, and only into a bill still open. */
+export type PurchaseProposalChipInResult =
+  | PurchaseProposalActionResult
+  | {
+      status: 'payer_only' | 'closed' | 'currency'
+      householdId: string
+    }
+
 export type PurchaseProposalParticipantToggleResult =
   | ({
       status: 'updated'
@@ -218,6 +227,16 @@ export interface PurchaseMessageIngestionRepository {
     purchaseMessageId: string,
     actorTelegramUserId: string
   ): Promise<PurchaseProposalActionResult>
+  /**
+   * Saves the proposal with the payer covering it all and starts a chip-in on it, in one
+   * step: it never ends up saved as an even split by mistake. `openPeriod` is the bill
+   * being paid now; a purchase that would go into an earlier one cannot start a chip-in.
+   */
+  confirmAsChipIn?(
+    purchaseMessageId: string,
+    actorTelegramUserId: string,
+    options: { ask: ChipInAsk; openPeriod: (householdId: string) => Promise<string | null> }
+  ): Promise<PurchaseProposalChipInResult>
   cancel(
     purchaseMessageId: string,
     actorTelegramUserId: string
@@ -226,6 +245,8 @@ export interface PurchaseMessageIngestionRepository {
     participantId: string,
     actorTelegramUserId: string
   ): Promise<PurchaseProposalParticipantToggleResult>
+  /** Where the proposal stands now, e.g. `pending_confirmation` or `confirmed`. */
+  proposalStatus?(purchaseMessageId: string): Promise<string | null>
   selectPayer?(
     purchaseMessageId: string,
     memberId: string,
@@ -891,11 +912,19 @@ function purchaseProposalReplyMarkup(
           callback_data: `${PURCHASE_PARTICIPANT_CALLBACK_PREFIX}${participant.id}`
         }))
       ),
+      // How it is split is the choice made here: evenly when agreed, or by choice
+      // when the payer bought it without asking.
       [
         {
-          text: options.amountSource === 'calculated' ? t.calculatedConfirmButton : t.confirmButton,
+          text: t.equalSplitButton,
           callback_data: `${PURCHASE_CONFIRM_CALLBACK_PREFIX}${purchaseMessageId}`
         },
+        {
+          text: t.chipInStartButton,
+          callback_data: `${PURCHASE_CHIP_IN_CALLBACK_PREFIX}${purchaseMessageId}`
+        }
+      ],
+      [
         ...(options.amountSource === 'calculated'
           ? [
               {
@@ -1103,7 +1132,8 @@ function registerPurchaseProposalCallbacks(
   resolveMember?: (
     householdId: string,
     telegramUserId: string
-  ) => Promise<{ id: string; displayName: string } | null>
+  ) => Promise<{ id: string; displayName: string } | null>,
+  chipInOpenPeriod?: (householdId: string) => Promise<string | null>
 ): void {
   bot.callbackQuery(
     new RegExp(`^${PURCHASE_PAYER_CALLBACK_PREFIX}([^:]+):([^:]+)$`),
@@ -1156,6 +1186,7 @@ function registerPurchaseProposalCallbacks(
             result.participants
           )
         })
+        await restoreIfSettled(ctx, locale, result)
       }
 
       logger?.info(
@@ -1228,6 +1259,7 @@ function registerPurchaseProposalCallbacks(
           result.participants
         )
       })
+      await restoreIfSettled(ctx, locale, result)
     }
 
     logger?.info(
@@ -1241,11 +1273,90 @@ function registerPurchaseProposalCallbacks(
     )
   })
 
-  bot.callbackQuery(new RegExp(`^${PURCHASE_CONFIRM_CALLBACK_PREFIX}([^:]+)$`), async (ctx) => {
-    const purchaseMessageId = ctx.match[1]
+  /**
+   * Shows the saved card in place of the proposal. The tap that saved it draws the card
+   * on the message it came from; a tap that lost a race only redraws the purchase's own
+   * card, wherever that is, so a stray button never pulls a purchase into its chat.
+   * Without cards, the tapped message gets a plain note instead of the buttons.
+   */
+  async function showSavedCard(
+    ctx: Context,
+    locale: BotLocale,
+    result: Extract<PurchaseProposalActionResult, { purchaseMessageId: string }>,
+    savedByThisTap: boolean
+  ) {
+    const message = ctx.callbackQuery?.message
+    if (!message) return
+    if (!purchaseTopicNoticeService) {
+      await ctx.editMessageText(buildPurchaseActionMessage(locale, result), {
+        parse_mode: 'HTML',
+        reply_markup: emptyInlineKeyboard()
+      })
+      return
+    }
+    if (!savedByThisTap) {
+      await purchaseTopicNoticeService.syncPurchase({
+        householdId: result.householdId,
+        purchaseId: result.purchaseMessageId
+      })
+      return
+    }
+    await purchaseTopicNoticeService.replaceExistingPurchaseMessage({
+      householdId: result.householdId,
+      purchaseId: result.purchaseMessageId,
+      telegramChatId: String(message.chat.id),
+      telegramThreadId:
+        message.message_thread_id !== undefined ? String(message.message_thread_id) : '',
+      telegramMessageId: String(message.message_id)
+    })
+  }
+
+  /**
+   * After redrawing a proposal: if it was saved or cancelled meanwhile, that card may
+   * have been drawn first and this redraw put the proposal's buttons back. Undo that.
+   */
+  async function restoreIfSettled(
+    ctx: Context,
+    locale: BotLocale,
+    result: Omit<Extract<PurchaseProposalActionResult, { purchaseMessageId: string }>, 'status'>
+  ) {
+    const status = repository.proposalStatus
+      ? await repository.proposalStatus(result.purchaseMessageId).catch(() => null)
+      : null
+    if (status !== 'confirmed' && status !== 'cancelled') return
+    const settled = { ...result, status } as const
+    const redraw = async () => {
+      if (status === 'cancelled') {
+        await ctx.editMessageText(buildPurchaseActionMessage(locale, settled), {
+          parse_mode: 'HTML',
+          reply_markup: emptyInlineKeyboard()
+        })
+        return
+      }
+      // A purchase with no card yet was saved from this very proposal (its card is still
+      // being recorded), so the card belongs on this message.
+      const synced = await purchaseTopicNoticeService?.syncPurchase({
+        householdId: settled.householdId,
+        purchaseId: settled.purchaseMessageId
+      })
+      if (!synced) await showSavedCard(ctx, locale, settled, true)
+    }
+    await redraw().catch(() => undefined)
+  }
+
+  // «Поровну» and «По желанию» both save the proposal; they differ in how it is split.
+  async function handleConfirm(
+    ctx: Context,
+    purchaseMessageId: string | undefined,
+    asChipIn: boolean
+  ) {
     const actorTelegramUserId = ctx.from?.id?.toString()
 
-    if (!actorTelegramUserId || !purchaseMessageId) {
+    if (
+      !actorTelegramUserId ||
+      !purchaseMessageId ||
+      (asChipIn && (!repository.confirmAsChipIn || !chipInOpenPeriod))
+    ) {
       await ctx.answerCallbackQuery({
         text: getBotTranslations('en').purchase.proposalUnavailable,
         show_alert: true
@@ -1253,51 +1364,56 @@ function registerPurchaseProposalCallbacks(
       return
     }
 
-    const result = await repository.confirm(purchaseMessageId, actorTelegramUserId)
+    const result = asChipIn
+      ? await repository.confirmAsChipIn!(purchaseMessageId, actorTelegramUserId, {
+          ask: DEFAULT_CHIP_IN_ASK,
+          openPeriod: chipInOpenPeriod!
+        })
+      : await repository.confirm(purchaseMessageId, actorTelegramUserId)
     const locale = 'householdId' in result ? await resolveLocale(result.householdId) : 'en'
     const t = getBotTranslations(locale).purchase
 
-    if (result.status === 'not_found' || result.status === 'not_pending') {
+    if (!('purchaseMessageId' in result)) {
       await ctx.answerCallbackQuery({
-        text: t.proposalUnavailable,
+        text:
+          result.status === 'forbidden'
+            ? t.notYourProposal
+            : result.status === 'payer_only'
+              ? t.chipInPayerOnly
+              : result.status === 'closed'
+                ? t.chipInBillNotOpen
+                : result.status === 'currency'
+                  ? t.chipInOtherCurrency
+                  : t.proposalUnavailable,
         show_alert: true
       })
       return
     }
 
-    if (result.status === 'forbidden') {
-      await ctx.answerCallbackQuery({
-        text: t.notYourProposal,
-        show_alert: true
-      })
+    if (result.status === 'cancelled' || result.status === 'already_cancelled') {
+      await ctx.answerCallbackQuery({ text: t.alreadyCancelled })
       return
     }
 
-    await ctx.answerCallbackQuery({
-      text: result.status === 'confirmed' ? t.confirmedToast : t.alreadyConfirmed
-    })
-
-    if (ctx.msg) {
-      const message = ctx.callbackQuery.message
-      const replaced =
-        result.status === 'confirmed' && message && purchaseTopicNoticeService
-          ? await purchaseTopicNoticeService.replaceExistingPurchaseMessage({
-              householdId: result.householdId,
-              purchaseId: result.purchaseMessageId,
-              telegramChatId: String(message.chat.id),
-              telegramThreadId:
-                message.message_thread_id !== undefined ? String(message.message_thread_id) : '',
-              telegramMessageId: String(message.message_id)
-            })
-          : false
-
-      if (!replaced) {
-        await ctx.editMessageText(buildPurchaseActionMessage(locale, result), {
-          parse_mode: 'HTML',
-          reply_markup: emptyInlineKeyboard()
-        })
+    // The purchase is saved by now: a failing answer or redraw must not skip the audit.
+    await ctx
+      .answerCallbackQuery({
+        text:
+          result.status === 'already_confirmed'
+            ? t.alreadyConfirmed
+            : asChipIn
+              ? t.chipInStartedToast
+              : t.confirmedToast
+      })
+      .catch(() => undefined)
+    await showSavedCard(ctx, locale, result, result.status === 'confirmed').catch(
+      (error: unknown) => {
+        logger?.warn(
+          { event: 'purchase.saved_card_redraw_failed', purchaseMessageId, error },
+          'Could not redraw the saved purchase card'
+        )
       }
-    }
+    )
 
     if (result.status === 'confirmed' && auditNotificationService) {
       const actor = resolveMember
@@ -1310,7 +1426,7 @@ function registerPurchaseProposalCallbacks(
         actorDisplayName,
         eventType: 'purchase.confirmed',
         category: 'purchase_events',
-        summaryText: `${actorDisplayName} confirmed purchase: ${
+        summaryText: `${actorDisplayName} confirmed purchase${asChipIn ? ' as a chip-in' : ''}: ${
           result.parsedItemDescription ?? 'shared purchase'
         }`,
         metadata: {
@@ -1320,6 +1436,7 @@ function registerPurchaseProposalCallbacks(
           currency: result.parsedCurrency,
           description: result.parsedItemDescription,
           payerDisplayName: result.payerDisplayName ?? null,
+          chipIn: asChipIn,
           participants: result.participants.map((participant) => ({
             memberId: participant.memberId,
             displayName: participant.displayName,
@@ -1331,14 +1448,21 @@ function registerPurchaseProposalCallbacks(
 
     logger?.info(
       {
-        event: 'purchase.confirmation',
+        event: asChipIn ? 'purchase.chip_in_confirmation' : 'purchase.confirmation',
         purchaseMessageId,
         actorTelegramUserId,
         status: result.status
       },
       'Purchase proposal confirmation handled'
     )
-  })
+  }
+
+  bot.callbackQuery(new RegExp(`^${PURCHASE_CONFIRM_CALLBACK_PREFIX}([^:]+)$`), (ctx) =>
+    handleConfirm(ctx, ctx.match[1], false)
+  )
+  bot.callbackQuery(new RegExp(`^${PURCHASE_CHIP_IN_CALLBACK_PREFIX}([^:]+)$`), (ctx) =>
+    handleConfirm(ctx, ctx.match[1], true)
+  )
 
   bot.callbackQuery(new RegExp(`^${PURCHASE_FIX_AMOUNT_CALLBACK_PREFIX}([^:]+)$`), async (ctx) => {
     const purchaseMessageId = ctx.match[1]
@@ -1436,6 +1560,13 @@ function registerPurchaseProposalCallbacks(
       return
     }
 
+    // Cancel lost to a save: say so and leave the saved card as it is.
+    if (result.status === 'confirmed' || result.status === 'already_confirmed') {
+      await ctx.answerCallbackQuery({ text: t.alreadyConfirmed }).catch(() => undefined)
+      await showSavedCard(ctx, locale, result, false).catch(() => undefined)
+      return
+    }
+
     await ctx.answerCallbackQuery({
       text: result.status === 'cancelled' ? t.cancelledToast : t.alreadyCancelled
     })
@@ -1468,6 +1599,8 @@ export function registerPurchaseTopicCallbacks(
     logger?: Logger
     auditNotificationService?: HouseholdAuditNotificationService
     purchaseTopicNoticeService?: PurchaseTopicNoticeService
+    /** The bill being paid now, for starting a chip-in straight from a proposal. */
+    chipInOpenPeriod?: (householdId: string) => Promise<string | null>
   } = {}
 ): void {
   void registerPurchaseProposalCallbacks(
@@ -1478,7 +1611,8 @@ export function registerPurchaseTopicCallbacks(
     options.auditNotificationService,
     options.purchaseTopicNoticeService,
     (householdId, telegramUserId) =>
-      householdConfigurationRepository.getHouseholdMember(householdId, telegramUserId)
+      householdConfigurationRepository.getHouseholdMember(householdId, telegramUserId),
+    options.chipInOpenPeriod
   )
 
   // Photo-only receipts cannot be routed by the text agent; ask for details directly.

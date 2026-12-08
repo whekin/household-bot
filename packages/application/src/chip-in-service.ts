@@ -13,6 +13,7 @@ export type ChipInErrorCode =
   | 'forbidden'
   | 'payer_only'
   | 'payer_away'
+  | 'currency'
   | 'closed'
   | 'too_much'
   | 'invalid'
@@ -90,6 +91,11 @@ export function createChipInService(input: {
     /** The bill being paid now; a purchase going into an earlier one is settled. */
     openPeriod: string | null
   }>
+  /**
+   * The bill for a period: its currency (shares are read in it, so a chip-in needs the
+   * same one) and whether it is closed. A bill not opened yet uses the household's.
+   */
+  bill?: (period: string) => Promise<{ currency: CurrencyCode; closed: boolean }>
   purchase: (purchaseId: string) => Promise<FinanceParsedPurchaseRecord | null>
   /** Saves the split: the given shares, or null for an even split among everyone here. */
   saveSplit: (
@@ -171,7 +177,10 @@ export function createChipInService(input: {
   async function view(purchaseId: string, write: boolean): Promise<ChipInView | null> {
     const chipIn = await input.repository.getChipIn(purchaseId)
     if (!chipIn) return null
-    const { purchase, context, billingPeriod, open } = await load(purchaseId)
+    const loaded = await load(purchaseId)
+    const { purchase, context, billingPeriod } = loaded
+    // A bill closed, or opened in another currency, since: the answers stay as they are.
+    const open = loaded.open && (await billProblem(purchase, billingPeriod)) === null
     const counted = countedChoices(purchase, context.members, chipIn.choices)
     const shares = sharesOf(purchase, chipIn.ask, counted)
     // Two answers saved at once can leave the split one behind; the next look fixes it.
@@ -236,14 +245,38 @@ export function createChipInService(input: {
     /** The chip-in as anyone sees it, without changing anything; null when there is none. */
     view: (purchaseId: string) => view(purchaseId, false),
 
+    /** Whether the payer could start one now, for offering the button. */
+    async canStart(purchaseId: string): Promise<boolean> {
+      try {
+        const { purchase, context, open, billingPeriod } = await load(purchaseId)
+        return (
+          open &&
+          activeIds(context.members).has(purchase.payerMemberId) &&
+          (await billProblem(purchase, billingPeriod)) === null
+        )
+      } catch {
+        return false
+      }
+    },
+
     /** The chip-in after the command; null once the payer stopped it. */
     execute(actorMemberId: string, command: ChipInCommand): Promise<ChipInView | null> {
       return oneAtATime(command.purchaseId, () => run(actorMemberId, command))
     }
   }
 
+  async function billProblem(
+    purchase: FinanceParsedPurchaseRecord,
+    billingPeriod: string | null
+  ): Promise<'closed' | 'currency' | null> {
+    if (!input.bill || !billingPeriod) return null
+    const bill = await input.bill(billingPeriod)
+    if (bill.closed) return 'closed'
+    return purchase.currency === bill.currency ? null : 'currency'
+  }
+
   async function run(actorMemberId: string, command: ChipInCommand): Promise<ChipInView | null> {
-    const { purchase, context, open } = await load(command.purchaseId)
+    const { purchase, context, open, billingPeriod } = await load(command.purchaseId)
     const active = activeIds(context.members)
     if (!active.has(actorMemberId))
       throw new ChipInError('Active household membership required', 'forbidden')
@@ -259,6 +292,14 @@ export function createChipInService(input: {
       // The split always includes the payer, who has to live here for it to save.
       if (!active.has(purchase.payerMemberId))
         throw new ChipInError('The payer no longer lives here', 'payer_away')
+      // Checked on every change, not only at the start: the purchase's bill may have been
+      // opened in another currency since. Stopping goes back to an even split, which is
+      // fine in any currency.
+      const problem = await billProblem(purchase, billingPeriod)
+      if (problem === 'closed')
+        throw new ChipInError('That bill is closed; the chip-in stays as it is', 'closed')
+      if (problem === 'currency' && command.action !== 'stop')
+        throw new ChipInError('A chip-in needs a purchase in the bill currency', 'currency')
     }
 
     if (command.action === 'start') {
@@ -266,6 +307,13 @@ export function createChipInService(input: {
       if (!chipIn) {
         const ask = validAsk(command.ask ?? DEFAULT_CHIP_IN_ASK, purchase.amountMinor)
         await input.repository.startChipIn({ purchaseId: purchase.id, ask })
+        const started = (await view(purchase.id, true))!
+        // The bill closed just now, before the split could follow: take the start back.
+        if (!started.open) {
+          await input.repository.deleteChipIn(purchase.id)
+          throw new ChipInError('That bill is closed; the chip-in stays as it is', 'closed')
+        }
+        return started
       }
     } else if (command.action === 'ask') {
       const ask = validAsk(command.ask, purchase.amountMinor)

@@ -46,6 +46,7 @@ function setup(confirmed: readonly AutoConfirmedPurchase[] = [confirmedPurchase]
     purchaseTopicNoticeService: {
       async syncPurchase({ purchaseId }) {
         synced.push(purchaseId)
+        return true
       }
     },
     auditNotificationService: {

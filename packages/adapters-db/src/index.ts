@@ -11,3 +11,4 @@ export { createDbTelegramPendingActionRepository } from './telegram-pending-acti
 export { createDbTopicMessageHistoryRepository } from './topic-message-history-repository'
 export { createDbChoreRepository } from './chore-repository'
 export { billingPeriodForPurchaseConfirmedAt } from './purchase-billing-period'
+export { chipInAskColumns } from './chip-in-repository'

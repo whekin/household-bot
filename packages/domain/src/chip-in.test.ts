@@ -34,6 +34,21 @@ describe('chipInShares', () => {
     ).toEqual({ stas: 6250n, sasha: 6250n, dima: 6250n, olya: 6250n })
   })
 
+  test('started from the proposal: the payer covers it all, then everyone on equal rounds down', () => {
+    const tenOhOne = (choices: [string, ChipInChoice][]) =>
+      Object.fromEntries(
+        chipInShares({ totalMinor: 1001n, payerId: 'stas', ask: third, choices: new Map(choices) })
+      )
+    expect(tenOhOne([])).toEqual({ stas: 1001n })
+    expect(
+      tenOhOne([
+        ['ion', equal],
+        ['dima', equal],
+        ['alisa', equal]
+      ])
+    ).toEqual({ stas: 251n, ion: 250n, dima: 250n, alisa: 250n })
+  })
+
   test('the ask caps "equal"; without one, equal is a plain split', () => {
     const quarter = { kind: 'fraction', denominator: 4 } as const
     expect(shares([['sasha', equal]], quarter)).toEqual({ stas: 18750n, sasha: 6250n })

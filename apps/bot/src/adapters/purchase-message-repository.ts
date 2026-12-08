@@ -1,7 +1,7 @@
 import { instantToDate, nowInstant, type Instant } from '@household/domain'
-import { billingPeriodForPurchaseConfirmedAt } from '@household/adapters-db'
+import { billingPeriodForPurchaseConfirmedAt, chipInAskColumns } from '@household/adapters-db'
 import { createDbClient, schema } from '@household/db'
-import { and, desc, eq, gt, inArray, lt } from 'drizzle-orm'
+import { and, asc, desc, eq, gt, inArray, lt } from 'drizzle-orm'
 
 import type { PurchaseInterpretation } from '../openai-purchase-interpreter'
 import {
@@ -421,9 +421,11 @@ export function createPurchaseMessageRepository(databaseUrl: string): {
     purchaseMessageId: string,
     targetStatus: 'confirmed' | 'cancelled'
   ): Promise<PurchaseProposalActionResult> {
-    if (existing.processingStatus === targetStatus) {
+    // Already settled either way: say how, so the tap can show what is there now.
+    if (existing.processingStatus === 'confirmed' || existing.processingStatus === 'cancelled') {
       return {
-        status: targetStatus === 'confirmed' ? 'already_confirmed' : 'already_cancelled',
+        status:
+          existing.processingStatus === 'confirmed' ? 'already_confirmed' : 'already_cancelled',
         purchaseMessageId: existing.id,
         householdId: existing.householdId,
         participants: toProposalParticipants(await getStoredParticipants(existing.id)),
@@ -763,6 +765,159 @@ export function createPurchaseMessageRepository(databaseUrl: string): {
       return mutateProposalStatus(purchaseMessageId, actorTelegramUserId, 'confirmed')
     },
 
+    async proposalStatus(purchaseMessageId) {
+      return (await getStoredMessage(purchaseMessageId))?.processingStatus ?? null
+    },
+
+    async confirmAsChipIn(purchaseMessageId, actorTelegramUserId, options) {
+      const found = await getStoredMessage(purchaseMessageId)
+      if (!found) return { status: 'not_found' }
+      // Asked before the transaction: it may need a connection of its own.
+      const openPeriod = await options.openPeriod(found.householdId)
+
+      const outcome = await db.transaction(async (tx) => {
+        // The proposal first, so a toggle, a plain confirm or the sweeper waits for this
+        // to finish and then sees the purchase saved. Locks go purchase, then bill, the
+        // same order as leaving a saved purchase's split.
+        const [existing] = await tx
+          .select({
+            status: schema.purchaseMessages.processingStatus,
+            householdId: schema.purchaseMessages.householdId,
+            payerMemberId: schema.purchaseMessages.payerMemberId,
+            parsedAmountMinor: schema.purchaseMessages.parsedAmountMinor,
+            parsedCurrency: schema.purchaseMessages.parsedCurrency
+          })
+          .from(schema.purchaseMessages)
+          .where(eq(schema.purchaseMessages.id, purchaseMessageId))
+          .for('update')
+          .limit(1)
+        if (!existing) return { status: 'not_found' as const }
+
+        const members = await tx
+          .select({
+            memberId: schema.members.id,
+            telegramUserId: schema.members.telegramUserId,
+            status: schema.members.lifecycleStatus
+          })
+          .from(schema.members)
+          .where(eq(schema.members.householdId, existing.householdId))
+        // Someone from elsewhere learns nothing about this purchase, not even its state.
+        if (!members.some((member) => member.telegramUserId === actorTelegramUserId))
+          return { status: 'payer_only' as const }
+        if (existing.status === 'confirmed') return { status: 'already_confirmed' as const }
+        if (existing.status === 'cancelled') return { status: 'already_cancelled' as const }
+        if (existing.status !== 'pending_confirmation') return { status: 'not_pending' as const }
+
+        const active = members.filter(
+          (member) => normalizeLifecycleStatus(member.status) === 'active'
+        )
+        const payer = active.find((member) => member.memberId === existing.payerMemberId)
+        if (!payer || payer.telegramUserId !== actorTelegramUserId)
+          return { status: 'payer_only' as const }
+        if (existing.parsedAmountMinor === null || existing.parsedAmountMinor <= 0n)
+          return { status: 'not_pending' as const }
+
+        const billingPeriod = await billingPeriodForPurchaseConfirmedAt(
+          tx,
+          existing.householdId,
+          nowInstant()
+        )
+        if (!openPeriod || billingPeriod === null || billingPeriod.localeCompare(openPeriod) < 0)
+          return { status: 'closed' as const }
+        // The open bill and the one the purchase goes into, shared and oldest first: closing
+        // either waits until this is saved. The open bill was looked up before the
+        // transaction, so it is checked again here. A later bill may not exist yet; it will
+        // be opened in the household's currency.
+        const bills = await tx
+          .select({
+            period: schema.billingCycles.period,
+            currency: schema.billingCycles.currency,
+            closedAt: schema.billingCycles.closedAt
+          })
+          .from(schema.billingCycles)
+          .where(
+            and(
+              eq(schema.billingCycles.householdId, existing.householdId),
+              inArray(schema.billingCycles.period, [openPeriod, billingPeriod])
+            )
+          )
+          .orderBy(asc(schema.billingCycles.period))
+          .for('share')
+        const stillOpen = bills.find((row) => row.period === openPeriod)
+        const bill = bills.find((row) => row.period === billingPeriod)
+        if (!stillOpen || stillOpen.closedAt || bill?.closedAt) return { status: 'closed' as const }
+        const [settings] = bill
+          ? []
+          : await tx
+              .select({ currency: schema.householdBillingSettings.settlementCurrency })
+              .from(schema.householdBillingSettings)
+              .where(eq(schema.householdBillingSettings.householdId, existing.householdId))
+              .limit(1)
+        // Shares are kept in the purchase's currency and read in the bill's, so a
+        // chip-in on a purchase in another currency would count its answers wrong.
+        if (existing.parsedCurrency !== (bill?.currency ?? settings?.currency))
+          return { status: 'currency' as const }
+
+        await tx
+          .update(schema.purchaseMessages)
+          .set({
+            processingStatus: 'confirmed',
+            needsReview: 0,
+            billingPeriod,
+            participantSplitMode: 'custom_amounts'
+          })
+          .where(eq(schema.purchaseMessages.id, purchaseMessageId))
+        // Until someone chips in, the payer covers it all: the same split a chip-in
+        // with no answers works out to, so the first answer only adds to it.
+        await tx
+          .delete(schema.purchaseMessageParticipants)
+          .where(eq(schema.purchaseMessageParticipants.purchaseMessageId, purchaseMessageId))
+        await tx.insert(schema.purchaseMessageParticipants).values([
+          {
+            purchaseMessageId,
+            memberId: payer.memberId,
+            included: 1,
+            shareAmountMinor: existing.parsedAmountMinor
+          },
+          ...active
+            .filter((member) => member.memberId !== payer.memberId)
+            .map((member) => ({
+              purchaseMessageId,
+              memberId: member.memberId,
+              included: 0,
+              shareAmountMinor: null
+            }))
+        ])
+        await tx
+          .insert(schema.purchaseChipIns)
+          .values({
+            purchaseMessageId,
+            householdId: existing.householdId,
+            ...chipInAskColumns(options.ask)
+          })
+          .onConflictDoNothing()
+        return { status: 'confirmed' as const }
+      })
+
+      if (
+        outcome.status === 'payer_only' ||
+        outcome.status === 'closed' ||
+        outcome.status === 'currency'
+      )
+        return { status: outcome.status, householdId: found.householdId }
+      if (outcome.status === 'not_pending')
+        return { status: 'not_pending', householdId: found.householdId }
+      const stored = await getStoredMessage(purchaseMessageId)
+      if (outcome.status === 'not_found' || !stored) return { status: 'not_found' }
+      return {
+        status: outcome.status,
+        purchaseMessageId: stored.id,
+        householdId: stored.householdId,
+        participants: toProposalParticipants(await getStoredParticipants(stored.id)),
+        ...toProposalFields(stored)
+      }
+    },
+
     async cancel(purchaseMessageId, actorTelegramUserId) {
       return mutateProposalStatus(purchaseMessageId, actorTelegramUserId, 'cancelled')
     },
@@ -831,41 +986,50 @@ export function createPurchaseMessageRepository(databaseUrl: string): {
         }
       }
 
-      const currentParticipants = await getStoredParticipants(existing.purchaseMessageId)
-      const targetParticipant = currentParticipants.find(
-        (participant) => participant.id === participantId
-      )
-      if (!targetParticipant) {
-        return {
-          status: 'not_found'
-        }
-      }
+      // Locked and checked again inside, so a toggle never lands on a purchase that a
+      // confirm, a chip-in or the sweeper saved in the meantime.
+      const outcome = await db.transaction(async (tx) => {
+        const [purchase] = await tx
+          .select({ status: schema.purchaseMessages.processingStatus })
+          .from(schema.purchaseMessages)
+          .where(eq(schema.purchaseMessages.id, existing.purchaseMessageId))
+          .for('update')
+          .limit(1)
+        if (purchase?.status !== 'pending_confirmation') return 'not_pending' as const
 
-      if (existing.included !== 1 && targetParticipant.memberStatus !== 'active') {
-        return {
-          status: 'not_editable',
-          householdId: existing.householdId
-        }
-      }
+        const current = await tx
+          .select({
+            id: schema.purchaseMessageParticipants.id,
+            included: schema.purchaseMessageParticipants.included,
+            memberStatus: schema.members.lifecycleStatus
+          })
+          .from(schema.purchaseMessageParticipants)
+          .innerJoin(
+            schema.members,
+            eq(schema.purchaseMessageParticipants.memberId, schema.members.id)
+          )
+          .where(
+            eq(schema.purchaseMessageParticipants.purchaseMessageId, existing.purchaseMessageId)
+          )
+        const target = current.find((participant) => participant.id === participantId)
+        if (!target) return 'not_found' as const
+        if (target.included !== 1 && normalizeLifecycleStatus(target.memberStatus) !== 'active')
+          return 'not_editable' as const
+        if (
+          target.included === 1 &&
+          current.filter((participant) => participant.included === 1).length <= 1
+        )
+          return 'at_least_one_required' as const
 
-      const currentlyIncludedCount = currentParticipants.filter(
-        (participant) => participant.included
-      ).length
+        await tx
+          .update(schema.purchaseMessageParticipants)
+          .set({ included: target.included === 1 ? 0 : 1, updatedAt: new Date() })
+          .where(eq(schema.purchaseMessageParticipants.id, participantId))
+        return 'updated' as const
+      })
 
-      if (existing.included === 1 && currentlyIncludedCount <= 1) {
-        return {
-          status: 'at_least_one_required',
-          householdId: existing.householdId
-        }
-      }
-
-      await db
-        .update(schema.purchaseMessageParticipants)
-        .set({
-          included: existing.included === 1 ? 0 : 1,
-          updatedAt: new Date()
-        })
-        .where(eq(schema.purchaseMessageParticipants.id, participantId))
+      if (outcome === 'not_found') return { status: 'not_found' }
+      if (outcome !== 'updated') return { status: outcome, householdId: existing.householdId }
 
       const householdMembers = await loadHouseholdMembers(existing.householdId)
 
@@ -934,25 +1098,6 @@ export function createPurchaseMessageRepository(databaseUrl: string): {
         }
       }
 
-      await db
-        .update(schema.purchaseMessages)
-        .set({
-          payerMemberId: payer.memberId,
-          processingStatus: 'pending_confirmation',
-          needsReview: 1
-        })
-        .where(
-          and(
-            eq(schema.purchaseMessages.id, purchaseMessageId),
-            eq(schema.purchaseMessages.senderTelegramUserId, actorTelegramUserId),
-            eq(schema.purchaseMessages.processingStatus, 'clarification_needed')
-          )
-        )
-
-      await db
-        .delete(schema.purchaseMessageParticipants)
-        .where(eq(schema.purchaseMessageParticipants.purchaseMessageId, purchaseMessageId))
-
       const participants = await defaultProposalParticipants({
         householdId: existing.householdId,
         senderTelegramUserId: existing.senderTelegramUserId,
@@ -962,14 +1107,45 @@ export function createPurchaseMessageRepository(databaseUrl: string): {
         explicitParticipantMemberIds: null
       })
 
-      if (participants.length > 0) {
-        await db.insert(schema.purchaseMessageParticipants).values(
-          participants.map((participant) => ({
-            purchaseMessageId,
-            memberId: participant.memberId,
-            included: participantIncludedAsInt(participant.included)
-          }))
-        )
+      // Two payer taps at once: only the one that moves the purchase on rebuilds its
+      // participants, so a proposal confirmed in between keeps its own.
+      const selected = await db.transaction(async (tx) => {
+        const updated = await tx
+          .update(schema.purchaseMessages)
+          .set({
+            payerMemberId: payer.memberId,
+            processingStatus: 'pending_confirmation',
+            needsReview: 1
+          })
+          .where(
+            and(
+              eq(schema.purchaseMessages.id, purchaseMessageId),
+              eq(schema.purchaseMessages.senderTelegramUserId, actorTelegramUserId),
+              eq(schema.purchaseMessages.processingStatus, 'clarification_needed')
+            )
+          )
+          .returning({ id: schema.purchaseMessages.id })
+        if (updated.length === 0) return false
+
+        await tx
+          .delete(schema.purchaseMessageParticipants)
+          .where(eq(schema.purchaseMessageParticipants.purchaseMessageId, purchaseMessageId))
+        if (participants.length > 0) {
+          await tx.insert(schema.purchaseMessageParticipants).values(
+            participants.map((participant) => ({
+              purchaseMessageId,
+              memberId: participant.memberId,
+              included: participantIncludedAsInt(participant.included)
+            }))
+          )
+        }
+        return true
+      })
+      if (!selected) {
+        return {
+          status: 'not_pending',
+          householdId: existing.householdId
+        }
       }
 
       return {

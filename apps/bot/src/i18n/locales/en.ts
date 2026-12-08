@@ -235,11 +235,12 @@ export const enBotTranslations: BotTranslationCatalog = {
         ...(calculationNote ? ['', calculationNote] : []),
         ...(footer ? ['', footer] : [])
       ].join('\n'),
-    autoConfirmNote: 'Confirms itself in a day if nobody answers',
+    autoConfirmNote:
+      'Agreed on it? Split it evenly between those ticked. If not, everyone picks their own amount.\nWith no answer in a day, it splits evenly between those ticked.',
     calculatedAmountNote: (explanation) =>
       explanation
-        ? `Total worked out as ${explanation}. Right?`
-        : 'Total worked out automatically. Right?',
+        ? `Total worked out as ${explanation}. Check it before saving.`
+        : 'Total worked out automatically. Check it before saving.',
     clarification: (question) => question,
     clarificationMissingAmountAndCurrency: 'How much was it, and in which currency?',
     clarificationMissingAmount: 'How much was it?',
@@ -281,14 +282,16 @@ export const enBotTranslations: BotTranslationCatalog = {
     chipInStartedToast: 'Done: everyone chips in if they like',
     chipInPayerOnly: 'Only the one who paid can ask for this',
     chipInClosed: 'This bill is already closed',
+    chipInOtherCurrency: 'A chip-in works only for a purchase in the bill currency',
+    chipInBillNotOpen:
+      'The bill for this purchase is not open, so a chip-in cannot start. You can split it evenly.',
     payerLine: (displayName) => `💳 ${displayName}`,
     payerSplitLine: (displayName, split) => `💳 ${displayName} · ${split}`,
     billLine: (month) => `🧾 In the ${month} bill`,
     payerFallbackQuestion: 'Not sure who paid. Pick below.',
     payerButton: (displayName) => displayName,
     payerSelectedToast: (displayName) => `${displayName} paid`,
-    confirmButton: '💾 Save',
-    calculatedConfirmButton: '👍 Right',
+    equalSplitButton: '⚖️ Evenly',
     calculatedFixAmountButton: 'Fix amount',
     cancelButton: 'Cancel',
     calculatedFixAmountPrompt: '✏️ Reply with the correct total and currency — I will recalculate.',

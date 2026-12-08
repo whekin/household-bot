@@ -540,6 +540,42 @@ describe('createPurchaseTopicNoticeService', () => {
   })
 })
 
+test('a card already showing the same thing counts as redrawn', async () => {
+  const bot = createTelegramBot('000000:test-token')
+  setBotInfo(bot)
+  bot.api.config.use(async (_prev, method) => {
+    if (method === 'editMessageText')
+      throw new Error(
+        "Call to 'editMessageText' failed! (400: Bad Request: message is not modified: specified new message content and reply markup are exactly the same)"
+      )
+    return { ok: true, result: true } as never
+  })
+  const upserts: Array<{ status: string }> = []
+  const repository = {
+    getParsedPurchase: async () => purchase(),
+    upsertPurchaseTopicMessage: async (row: { status: string }) => {
+      upserts.push(row)
+    }
+  } as unknown as FinanceRepository
+  const service = createPurchaseTopicNoticeService({
+    bot,
+    householdConfigurationRepository: householdRepository(),
+    financeRepositoryForHousehold: () => repository,
+    financeServiceForHousehold: () => ({}) as never
+  })
+
+  await expect(
+    service.replaceExistingPurchaseMessage({
+      householdId: 'household-1',
+      purchaseId: PURCHASE_ID,
+      telegramChatId: '-100123',
+      telegramThreadId: '777',
+      telegramMessageId: '9001'
+    })
+  ).resolves.toBe(true)
+  expect(upserts.map((row) => row.status)).toEqual(['sent'])
+})
+
 test('uneven purchase card balances do not depend on database participant row order', () => {
   for (const order of [
     ['member-1', 'member-2', 'member-3'],

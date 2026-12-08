@@ -9,7 +9,13 @@ import type {
 
 import { ChipInError, createChipInService } from './chip-in-service'
 
-function setup(input: { billingPeriod?: string; openPeriod?: string | null } = {}) {
+function setup(
+  input: {
+    billingPeriod?: string
+    openPeriod?: string | null
+    bill?: { currency: 'GEL' | 'USD'; closed: boolean }
+  } = {}
+) {
   let chipIns: PurchaseChipIn[] = []
   const repository: ChipInRepository = {
     getChipIn: async (id) => chipIns.find((record) => record.purchaseId === id) ?? null,
@@ -68,6 +74,7 @@ function setup(input: { billingPeriod?: string; openPeriod?: string | null } = {
       members,
       openPeriod: input.openPeriod === undefined ? '2026-12' : input.openPeriod
     }),
+    bill: async () => input.bill ?? { currency: 'GEL', closed: false },
     purchase: async (id) => (id === purchase.id ? purchase : null),
     async saveSplit(current, shares) {
       saved.push(shares ? Object.fromEntries(shares) : null)
@@ -82,7 +89,14 @@ function setup(input: { billingPeriod?: string; openPeriod?: string | null } = {
       }
     }
   })
-  return { service, saved, members, chipIns: () => chipIns, purchase: () => purchase }
+  return {
+    service,
+    repository,
+    saved,
+    members,
+    chipIns: () => chipIns,
+    purchase: () => purchase
+  }
 }
 
 const equal: ChipInChoice = { kind: 'equal' }
@@ -190,6 +204,63 @@ describe('chip-in service', () => {
     await expect(
       service.execute('stas', { action: 'start', purchaseId: 'shovel' })
     ).rejects.toThrow('closed')
+  })
+
+  test('the bill the purchase goes into decides: its currency, and closed or not', async () => {
+    for (const [bill, code] of [
+      [{ currency: 'USD', closed: false }, 'currency'],
+      [{ currency: 'GEL', closed: true }, 'closed']
+    ] as const) {
+      const { service } = setup({ bill })
+      expect(await service.canStart('shovel')).toBe(false)
+      await expect(
+        service.execute('stas', { action: 'start', purchaseId: 'shovel' })
+      ).rejects.toMatchObject({ code })
+    }
+    expect(await setup().service.canStart('shovel')).toBe(true)
+  })
+
+  test('a bill opened in another currency later stops the answers, not the stop', async () => {
+    const bill: { currency: 'GEL' | 'USD'; closed: boolean } = { currency: 'GEL', closed: false }
+    const { service, saved } = setup({ bill })
+    await service.execute('stas', { action: 'start', purchaseId: 'shovel' })
+    bill.currency = 'USD'
+
+    await expect(
+      service.execute('sasha', { action: 'choose', purchaseId: 'shovel', choice: equal })
+    ).rejects.toMatchObject({ code: 'currency' })
+    await expect(
+      service.execute('stas', {
+        action: 'ask',
+        purchaseId: 'shovel',
+        ask: { kind: 'fraction', denominator: 4 }
+      })
+    ).rejects.toMatchObject({ code: 'currency' })
+    expect(await service.view('shovel')).toMatchObject({ open: false })
+    expect(saved).toEqual([{ stas: 25000n }])
+
+    // Back to an even split, which reads the same in any currency.
+    await expect(
+      service.execute('stas', { action: 'stop', purchaseId: 'shovel' })
+    ).resolves.toBeNull()
+    expect(saved).toEqual([{ stas: 25000n }, null])
+  })
+
+  test('a bill closing while a chip-in starts takes the start back', async () => {
+    const bill: { currency: 'GEL' | 'USD'; closed: boolean } = { currency: 'GEL', closed: false }
+    const { service, repository, saved, chipIns } = setup({ bill })
+    const start = repository.startChipIn
+    repository.startChipIn = async (input) => {
+      const started = await start(input)
+      bill.closed = true
+      return started
+    }
+
+    await expect(
+      service.execute('stas', { action: 'start', purchaseId: 'shovel' })
+    ).rejects.toMatchObject({ code: 'closed' })
+    expect(chipIns()).toEqual([])
+    expect(saved).toEqual([])
   })
 
   test('looking at it repairs a split that fell one answer behind', async () => {

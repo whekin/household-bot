@@ -230,6 +230,7 @@ function createPurchaseTopicNoticeServiceStub(input?: {
     syncPurchase: async (call) => {
       calls.push({ action: 'sync', ...call })
       maybeFail()
+      return true
     },
     markPurchaseDeleted: async (call) => {
       calls.push({ action: 'delete', ...call })
@@ -389,7 +390,7 @@ function createFinanceServiceStub(): FinanceCommandService & {
       },
       execute: async () => ({ contributions: [], periods: [] })
     },
-    chipIns: { view: async () => null, execute: async () => null },
+    chipIns: { view: async () => null, canStart: async () => false, execute: async () => null },
     getMemberByTelegramUserId: async () => null,
     listMembers: async () => [],
     listCycleHistory: async () => [],

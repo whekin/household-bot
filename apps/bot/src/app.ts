@@ -571,6 +571,12 @@ export async function createBotRuntimeApp(): Promise<BotRuntimeApp> {
           : {}),
         ...(auditNotificationService ? { auditNotificationService } : {}),
         ...(purchaseTopicNoticeService ? { purchaseTopicNoticeService } : {}),
+        ...(financeServiceRegistry
+          ? {
+              chipInOpenPeriod: async (householdId: string) =>
+                (await financeServiceForHousehold(householdId).getOpenCycle())?.period ?? null
+            }
+          : {}),
         logger: getLogger('purchase-ingestion')
       }
     )

@@ -103,7 +103,8 @@ export interface RenderedPurchaseTopicNotice {
 
 export interface PurchaseTopicNoticeService {
   publishPurchase(input: { householdId: string; purchaseId: string }): Promise<void>
-  syncPurchase(input: { householdId: string; purchaseId: string }): Promise<void>
+  /** Redraws the purchase's card where it already is; false when it has none yet. */
+  syncPurchase(input: { householdId: string; purchaseId: string }): Promise<boolean>
   markPurchaseDeleted(input: { householdId: string; purchaseId: string }): Promise<void>
   replaceExistingPurchaseMessage(input: {
     householdId: string
@@ -427,14 +428,13 @@ export function createPurchaseTopicNoticeService(input: {
   /** The chip-in on the purchase, or whether one can still start; never fails the card. */
   async function chipInForCard(
     householdId: string,
-    purchase: FinanceParsedPurchaseRecord,
-    billingPeriod: string | null
+    purchase: FinanceParsedPurchaseRecord
   ): Promise<PurchaseCardChipIn | null> {
     try {
       const service = input.financeServiceForHousehold(householdId)
-      const [view, openCycle] = await Promise.all([
+      const [view, canStart] = await Promise.all([
         service.chipIns.view(purchase.id),
-        service.getOpenCycle()
+        service.chipIns.canStart(purchase.id)
       ])
       let username: string | undefined
       try {
@@ -445,10 +445,7 @@ export function createPurchaseTopicNoticeService(input: {
       return {
         view,
         link: username ? `https://t.me/${username}/app?startapp=chipin_${purchase.id}` : null,
-        canStart:
-          openCycle !== null &&
-          billingPeriod !== null &&
-          billingPeriod.localeCompare(openCycle.period) >= 0
+        canStart
       }
     } catch (error) {
       input.logger?.warn(
@@ -481,7 +478,7 @@ export function createPurchaseTopicNoticeService(input: {
       input.householdConfigurationRepository.listHouseholdMembers(householdId),
       billingPeriodForCard(householdId, purchase)
     ])
-    const chipIn = await chipInForCard(householdId, purchase, billingPeriod)
+    const chipIn = await chipInForCard(householdId, purchase)
     return renderPurchaseTopicNotice({ locale, purchase, members, billingPeriod, chipIn })
   }
 
@@ -530,15 +527,25 @@ export function createPurchaseTopicNoticeService(input: {
     }
 
     try {
-      await input.bot.api.editMessageText(
-        inputValue.mapping.telegramChatId,
-        Number(inputValue.mapping.telegramMessageId),
-        rendered.text,
-        {
-          parse_mode: rendered.parseMode,
-          ...(rendered.replyMarkup ? { reply_markup: rendered.replyMarkup } : {})
-        }
-      )
+      await input.bot.api
+        .editMessageText(
+          inputValue.mapping.telegramChatId,
+          Number(inputValue.mapping.telegramMessageId),
+          rendered.text,
+          {
+            parse_mode: rendered.parseMode,
+            ...(rendered.replyMarkup ? { reply_markup: rendered.replyMarkup } : {})
+          }
+        )
+        .catch((error: unknown) => {
+          // Already showing exactly this, e.g. redrawn by a tap that lost the race.
+          if (
+            !String(error instanceof Error ? error.message : error).includes(
+              'message is not modified'
+            )
+          )
+            throw error
+        })
       const repository = input.financeRepositoryForHousehold(inputValue.householdId)
       await repository.upsertPurchaseTopicMessage?.({
         purchaseMessageId: inputValue.purchaseId,
@@ -628,7 +635,7 @@ export function createPurchaseTopicNoticeService(input: {
         ? await repository.getPurchaseTopicMessage(purchaseId).catch(() => null)
         : null
       if (!mapping) {
-        return
+        return false
       }
 
       await syncExisting({
@@ -636,6 +643,7 @@ export function createPurchaseTopicNoticeService(input: {
         purchaseId,
         mapping
       })
+      return true
     },
 
     async markPurchaseDeleted({ householdId, purchaseId }) {
@@ -777,7 +785,7 @@ export function createPurchaseTopicNoticeService(input: {
         purchase: result.purchase,
         members,
         billingPeriod,
-        chipIn: await chipInForCard(binding.householdId, result.purchase, billingPeriod)
+        chipIn: await chipInForCard(binding.householdId, result.purchase)
       })
       await ctx
         .editMessageText(rendered.text, {
@@ -827,7 +835,9 @@ export function createPurchaseTopicNoticeService(input: {
               ? t.chipInPayerOnly
               : code === 'closed'
                 ? t.chipInClosed
-                : t.proposalUnavailable,
+                : code === 'currency'
+                  ? t.chipInOtherCurrency
+                  : t.proposalUnavailable,
           show_alert: true
         })
         return

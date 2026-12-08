@@ -219,14 +219,15 @@ export interface BotTranslationCatalog {
     chipInStartedToast: string
     chipInPayerOnly: string
     chipInClosed: string
+    chipInBillNotOpen: string
+    chipInOtherCurrency: string
     payerLine: (displayName: string) => string
     payerSplitLine: (displayName: string, split: string) => string
     billLine: (month: string) => string
     payerFallbackQuestion: string
     payerButton: (displayName: string) => string
     payerSelectedToast: (displayName: string) => string
-    confirmButton: string
-    calculatedConfirmButton: string
+    equalSplitButton: string
     calculatedFixAmountButton: string
     cancelButton: string
     calculatedFixAmountPrompt: string

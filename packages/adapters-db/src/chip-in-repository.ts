@@ -5,7 +5,8 @@ import type { ChipInRepository } from '@household/ports'
 
 type Db = ReturnType<typeof createDbClient>['db']
 
-function askColumns(ask: ChipInAsk) {
+/** The columns that store a chip-in ask. */
+export function chipInAskColumns(ask: ChipInAsk) {
   return {
     askKind: ask.kind,
     askDenominator: ask.kind === 'fraction' ? ask.denominator : null,
@@ -65,7 +66,11 @@ export function createChipInRepository(db: Db, householdId: string): ChipInRepos
     async startChipIn(input) {
       const inserted = await db
         .insert(chipIns)
-        .values({ purchaseMessageId: input.purchaseId, householdId, ...askColumns(input.ask) })
+        .values({
+          purchaseMessageId: input.purchaseId,
+          householdId,
+          ...chipInAskColumns(input.ask)
+        })
         .onConflictDoNothing()
         .returning({ id: chipIns.purchaseMessageId })
       return inserted.length === 1
@@ -74,7 +79,7 @@ export function createChipInRepository(db: Db, householdId: string): ChipInRepos
     async setChipInAsk(input) {
       await db
         .update(chipIns)
-        .set({ ...askColumns(input.ask), updatedAt: sql`now()` })
+        .set({ ...chipInAskColumns(input.ask), updatedAt: sql`now()` })
         .where(owned(input.purchaseId))
     },
 

@@ -232,11 +232,12 @@ export const ruBotTranslations: BotTranslationCatalog = {
         ...(calculationNote ? ['', calculationNote] : []),
         ...(footer ? ['', footer] : [])
       ].join('\n'),
-    autoConfirmNote: 'Без ответа подтвердится через сутки',
+    autoConfirmNote:
+      'Если договорились — поровну между отмеченными. Если нет — каждый сам выбирает сумму.\nБез ответа через сутки сумма разделится поровну между отмеченными.',
     calculatedAmountNote: (explanation) =>
       explanation
-        ? `Итог посчитан так: ${explanation}. Верно?`
-        : 'Итог посчитан автоматически. Верно?',
+        ? `Итог посчитан так: ${explanation}. Проверьте итог перед записью.`
+        : 'Итог посчитан автоматически. Проверьте итог перед записью.',
     clarification: (question) => question,
     clarificationMissingAmountAndCurrency: 'Сколько стоило и в какой валюте?',
     clarificationMissingAmount: 'Сколько стоило?',
@@ -276,14 +277,16 @@ export const ruBotTranslations: BotTranslationCatalog = {
     chipInStartedToast: 'Готово: теперь каждый скидывается по желанию',
     chipInPayerOnly: 'Предложить скинуться может только тот, кто платил',
     chipInClosed: 'Этот счёт уже закрыт',
+    chipInOtherCurrency: 'Скинуться по желанию можно только на покупку в валюте счёта',
+    chipInBillNotOpen:
+      'Счёт для этой покупки сейчас не открыт, так что сбор не начать. Можно записать поровну.',
     payerLine: (displayName) => `💳 ${displayName}`,
     payerSplitLine: (displayName, split) => `💳 ${displayName} · ${split}`,
     billLine: (month) => `🧾 В счёт за ${month}`,
     payerFallbackQuestion: 'Не ясно, кто платил. Выберите ниже.',
     payerButton: (displayName) => displayName,
     payerSelectedToast: (displayName) => `Платит ${displayName}`,
-    confirmButton: '💾 Записать',
-    calculatedConfirmButton: '👍 Верно',
+    equalSplitButton: '⚖️ Поровну',
     calculatedFixAmountButton: 'Исправить сумму',
     cancelButton: 'Отмена',
     calculatedFixAmountPrompt: '✏️ Напишите в ответ правильную сумму с валютой — пересчитаю.',

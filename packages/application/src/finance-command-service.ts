@@ -5747,6 +5747,14 @@ export function createFinanceCommandService(
         ])
         return { members, openPeriod: cycle?.period ?? null }
       },
+      async bill(period) {
+        const cycle = await rawDependencies.repository.getCycleByPeriod(period)
+        if (cycle) return { currency: cycle.currency, closed: Boolean(cycle.closedAt) }
+        const settings = await householdConfigurationRepository.getHouseholdBillingSettings(
+          dependencies.householdId
+        )
+        return { currency: settings.settlementCurrency, closed: false }
+      },
       purchase: (purchaseId) => rawDependencies.repository.getParsedPurchase(purchaseId),
       async saveSplit(purchase, shares) {
         const members = await householdConfigurationRepository.listHouseholdMembers(

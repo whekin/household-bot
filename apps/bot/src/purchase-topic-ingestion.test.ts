@@ -227,7 +227,12 @@ describe('buildPurchaseAcknowledgement', () => {
     const [headline, split, ...rest] = result!.split('\n')
     expect(headline).toBe('🛒 <b>toilet paper · 30 ₾</b>')
     expect(split).toBe('For one person')
-    expect(rest).toEqual(['', 'Confirms itself in a day if nobody answers'])
+    expect(rest).toEqual([
+      '',
+      ...'Agreed on it? Split it evenly between those ticked. If not, everyone picks their own amount.\nWith no answer in a day, it splits evenly between those ticked.'.split(
+        '\n'
+      )
+    ])
     expect(result).not.toContain('Dima')
   })
 
@@ -250,9 +255,11 @@ describe('buildPurchaseAcknowledgement', () => {
     expect(split).toBe('For one person')
     expect(rest).toEqual([
       '',
-      'Total worked out as 5 x 6 lari = 30 lari. Right?',
+      'Total worked out as 5 x 6 lari = 30 lari. Check it before saving.',
       '',
-      'Confirms itself in a day if nobody answers'
+      ...'Agreed on it? Split it evenly between those ticked. If not, everyone picks their own amount.\nWith no answer in a day, it splits evenly between those ticked.'.split(
+        '\n'
+      )
     ])
   })
 
@@ -336,7 +343,12 @@ describe('buildPurchaseAcknowledgement', () => {
     const [headline, split, ...rest] = result!.split('\n')
     expect(headline).toBe('🛒 <b>туалетная бумага · 30 ₾</b>')
     expect(split).toBe('На одного')
-    expect(rest).toEqual(['', 'Без ответа подтвердится через сутки'])
+    expect(rest).toEqual([
+      '',
+      ...'Если договорились — поровну между отмеченными. Если нет — каждый сам выбирает сумму.\nБез ответа через сутки сумма разделится поровну между отмеченными.'.split(
+        '\n'
+      )
+    ])
   })
 })
 
@@ -882,6 +894,259 @@ describe('registerPurchaseTopicCallbacks', () => {
 
     expect(repository.confirmed).toEqual(['pm-1'])
   })
+
+  function savedResult(status: 'confirmed' | 'already_confirmed') {
+    return {
+      status,
+      purchaseMessageId: 'pm-1',
+      householdId: config.householdId,
+      participants: [],
+      parsedAmountMinor: 1001n,
+      parsedCurrency: 'GEL' as const,
+      parsedItemDescription: 'shovel',
+      payerMemberId: 'member-1',
+      payerDisplayName: null,
+      amountSource: null,
+      calculationExplanation: null,
+      parserConfidence: 95,
+      parserMode: 'llm' as const
+    }
+  }
+
+  function noticeServiceFake(mapped = true) {
+    const replacedFor: string[] = []
+    const syncedFor: string[] = []
+    return {
+      replacedFor,
+      syncedFor,
+      service: {
+        replaceExistingPurchaseMessage: async (input: { purchaseId: string }) => {
+          replacedFor.push(input.purchaseId)
+          return true
+        },
+        syncPurchase: async (input: { purchaseId: string }) => {
+          syncedFor.push(input.purchaseId)
+          return mapped
+        }
+      }
+    }
+  }
+
+  function answers(calls: Array<{ method: string; payload: unknown }>) {
+    return calls
+      .filter((call) => call.method === 'answerCallbackQuery')
+      .map((call) => call.payload as { text?: string; show_alert?: boolean })
+  }
+
+  test('«По желанию» saves the proposal as a chip-in and redraws the card', async () => {
+    const bot = createTestBot()
+    const calls = captureCalls(bot)
+    const chipIns: Array<{ id: string; actor: string; ask: unknown; period: string | null }> = []
+    const repository = {
+      ...createRepositoryFake(),
+      confirmAsChipIn: async (
+        id: string,
+        actor: string,
+        options: { ask: unknown; openPeriod: (householdId: string) => Promise<string | null> }
+      ) => {
+        chipIns.push({
+          id,
+          actor,
+          ask: options.ask,
+          period: await options.openPeriod(config.householdId)
+        })
+        return savedResult('confirmed')
+      }
+    }
+    const notices = noticeServiceFake()
+
+    registerPurchaseTopicCallbacks(
+      bot,
+      createHouseholdRepositoryForPurchases(),
+      repository as never,
+      {
+        purchaseTopicNoticeService: notices.service as never,
+        chipInOpenPeriod: async () => '2026-12'
+      }
+    )
+
+    await bot.handleUpdate(callbackUpdate('purchase:chipin:pm-1') as never)
+
+    expect(chipIns).toEqual([
+      { id: 'pm-1', actor: '10002', ask: { kind: 'fraction', denominator: 3 }, period: '2026-12' }
+    ])
+    expect(repository.confirmed).toEqual([])
+    expect(answers(calls)).toEqual([
+      expect.objectContaining({ text: 'Готово: теперь каждый скидывается по желанию' })
+    ])
+    expect(notices.replacedFor).toEqual(['pm-1'])
+    expect(notices.syncedFor).toEqual([])
+    expect(calls.some((call) => call.method === 'editMessageText')).toBe(false)
+  })
+
+  test('only the payer can start a chip-in, and only into an open bill', async () => {
+    for (const [status, text] of [
+      ['payer_only', 'Предложить скинуться может только тот, кто платил'],
+      [
+        'closed',
+        'Счёт для этой покупки сейчас не открыт, так что сбор не начать. Можно записать поровну.'
+      ]
+    ] as const) {
+      const bot = createTestBot()
+      const calls = captureCalls(bot)
+      const repository = {
+        ...createRepositoryFake(),
+        confirmAsChipIn: async () => ({ status, householdId: config.householdId })
+      }
+      registerPurchaseTopicCallbacks(
+        bot,
+        createHouseholdRepositoryForPurchases(),
+        repository as never,
+        { chipInOpenPeriod: async () => '2026-12' }
+      )
+
+      await bot.handleUpdate(callbackUpdate('purchase:chipin:pm-1') as never)
+
+      expect(answers(calls)).toEqual([expect.objectContaining({ text, show_alert: true })])
+      expect(calls.some((call) => call.method === 'editMessageText')).toBe(false)
+    }
+  })
+
+  test('a toggle or payer pick redrawn after a save or a cancel puts that card back', async () => {
+    for (const [callback, status, mapped] of [
+      ['purchase:participant:participant-1', 'confirmed', true],
+      ['purchase:participant:participant-1', 'confirmed', false],
+      ['purchase:participant:participant-1', 'cancelled', true],
+      ['purchase:payer:pm-1:member-1', 'confirmed', true],
+      ['purchase:payer:pm-1:member-1', 'confirmed', false],
+      ['purchase:payer:pm-1:member-1', 'cancelled', true]
+    ] as const) {
+      const bot = createTestBot()
+      const calls = captureCalls(bot)
+      const repository = {
+        ...createRepositoryFake(),
+        toggleParticipant: async () => ({
+          ...savedResult('confirmed'),
+          status: 'updated' as const
+        }),
+        selectPayer: async () => ({
+          ...savedResult('confirmed'),
+          status: 'selected' as const
+        }),
+        proposalStatus: async () => status
+      }
+      const notices = noticeServiceFake(mapped)
+      registerPurchaseTopicCallbacks(
+        bot,
+        createHouseholdRepositoryForPurchases(),
+        repository as never,
+        { purchaseTopicNoticeService: notices.service as never }
+      )
+
+      await bot.handleUpdate(callbackUpdate(callback) as never)
+
+      const edits = calls
+        .filter((call) => call.method === 'editMessageText')
+        .map((call) => call.payload as { reply_markup?: { inline_keyboard: unknown[] } })
+      if (status === 'confirmed') {
+        expect(edits).toHaveLength(1)
+        expect(notices.syncedFor).toEqual(['pm-1'])
+        // No card anywhere yet: it was saved from this proposal, so it goes here.
+        expect(notices.replacedFor).toEqual(mapped ? [] : ['pm-1'])
+      } else {
+        expect(notices.replacedFor).toEqual([])
+        expect(edits).toHaveLength(2)
+        expect(edits[1]?.reply_markup?.inline_keyboard).toEqual([])
+        expect(notices.syncedFor).toEqual([])
+      }
+    }
+  })
+
+  test('a cancel that lost to a save keeps the saved card', async () => {
+    const bot = createTestBot()
+    const calls = captureCalls(bot)
+    const repository = {
+      ...createRepositoryFake(),
+      cancel: async () => savedResult('already_confirmed')
+    }
+    const notices = noticeServiceFake()
+    registerPurchaseTopicCallbacks(
+      bot,
+      createHouseholdRepositoryForPurchases(),
+      repository as never,
+      {
+        purchaseTopicNoticeService: notices.service as never
+      }
+    )
+
+    await bot.handleUpdate(callbackUpdate('purchase:cancel:pm-1') as never)
+
+    expect(answers(calls).map((answer) => answer.text)).toEqual(['Уже записано'])
+    expect(notices.replacedFor).toEqual([])
+    expect(notices.syncedFor).toEqual(['pm-1'])
+    expect(calls.some((call) => call.method === 'editMessageText')).toBe(false)
+  })
+
+  test('a saved chip-in is audited even when the tap cannot be answered', async () => {
+    const bot = createTestBot()
+    bot.api.config.use(async (prev, method, payload) => {
+      if (method === 'answerCallbackQuery') throw new Error('query is too old')
+      return prev(method, payload)
+    })
+    captureCalls(bot)
+    const events: Array<{ eventType: string; metadata: { chipIn?: boolean } }> = []
+    const repository = {
+      ...createRepositoryFake(),
+      confirmAsChipIn: async () => savedResult('confirmed')
+    }
+    const households = Object.assign(
+      createHouseholdRepositoryForPurchases() as Record<string, unknown>,
+      { getHouseholdMember: async () => ({ id: 'member-1', displayName: 'Стас' }) }
+    )
+    registerPurchaseTopicCallbacks(bot, households as never, repository as never, {
+      purchaseTopicNoticeService: noticeServiceFake().service as never,
+      auditNotificationService: {
+        recordEvent: async (event: { eventType: string; metadata: { chipIn?: boolean } }) => {
+          events.push(event)
+        }
+      } as never,
+      chipInOpenPeriod: async () => '2026-12'
+    })
+
+    await bot.handleUpdate(callbackUpdate('purchase:chipin:pm-1') as never)
+
+    expect(events).toEqual([
+      expect.objectContaining({
+        eventType: 'purchase.confirmed',
+        metadata: expect.objectContaining({ chipIn: true })
+      })
+    ])
+  })
+
+  test('a late tap redraws only the purchase card it already has', async () => {
+    const bot = createTestBot()
+    const calls = captureCalls(bot)
+    const repository = {
+      ...createRepositoryFake(),
+      confirm: async () => savedResult('already_confirmed'),
+      confirmAsChipIn: async () => savedResult('already_confirmed')
+    }
+    const notices = noticeServiceFake()
+    registerPurchaseTopicCallbacks(
+      bot,
+      createHouseholdRepositoryForPurchases(),
+      repository as never,
+      { purchaseTopicNoticeService: notices.service as never, chipInOpenPeriod: async () => null }
+    )
+
+    await bot.handleUpdate(callbackUpdate('purchase:confirm:pm-1') as never)
+    await bot.handleUpdate(callbackUpdate('purchase:chipin:pm-1') as never)
+
+    expect(answers(calls).map((answer) => answer.text)).toEqual(['Уже записано', 'Уже записано'])
+    expect(notices.replacedFor).toEqual([])
+    expect(notices.syncedFor).toEqual(['pm-1', 'pm-1'])
+    expect(calls.some((call) => call.method === 'editMessageText')).toBe(false)
+  })
 })
 
 describe('handlePurchaseMessageResult', () => {
@@ -889,16 +1154,33 @@ describe('handlePurchaseMessageResult', () => {
 
   function fakeContext() {
     const replies: string[] = []
+    const keyboards: unknown[] = []
     const ctx = {
       msg: { message_id: 10 },
       me: { id: 1 },
-      async reply(text: string) {
+      async reply(text: string, options?: { reply_markup?: { inline_keyboard: unknown } }) {
         replies.push(text)
+        keyboards.push(options?.reply_markup?.inline_keyboard)
         return { message_id: 777, date: 1_700_000_000 }
       }
     }
-    return { ctx: ctx as never, replies }
+    return { ctx: ctx as never, replies, keyboards }
   }
+
+  test('the proposal asks how to split: evenly or by choice', async () => {
+    const { ctx, keyboards } = fakeContext()
+
+    await handlePurchaseMessageResult(ctx, record, proposal, 'ru', undefined)
+
+    const rows = keyboards[0] as Array<Array<{ text: string; callback_data: string }>>
+    expect(rows.slice(-2)).toEqual([
+      [
+        { text: '⚖️ Поровну', callback_data: 'purchase:confirm:pm-1' },
+        { text: '🤝 По желанию', callback_data: 'purchase:chipin:pm-1' }
+      ],
+      [{ text: 'Отмена', callback_data: 'purchase:cancel:pm-1' }]
+    ])
+  })
 
   const proposal = {
     status: 'pending_confirmation' as const,
@@ -934,7 +1216,7 @@ describe('handlePurchaseMessageResult', () => {
     })
 
     expect(replies).toHaveLength(1)
-    expect(replies[0]).toContain('Без ответа подтвердится через сутки')
+    expect(replies[0]).toContain('Без ответа через сутки сумма разделится поровну')
     expect(recorded).toEqual([
       {
         purchaseMessageId: 'pm-1',

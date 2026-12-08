@@ -3,7 +3,8 @@ import { schema } from '@household/db'
 import { purchaseBillingPeriod, type Instant } from '@household/domain'
 import { eq } from 'drizzle-orm'
 
-type Db = ReturnType<typeof createDbClient>['db']
+// A client or a transaction: it only reads.
+type Db = Pick<ReturnType<typeof createDbClient>['db'], 'select'>
 
 /**
  * The bill (YYYY-MM) a purchase confirmed at `at` goes into, under the household's
