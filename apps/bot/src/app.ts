@@ -866,6 +866,9 @@ export async function createBotRuntimeApp(): Promise<BotRuntimeApp> {
       financeServiceForHousehold,
       ...(auditNotificationService ? { auditNotificationService } : {}),
       ...(livePaymentCardService ? { livePaymentCardService } : {}),
+      ...(paymentCardRepositoryClient
+        ? { paymentCards: paymentCardRepositoryClient.repository }
+        : {}),
       ...(overdueDigestService ? { overdueDigests: overdueDigestService } : {}),
       ...(runtime.miniAppUrl ? { miniAppUrl: runtime.miniAppUrl } : {}),
       ...(bot.botInfo?.username ? { botUsername: bot.botInfo.username } : {}),

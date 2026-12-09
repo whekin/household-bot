@@ -6,7 +6,7 @@ import type {
   FinanceDashboard,
   HouseholdAuditNotificationService
 } from '@household/application'
-import { Money } from '@household/domain'
+import { Money, Temporal } from '@household/domain'
 import type { Logger } from '@household/observability'
 
 import { createTelegramBot } from './bot'
@@ -346,6 +346,7 @@ function setupBot(
     livePaymentCardService?: Parameters<
       typeof registerPaymentReminderActions
     >[0]['livePaymentCardService']
+    paymentCards?: Parameters<typeof registerPaymentReminderActions>[0]['paymentCards']
   } = {}
 ) {
   const bot = createTelegramBot('000000:test-token')
@@ -403,6 +404,7 @@ function setupBot(
     ...(options.livePaymentCardService
       ? { livePaymentCardService: options.livePaymentCardService }
       : {}),
+    ...(options.paymentCards ? { paymentCards: options.paymentCards } : {}),
     logger
   })
 
@@ -499,6 +501,34 @@ describe('registerPaymentReminderActions', () => {
     expect(JSON.stringify(editCall?.payload)).not.toContain('pr:d:')
     expect(JSON.stringify(editCall?.payload)).not.toContain('reminder_util:guided')
     expect(JSON.stringify(editCall?.payload)).not.toContain('reminder_util:template')
+  })
+
+  test('a reminder in the payments topic is redrawn as a reminder, not a payment card', async () => {
+    const { bot, calls } = setupBot({
+      dashboard: utilityPaymentDashboard(),
+      paymentCards: {
+        findPaymentCard: async (input) => ({
+          householdId: 'household-1',
+          kind: 'utilities',
+          period: '2026-05',
+          surface: 'reminder',
+          locale: 'en',
+          telegramChatId: input.telegramChatId,
+          telegramThreadId: '777',
+          telegramMessageId: input.telegramMessageId,
+          createdAt: Temporal.Instant.from('2026-05-01T00:00:00Z'),
+          updatedAt: Temporal.Instant.from('2026-05-01T00:00:00Z')
+        })
+      }
+    })
+
+    await bot.handleUpdate(
+      rentReminderCallbackUpdate('pr:d:utilities:2026-05:details', 777) as never
+    )
+
+    const editCall = calls.find((call) => call.method === 'editMessageText')
+    // Only the reminder carries the hint about entering bills by reply.
+    expect(JSON.stringify(editCall?.payload)).toContain('Reply to this message')
   })
 
   test('treats duplicate paid clicks as already paid without a duplicate audit event', async () => {

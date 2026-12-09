@@ -4,7 +4,10 @@ import type {
   HouseholdAuditNotificationService
 } from '@household/application'
 import type { Logger } from '@household/observability'
-import type { HouseholdConfigurationRepository } from '@household/ports'
+import type {
+  HouseholdConfigurationRepository,
+  TelegramPaymentCardRepository
+} from '@household/ports'
 import type { Bot, Context } from 'grammy'
 
 import { resolveReminderTopicActorContext } from './reminder-topic-context'
@@ -18,6 +21,7 @@ import {
   type PaymentReminderKind,
   type PaymentReminderViewMode
 } from './payment-reminder-content'
+import { billViewRow } from './bill-view-row'
 import { buildPaymentInstructionContent } from './payment-instruction-content'
 import { paymentCardCopy } from './i18n/payment-cards'
 import type { BotLocale } from './i18n'
@@ -140,6 +144,8 @@ export function registerPaymentReminderActions(options: {
   financeServiceForHousehold: (householdId: string) => FinanceCommandService
   auditNotificationService?: HouseholdAuditNotificationService
   livePaymentCardService?: LivePaymentCardService
+  /** Says what kind of card was pressed, so it is redrawn as the same kind. */
+  paymentCards?: Pick<TelegramPaymentCardRepository, 'findPaymentCard'>
   overdueDigests?: Pick<OverdueDigestService, 'find' | 'redraw'>
   botUsername?: string
   miniAppUrl?: string
@@ -216,10 +222,28 @@ export function registerPaymentReminderActions(options: {
       return
     }
 
-    const buildContent =
-      action.topicRole === 'payments'
-        ? buildPaymentInstructionContent
-        : buildScheduledPaymentReminderContent
+    // The card's own kind decides, not the topic: reminders and payment cards share the
+    // payments topic. A card the bot does not keep falls back to the topic.
+    const message = ctx.callbackQuery?.message
+    const card =
+      message && options.paymentCards
+        ? await options.paymentCards
+            .findPaymentCard({
+              telegramChatId: message.chat.id.toString(),
+              telegramMessageId: message.message_id.toString()
+            })
+            .catch((error: unknown) => {
+              options.logger?.warn(
+                { event: 'payment_reminder.card_lookup_failed', error },
+                'Could not look up the pressed card; redrawing it by its topic'
+              )
+              return null
+            })
+        : null
+    const isInstruction = card ? card.surface === 'instruction' : action.topicRole === 'payments'
+    const buildContent = isInstruction
+      ? buildPaymentInstructionContent
+      : buildScheduledPaymentReminderContent
     const content = buildContent({
       locale: action.actorContext.locale,
       kind: action.kind,
@@ -230,7 +254,22 @@ export function registerPaymentReminderActions(options: {
       ...(options.botUsername ? { botUsername: options.botUsername } : {}),
       ...(options.miniAppUrl ? { miniAppUrl: options.miniAppUrl } : {})
     })
-    await safeEditCallbackMessage(ctx, content, options.logger)
+    // A /bill card keeps its row of view buttons under the content.
+    await safeEditCallbackMessage(
+      ctx,
+      card?.surface === 'bill'
+        ? {
+            ...content,
+            replyMarkup: {
+              inline_keyboard: [
+                ...(content.replyMarkup?.inline_keyboard ?? []),
+                billViewRow(card.locale, 'household')
+              ]
+            }
+          }
+        : content,
+      options.logger
+    )
   }
 
   options.bot.callbackQuery(PAYMENT_REMINDER_DETAILS_PATTERN, async (ctx) => {
