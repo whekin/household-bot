@@ -670,6 +670,60 @@ export function buildAuditNotificationViewReplyMarkup(input: {
   }
 }
 
+/**
+ * Where an event is posted, if anywhere: the topic it is about (the main chat without
+ * one). Everything is kept as history; only what the chat does not show already is
+ * posted. Purchases have their own notices in the purchase topic, a payment redraws the
+ * bill cards, and a plan change has its own notice. What the assistant changed, often
+ * from a private chat, shows nowhere else, nor does a payment recorded for someone else.
+ */
+function deliveryFor(event: {
+  eventType: string
+  actorMemberId: string | null
+  metadata: Record<string, unknown>
+}): { role: 'payments' | 'purchase'; silent: boolean } | null {
+  switch (event.eventType) {
+    case PAYMENT_FULLY_PAID_EVENT:
+      return { role: 'payments', silent: false }
+    case 'payment.updated':
+    case 'payment.deleted':
+    case 'rent.updated':
+    case 'agent.update_payment':
+    case 'agent.delete_payment':
+    case 'agent.set_period_rent':
+      return { role: 'payments', silent: true }
+    case 'agent.update_purchase':
+    case 'agent.delete_purchase':
+    case 'agent.set_purchase_participants':
+      return { role: 'purchase', silent: true }
+    // Marking someone else paid: they should hear it, and the bill card only changes.
+    // A proposal confirmed in the payments topic says so there already (`shownInChat`).
+    case 'payment.recorded':
+    case 'payment_period.closed':
+    case 'utility_plan.resolved':
+    case 'utility_plan.settled':
+      return forSomeoneElse(event) ? { role: 'payments', silent: true } : null
+    default:
+      return null
+  }
+}
+
+/** The event marks a member other than the one who did it, or the whole household. */
+function forSomeoneElse(event: {
+  actorMemberId: string | null
+  metadata: Record<string, unknown>
+}): boolean {
+  if (!event.actorMemberId || event.metadata.shownInChat === true) return false
+  if (event.metadata.allMembers === true) return true
+  const ids = [
+    event.metadata.memberId,
+    ...(Array.isArray(event.metadata.closedMembers)
+      ? event.metadata.closedMembers.map((member: { memberId?: unknown }) => member?.memberId)
+      : [])
+  ].filter((id): id is string => typeof id === 'string')
+  return ids.some((id) => id !== event.actorMemberId)
+}
+
 function categoryEnabled(
   category: HouseholdAuditNotificationCategory,
   settings: HouseholdNotificationSettingsRecord
@@ -699,6 +753,7 @@ export function createHouseholdAuditNotificationService(input: {
     text: string
     parseMode?: 'HTML'
     replyMarkup?: unknown
+    silent?: boolean
   }) => Promise<HouseholdAuditNotificationSendResult | void>
   /**
    * Reads where a payment kind stands after a payment event. With it, rent lines carry
@@ -800,50 +855,57 @@ export function createHouseholdAuditNotificationService(input: {
           return event
         }
 
-        const [chat, topic] = await Promise.all([
-          chatForLocale
-            ? Promise.resolve(chatForLocale)
-            : input.householdConfigurationRepository.getHouseholdChatByHouseholdId(
-                event.householdId
-              ),
-          input.householdConfigurationRepository.getHouseholdTopicBinding(
-            event.householdId,
-            'notifications'
-          )
-        ])
+        const delivery = deliveryFor(event)
+        if (!delivery) {
+          await markSkipped(event.id, 'shown_elsewhere')
+        } else {
+          const [chat, topic] = await Promise.all([
+            chatForLocale
+              ? Promise.resolve(chatForLocale)
+              : input.householdConfigurationRepository.getHouseholdChatByHouseholdId(
+                  event.householdId
+                ),
+            input.householdConfigurationRepository.getHouseholdTopicBinding(
+              event.householdId,
+              delivery.role
+            )
+          ])
 
-        if (!chat || !topic) {
-          await markSkipped(event.id, 'notification_topic_unavailable')
-          return event
+          if (!chat) {
+            await markSkipped(event.id, 'household_chat_unavailable')
+            return event
+          }
+          const threadId = topic?.telegramThreadId ?? null
+
+          const sent = await input.sendTopicMessage({
+            householdId: event.householdId,
+            chatId: chat.telegramChatId,
+            threadId,
+            text: event.summaryText,
+            ...(delivery.silent ? { silent: true } : {}),
+            ...(eventInput.parseMode ? { parseMode: eventInput.parseMode } : {}),
+            ...(eventInput.replyMarkup !== undefined || rendered.details
+              ? {
+                  replyMarkup:
+                    eventInput.replyMarkup ??
+                    buildAuditNotificationViewReplyMarkup({
+                      eventId: event.id,
+                      locale,
+                      viewMode: 'compact'
+                    })
+                }
+              : {})
+          })
+
+          await input.repository.updateAuditEventDelivery({
+            eventId: event.id,
+            deliveryStatus: 'sent',
+            deliveredTelegramChatId: chat.telegramChatId,
+            deliveredTelegramThreadId: threadId,
+            deliveredTelegramMessageId: sent?.telegramMessageId ?? null,
+            deliveryError: null
+          })
         }
-
-        const sent = await input.sendTopicMessage({
-          householdId: event.householdId,
-          chatId: chat.telegramChatId,
-          threadId: topic.telegramThreadId,
-          text: event.summaryText,
-          ...(eventInput.parseMode ? { parseMode: eventInput.parseMode } : {}),
-          ...(eventInput.replyMarkup !== undefined || rendered.details
-            ? {
-                replyMarkup:
-                  eventInput.replyMarkup ??
-                  buildAuditNotificationViewReplyMarkup({
-                    eventId: event.id,
-                    locale,
-                    viewMode: 'compact'
-                  })
-              }
-            : {})
-        })
-
-        await input.repository.updateAuditEventDelivery({
-          eventId: event.id,
-          deliveryStatus: 'sent',
-          deliveredTelegramChatId: chat.telegramChatId,
-          deliveredTelegramThreadId: topic?.telegramThreadId ?? null,
-          deliveredTelegramMessageId: sent?.telegramMessageId ?? null,
-          deliveryError: null
-        })
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error)
         input.logger?.warn(

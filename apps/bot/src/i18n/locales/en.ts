@@ -112,8 +112,6 @@ export const enBotTranslations: BotTranslationCatalog = {
           return 'Bills and payments'
         case 'chores':
           return 'Chores'
-        case 'notifications':
-          return 'Notifications'
       }
     },
     setupTopicSuggestedName: (role) => {
@@ -126,8 +124,6 @@ export const enBotTranslations: BotTranslationCatalog = {
           return 'Bills and payments'
         case 'chores':
           return 'House chores'
-        case 'notifications':
-          return 'Notifications'
       }
     },
     onlyInviteAdmins: '🔒 Only admins can invite people.',

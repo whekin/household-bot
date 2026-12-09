@@ -1,13 +1,7 @@
 import type { CurrencyCode, Instant, SupportedLocale } from '@household/domain'
 import type { HouseholdTarget } from './reminders'
 
-export const HOUSEHOLD_TOPIC_ROLES = [
-  'purchase',
-  'feedback',
-  'payments',
-  'chores',
-  'notifications'
-] as const
+export const HOUSEHOLD_TOPIC_ROLES = ['purchase', 'feedback', 'payments', 'chores'] as const
 export const HOUSEHOLD_MEMBER_LIFECYCLE_STATUSES = ['active', 'away', 'left'] as const
 export const HOUSEHOLD_PAYMENT_BALANCE_ADJUSTMENT_POLICIES = [
   'utilities',

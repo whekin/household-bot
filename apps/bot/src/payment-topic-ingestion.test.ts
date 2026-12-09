@@ -825,8 +825,10 @@ describe('publishAgentPaymentProposal', () => {
       'member-2'
     ])
     expect(resolvedMemberIds.sort()).toEqual(['member-1', 'member-2'])
-    expect(calls.some((call) => call.method === 'auditNotification')).toBe(true)
-    // The month's milestone belongs to the notifications feed, not this topic.
+    // Confirmed in the group: the proposal itself shows it, so the feed does not repeat it.
+    const audit = calls.find((call) => call.method === 'auditNotification')
+    expect(audit?.payload).toMatchObject({ metadata: { shownInChat: true } })
+    // The month's milestone comes from the audit feed, not from this card.
     expect(
       calls.some(
         (call) =>

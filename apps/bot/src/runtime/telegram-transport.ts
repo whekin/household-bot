@@ -6,6 +6,8 @@ export interface TelegramTopicMessageInput {
   text: string
   parseMode?: 'HTML'
   replyMarkup?: unknown
+  /** Delivered without a sound: for news nobody has to act on. */
+  silent?: boolean
 }
 
 export interface TelegramTopicPhotoInput {
@@ -51,7 +53,8 @@ export function createTelegramTransport(bot: Bot): TelegramTransport {
           ? {
               reply_markup: input.replyMarkup as never
             }
-          : {})
+          : {}),
+        ...(input.silent ? { disable_notification: true } : {})
       })
 
       return {

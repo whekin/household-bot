@@ -112,8 +112,6 @@ export const ruBotTranslations: BotTranslationCatalog = {
           return 'Счета и оплаты'
         case 'chores':
           return 'Дела'
-        case 'notifications':
-          return 'Уведомления'
       }
     },
     setupTopicSuggestedName: (role) => {
@@ -126,8 +124,6 @@ export const ruBotTranslations: BotTranslationCatalog = {
           return 'Счета и оплаты'
         case 'chores':
           return 'Дела по дому'
-        case 'notifications':
-          return 'Уведомления'
       }
     },
     onlyInviteAdmins: '🔒 Приглашать могут только админы.',

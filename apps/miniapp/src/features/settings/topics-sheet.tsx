@@ -10,8 +10,7 @@ export function topicRoleLabel(role: MiniAppTopicBinding['role'], copy: Copy): s
     purchase: copy.topicPurchase,
     feedback: copy.topicFeedback,
     payments: copy.topicPayments,
-    chores: copy.topicChores,
-    notifications: copy.topicNotifications
+    chores: copy.topicChores
   }
   return labels[role] ?? role
 }

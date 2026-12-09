@@ -1169,11 +1169,10 @@ describe('registerHouseholdSetupCommands', () => {
         '',
         'Next, give each conversation its topic.',
         '',
-        '<b>Topics: 0 of 5</b>',
+        '<b>Topics: 0 of 4</b>',
         'Create the missing ones below or bind your own: /bind inside a topic.',
         '⬜ Purchases  ⬜ Bills and payments',
-        '⬜ Chores  ⬜ Anonymous',
-        '⬜ Notifications'
+        '⬜ Chores  ⬜ Anonymous'
       ].join('\n')
     )
     expect(calls[1]?.payload).toMatchObject({ parse_mode: 'HTML' })
@@ -1184,10 +1183,7 @@ describe('registerHouseholdSetupCommands', () => {
           { text: '+ Bills and payments', callback_data: 'setup_topic:create:payments' },
           { text: '+ Chores', callback_data: 'setup_topic:create:chores' }
         ],
-        [
-          { text: '+ Anonymous', callback_data: 'setup_topic:create:feedback' },
-          { text: '+ Notifications', callback_data: 'setup_topic:create:notifications' }
-        ],
+        [{ text: '+ Anonymous', callback_data: 'setup_topic:create:feedback' }],
         [
           {
             text: 'Join the household',
@@ -1323,7 +1319,7 @@ describe('registerHouseholdSetupCommands', () => {
         message_id: 91
       }
     })
-    expect(editedText).toContain('<b>Topics: 1 of 5</b>')
+    expect(editedText).toContain('<b>Topics: 1 of 4</b>')
     expect(editedText).toContain('✅ Purchases  ⬜ Bills and payments')
 
     expect(await repository.getHouseholdTopicBinding('household-1', 'purchase')).toMatchObject({

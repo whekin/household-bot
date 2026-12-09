@@ -38,8 +38,7 @@ const HOUSEHOLD_TOPIC_ROLE_ORDER: readonly HouseholdTopicRole[] = [
   'purchase',
   'payments',
   'chores',
-  'feedback',
-  'notifications'
+  'feedback'
 ]
 
 function commandArgText(ctx: Context): string {
@@ -1002,9 +1001,7 @@ export function registerHouseholdSetupCommands(options: {
 
   if (options.promptRepository) {
     options.bot.callbackQuery(
-      new RegExp(
-        `^${SETUP_CREATE_TOPIC_CALLBACK_PREFIX}(purchase|feedback|payments|chores|notifications)$`
-      ),
+      new RegExp(`^${SETUP_CREATE_TOPIC_CALLBACK_PREFIX}(purchase|feedback|payments|chores)$`),
       async (ctx) => {
         const locale = await resolveReplyLocale({
           ctx,
@@ -1118,7 +1115,7 @@ export function registerHouseholdSetupCommands(options: {
     )
 
     options.bot.callbackQuery(
-      /^bind_topic:(purchase|feedback|payments|chores|notifications):(\d+)$/,
+      /^bind_topic:(purchase|feedback|payments|chores):(\d+)$/,
       async (ctx) => {
         const locale = await resolveReplyLocale({
           ctx,

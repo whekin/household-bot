@@ -989,8 +989,7 @@ function buildAdminSettings(): MiniAppAdminSettingsPayload {
       { role: 'purchase', telegramThreadId: '101', topicName: 'Purchases' },
       { role: 'feedback', telegramThreadId: '102', topicName: 'Anonymous feedback' },
       { role: 'payments', telegramThreadId: '104', topicName: 'Счета и оплаты' },
-      { role: 'chores', telegramThreadId: '103', topicName: 'Дела по дому' },
-      { role: 'notifications', telegramThreadId: '105', topicName: 'Notifications' }
+      { role: 'chores', telegramThreadId: '103', topicName: 'Дела по дому' }
     ],
     categories: utilityCategories.map((category, index) => ({
       id: `cat-${category.slug}`,

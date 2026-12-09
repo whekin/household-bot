@@ -12,7 +12,6 @@ import type {
 } from '@household/ports'
 
 import {
-  buildAuditNotificationViewReplyMarkup,
   createHouseholdAuditNotificationService,
   getAuditNotificationDetails,
   renderAuditNotification
@@ -120,7 +119,8 @@ class AuditNotificationRepositoryStub implements HouseholdAuditNotificationRepos
 }
 
 function householdRepository(input?: {
-  notificationThreadId?: string | null
+  paymentsThreadId?: string | null
+  purchaseThreadId?: string | null
   defaultLocale?: 'en' | 'ru'
 }): Pick<
   HouseholdConfigurationRepository,
@@ -138,7 +138,12 @@ function householdRepository(input?: {
       }
     },
     async getHouseholdTopicBinding(householdId, role) {
-      const threadId = role === 'notifications' ? input?.notificationThreadId : null
+      const threadId =
+        role === 'payments'
+          ? input?.paymentsThreadId
+          : role === 'purchase'
+            ? input?.purchaseThreadId
+            : null
       if (!threadId) {
         return null
       }
@@ -510,23 +515,23 @@ describe('renderAuditNotification', () => {
 })
 
 describe('createHouseholdAuditNotificationService', () => {
-  test('uses enabled category defaults and sends to notifications topic', async () => {
+  test('posts a payment change quietly to the payments topic', async () => {
     const repository = new AuditNotificationRepositoryStub()
     const sentMessages: {
       chatId: string
       threadId: string | null
-      text: string
+      silent: boolean | undefined
     }[] = []
     const service = createHouseholdAuditNotificationService({
       repository,
       householdConfigurationRepository: householdRepository({
-        notificationThreadId: '501'
+        paymentsThreadId: '501'
       }),
       sendTopicMessage: async (message) => {
         sentMessages.push({
           chatId: message.chatId,
           threadId: message.threadId,
-          text: message.text
+          silent: message.silent
         })
         return { telegramMessageId: '9001' }
       }
@@ -536,20 +541,12 @@ describe('createHouseholdAuditNotificationService', () => {
       householdId: 'household-1',
       actorMemberId: 'member-1',
       actorDisplayName: 'Alex',
-      eventType: 'purchase.created',
-      category: 'purchase_events',
-      summaryText: 'Alex added purchase: groceries 42 GEL',
-      metadata: { purchaseId: 'purchase-1' }
+      eventType: 'payment.deleted',
+      category: 'payment_events',
+      summaryText: 'Alex deleted payment: rent 500 GEL'
     })
 
-    expect(event!.deliveryStatus).toBe('pending')
-    expect(sentMessages).toEqual([
-      {
-        chatId: '-100123',
-        threadId: '501',
-        text: '🛒 Alex: shared purchase'
-      }
-    ])
+    expect(sentMessages).toEqual([{ chatId: '-100123', threadId: '501', silent: true }])
     expect(repository.events.get(event!.id)).toMatchObject({
       deliveryStatus: 'sent',
       deliveredTelegramThreadId: '501',
@@ -557,7 +554,89 @@ describe('createHouseholdAuditNotificationService', () => {
     })
   })
 
-  test('uses household locale and sends expandable details button', async () => {
+  test('what the assistant changed, or a payment for someone else, is posted', async () => {
+    const repository = new AuditNotificationRepositoryStub()
+    const sent: { threadId: string | null; silent: boolean | undefined }[] = []
+    const service = createHouseholdAuditNotificationService({
+      repository,
+      householdConfigurationRepository: householdRepository({
+        paymentsThreadId: '501',
+        purchaseThreadId: '502'
+      }),
+      sendTopicMessage: async (message) => {
+        sent.push({ threadId: message.threadId, silent: message.silent })
+      }
+    })
+    const record = (eventType: string, metadata: Record<string, unknown> = {}) =>
+      service.recordEvent({
+        householdId: 'household-1',
+        actorMemberId: 'admin',
+        actorDisplayName: 'Admin',
+        eventType,
+        category: 'payment_events',
+        summaryText: eventType,
+        metadata
+      })
+
+    await record('agent.delete_payment')
+    await record('agent.update_purchase')
+    await record('payment.recorded', { memberId: 'dima' })
+    await record('payment_period.closed', {
+      closedMembers: [{ memberId: 'admin' }, { memberId: 'masha' }]
+    })
+    await record('utility_plan.resolved', { memberId: null, allMembers: true })
+    // Paying for oneself shows on the bill card; a confirmed proposal is in the chat.
+    await record('payment.recorded', { memberId: 'admin' })
+    await record('payment.recorded', { memberId: 'dima', shownInChat: true })
+    await record('payment.recorded', {
+      shownInChat: true,
+      closedMembers: [{ memberId: 'admin' }, { memberId: 'dima' }]
+    })
+    await record('payment_period.closed', { closedMembers: [{ memberId: 'admin' }] })
+    await record('utility_plan.resolved', { memberId: 'admin', allMembers: false })
+
+    expect(sent).toEqual([
+      { threadId: '501', silent: true },
+      { threadId: '502', silent: true },
+      { threadId: '501', silent: true },
+      { threadId: '501', silent: true },
+      { threadId: '501', silent: true }
+    ])
+  })
+
+  test('keeps what the chat already shows as history only', async () => {
+    const repository = new AuditNotificationRepositoryStub()
+    let sendCount = 0
+    const service = createHouseholdAuditNotificationService({
+      repository,
+      householdConfigurationRepository: householdRepository({ paymentsThreadId: '501' }),
+      sendTopicMessage: async () => {
+        sendCount += 1
+      }
+    })
+
+    for (const [eventType, category] of [
+      ['purchase.created', 'purchase_events'],
+      ['payment.recorded', 'payment_events'],
+      ['utility_plan.resolved', 'plan_events'],
+      ['cycle.closed', 'period_events']
+    ] as const) {
+      const event = await service.recordEvent({
+        householdId: 'household-1',
+        actorDisplayName: 'Alex',
+        eventType,
+        category,
+        summaryText: eventType
+      })
+      expect(repository.events.get(event!.id)).toMatchObject({
+        deliveryStatus: 'skipped',
+        deliveryError: 'shown_elsewhere'
+      })
+    }
+    expect(sendCount).toBe(0)
+  })
+
+  test('keeps a purchase in the household locale with its details', async () => {
     const repository = new AuditNotificationRepositoryStub()
     const sentMessages: {
       text: string
@@ -566,7 +645,7 @@ describe('createHouseholdAuditNotificationService', () => {
     const service = createHouseholdAuditNotificationService({
       repository,
       householdConfigurationRepository: householdRepository({
-        notificationThreadId: '501',
+        paymentsThreadId: '501',
         defaultLocale: 'ru'
       }),
       sendTopicMessage: async (message) => {
@@ -605,16 +684,8 @@ describe('createHouseholdAuditNotificationService', () => {
       }
     })
 
-    expect(sentMessages).toEqual([
-      {
-        text: '🛒 Стас: Pizza · 30 ₾',
-        replyMarkup: buildAuditNotificationViewReplyMarkup({
-          eventId: event!.id,
-          locale: 'ru',
-          viewMode: 'compact'
-        })
-      }
-    ])
+    // Kept with its details as history; the purchase topic has its own notice.
+    expect(sentMessages).toEqual([])
     const stored = repository.events.get(event!.id)
     expect(stored?.summaryText).toBe('🛒 Стас: Pizza · 30 ₾')
     expect(stored ? getAuditNotificationDetails(stored)?.expandedText : null).toContain(
@@ -622,7 +693,7 @@ describe('createHouseholdAuditNotificationService', () => {
     )
   })
 
-  test('nothing is posted without a notifications topic', async () => {
+  test('without a payments topic the main chat gets it', async () => {
     const repository = new AuditNotificationRepositoryStub()
     const sentThreadIds: (string | null)[] = []
     const service = createHouseholdAuditNotificationService({
@@ -636,12 +707,12 @@ describe('createHouseholdAuditNotificationService', () => {
     await service.recordEvent({
       householdId: 'household-1',
       actorDisplayName: 'Masha',
-      eventType: 'plan.settled',
-      category: 'plan_events',
-      summaryText: 'Masha marked utility plan settled for 2026-05'
+      eventType: 'rent.updated',
+      category: 'period_events',
+      summaryText: 'Masha changed rent'
     })
 
-    expect(sentThreadIds).toEqual([])
+    expect(sentThreadIds).toEqual([null])
   })
 
   test('persists audit and skips delivery when category is disabled', async () => {
@@ -653,7 +724,7 @@ describe('createHouseholdAuditNotificationService', () => {
     let sendCount = 0
     const service = createHouseholdAuditNotificationService({
       repository,
-      householdConfigurationRepository: householdRepository({ notificationThreadId: '501' }),
+      householdConfigurationRepository: householdRepository({ paymentsThreadId: '501' }),
       sendTopicMessage: async () => {
         sendCount += 1
       }
@@ -679,7 +750,7 @@ describe('createHouseholdAuditNotificationService', () => {
     const warnings: object[] = []
     const service = createHouseholdAuditNotificationService({
       repository,
-      householdConfigurationRepository: householdRepository({ notificationThreadId: '501' }),
+      householdConfigurationRepository: householdRepository({ paymentsThreadId: '501' }),
       sendTopicMessage: async () => {
         throw new Error('Telegram is unavailable')
       },
@@ -691,9 +762,9 @@ describe('createHouseholdAuditNotificationService', () => {
     const event = await service.recordEvent({
       householdId: 'household-1',
       actorDisplayName: 'Masha',
-      eventType: 'payment.recorded',
+      eventType: 'payment.updated',
       category: 'payment_events',
-      summaryText: 'Masha recorded payment: rent 500 GEL'
+      summaryText: 'Masha changed payment: rent 500 GEL'
     })
 
     expect(repository.events.get(event!.id)).toMatchObject({
@@ -711,7 +782,7 @@ describe('fully paid milestone', () => {
     const service = createHouseholdAuditNotificationService({
       repository,
       householdConfigurationRepository: householdRepository({
-        notificationThreadId: '501',
+        paymentsThreadId: '501',
         defaultLocale: 'ru'
       }),
       sendTopicMessage: async (message) => {
@@ -757,10 +828,9 @@ describe('fully paid milestone', () => {
     await service.recordEvent(payment('Алиса'))
     await service.recordEvent(payment('Алиса'))
 
+    // The payment itself shows on the bill card; only the milestone is posted.
     expect(sent).toEqual([
-      '🏠 Алиса: аренда за октябрь оплачена · 455 ₾ · 4 из 4',
-      '🎉 Аренда за октябрь закрыта! Все 4 оплатили, 1\u202f820 ₾ — можно выдыхать до ноября',
-      '🏠 Алиса: аренда за октябрь оплачена · 455 ₾ · 4 из 4'
+      '🎉 Аренда за октябрь закрыта! Все 4 оплатили, 1\u202f820 ₾ — можно выдыхать до ноября'
     ])
   })
 
@@ -777,7 +847,7 @@ describe('fully paid milestone', () => {
 
     await service.recordEvent(payment('Дима'))
 
-    expect(sent).toEqual(['🏠 Дима: аренда за октябрь оплачена · 455 ₾ · 3 из 4'])
+    expect(sent).toEqual([])
   })
 
   test('does not ask for progress on edits and deletions', async () => {

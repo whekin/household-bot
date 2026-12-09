@@ -193,11 +193,10 @@ export function BillingSettingsSheet({
     return list.includes(form.timezone) ? list : [form.timezone, ...list]
   }, [form.timezone])
 
+  // Only these still post: purchases and plan changes have their own notices.
   const notificationToggles = [
-    { key: 'periodEvents', label: copy.notificationPeriodEvents },
-    { key: 'planEvents', label: copy.notificationPlanEvents },
-    { key: 'purchaseEvents', label: copy.notificationPurchaseEvents },
-    { key: 'paymentEvents', label: copy.notificationPaymentEvents }
+    { key: 'paymentEvents', label: copy.notificationPaymentEvents },
+    { key: 'periodEvents', label: copy.notificationPeriodEvents }
   ] as const
 
   function updateFact(index: number, patch: Partial<FactDraft>) {

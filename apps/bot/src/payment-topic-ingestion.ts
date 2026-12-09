@@ -1261,6 +1261,9 @@ export function registerPaymentTopicCallbacks(
           category: 'payment_events',
           summaryText: `${actorDisplayName} recorded ${payload.kind} payments for ${recordedNames}`,
           metadata: {
+            // Confirmed in the group, the proposal already says it there; from a private
+            // chat nobody else has seen it.
+            shownInChat: ctx.chat?.type !== 'private',
             proposalId: payload.proposalId,
             kind: payload.kind,
             period: payload.period,
@@ -1549,6 +1552,9 @@ export function registerPaymentTopicCallbacks(
           category: 'payment_events',
           summaryText: `${memberDisplayName} recorded ${result.kind} payment: ${result.amount.toMajorString()} ${result.amount.currency}`,
           metadata: {
+            // Confirmed in the group, the proposal already says it there; from a private
+            // chat nobody else has seen it.
+            shownInChat: ctx.chat?.type !== 'private',
             memberId: payload.memberId,
             memberDisplayName,
             kind: result.kind,
