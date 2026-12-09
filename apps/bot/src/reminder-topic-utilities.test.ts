@@ -142,7 +142,7 @@ function createPromptRepository(): TelegramPendingActionRepository & {
   }
 }
 
-function createHouseholdRepository(topicRole: 'reminders' | 'notifications' = 'reminders') {
+function createHouseholdRepository(topicRole: 'reminders' | 'payments' = 'reminders') {
   return {
     getTelegramHouseholdChat: async () => ({
       householdId: 'household-1',
@@ -348,7 +348,7 @@ function createFinanceService(): FinanceCommandService & {
 function setupBot(
   options: {
     paymentInstructionStatuses?: string[]
-    topicRole?: 'reminders' | 'notifications'
+    topicRole?: 'reminders' | 'payments'
   } = {}
 ) {
   const bot = createTelegramBot('000000:test-token')
@@ -407,8 +407,8 @@ function setupBot(
 }
 
 describe('registerReminderTopicUtilities', () => {
-  test('starts utility entry from fallback cards already posted in the notifications topic', async () => {
-    const { bot, calls } = setupBot({ topicRole: 'notifications' })
+  test('starts utility entry from reminder cards in the payments topic', async () => {
+    const { bot, calls } = setupBot({ topicRole: 'payments' })
 
     await bot.handleUpdate(
       reminderCallbackUpdate(`${REMINDER_UTILITY_GUIDED_CALLBACK}:2026-08`) as never
@@ -427,6 +427,27 @@ describe('registerReminderTopicUtilities', () => {
         text: expect.stringContaining('Electricity'),
         message_thread_id: 555
       }
+    })
+  })
+
+  test('outside a topic the entry buttons say what to do instead of spinning', async () => {
+    const { bot, calls } = setupBot({ topicRole: 'payments' })
+    const update = reminderCallbackUpdate(`${REMINDER_UTILITY_GUIDED_CALLBACK}:2026-08`)
+    const {
+      message_thread_id: _thread,
+      is_topic_message: _topic,
+      ...message
+    } = update.callback_query.message
+
+    await bot.handleUpdate({
+      ...update,
+      callback_query: { ...update.callback_query, message }
+    } as never)
+
+    expect(calls).toHaveLength(1)
+    expect(calls[0]).toMatchObject({
+      method: 'answerCallbackQuery',
+      payload: { text: expect.stringContaining('ответьте на это сообщение'), show_alert: true }
     })
   })
 

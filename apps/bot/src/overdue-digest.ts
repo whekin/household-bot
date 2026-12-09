@@ -9,6 +9,7 @@ import type {
 import { GrammyError } from 'grammy'
 import type { InlineKeyboardMarkup } from 'grammy/types'
 
+import { topicThreadFor } from './household-topics'
 import type { BotLocale } from './i18n'
 import {
   buildOverdueDigest,
@@ -35,14 +36,15 @@ function notModified(error: unknown): boolean {
 export interface OverdueDigestTransport {
   sendPhoto(input: {
     chatId: string
-    threadId: string
+    /** Null for the main chat. */
+    threadId: string | null
     photo: Uint8Array
     caption: string
     replyMarkup: InlineKeyboardMarkup
   }): Promise<{ telegramMessageId: string }>
   sendMessage(input: {
     chatId: string
-    threadId: string
+    threadId: string | null
     text: string
     replyMarkup: InlineKeyboardMarkup
   }): Promise<{ telegramMessageId: string }>
@@ -288,18 +290,11 @@ export function createOverdueDigestService(options: {
     if ((retryAt.get(target.householdId) ?? 0) > at.epochMilliseconds) return
     const context = { householdId: target.householdId, localDate }
 
-    const topic = await options.householdConfigurationRepository.getHouseholdTopicBinding(
+    const threadId = await topicThreadFor(
+      options.householdConfigurationRepository,
       target.householdId,
       'payments'
     )
-    if (!topic) {
-      options.logger?.info(
-        { event: 'overdue_digest.skipped_missing_topic', ...context },
-        'No payments topic; overdue digest skipped'
-      )
-      doneFor.set(target.householdId, localDate)
-      return
-    }
 
     const requestsBefore = redrawRequests.get(target.householdId) ?? 0
     let dashboard: Awaited<ReturnType<FinanceCommandService['generateDashboard']>>
@@ -342,7 +337,7 @@ export function createOverdueDigestService(options: {
 
     let sent: { telegramMessageId: string }
     try {
-      const destination = { chatId: target.telegramChatId, threadId: topic.telegramThreadId }
+      const destination = { chatId: target.telegramChatId, threadId }
       sent = image
         ? await options.transport.sendPhoto({
             ...destination,

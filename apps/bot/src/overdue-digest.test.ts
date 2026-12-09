@@ -359,7 +359,7 @@ describe('overdue digest', () => {
     expect(f.errors).toContain('overdue_digest.render_failed')
   })
 
-  test('a dashboard failure is reported and retried later; no payments topic is skipped', async () => {
+  test('a dashboard failure is reported and retried later; no payments topic means the main chat', async () => {
     at('2026-12-06T06:05:00Z')
     let fail = true
     const f = setup({
@@ -377,7 +377,7 @@ describe('overdue digest', () => {
 
     const noTopic = setup({ noTopic: true })
     await noTopic.service.tick()
-    expect(noTopic.sent).toEqual([])
+    expect(noTopic.sent).toHaveLength(1)
   })
 
   test("redraws today's digest after a payment, and removes it once nobody owes", async () => {

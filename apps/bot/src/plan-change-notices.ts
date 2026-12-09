@@ -10,6 +10,7 @@ import type {
 } from '@household/ports'
 
 import { frozenPlanFromRecord } from './frozen-plan-card'
+import { topicThreadFor } from './household-topics'
 import { escapeHtml } from './html'
 import type { BotLocale } from './i18n'
 import { planChangeNoticeCopy } from './i18n/plan-change-notice'
@@ -24,14 +25,14 @@ const MAX_NAMED_PURCHASES = 3
 export interface PlanChangeNoticeTransport {
   sendMessage(input: {
     chatId: string
-    threadId: string
+    threadId: string | null
     text: string
     replyToMessageId: string | null
   }): Promise<void>
   /** Draws the month's plan card and posts it; null when there is no picture to draw. */
   sendBillCard?(input: {
     chatId: string
-    threadId: string
+    threadId: string | null
     locale: BotLocale
     period: string
     dashboard: FinanceDashboard
@@ -161,12 +162,16 @@ export function createPlanChangeNoticeService(options: {
           (id) => (before.get(id) ?? 0n) !== (after.get(id) ?? 0n)
         )
       : []
+    // Where the notice goes: the payments topic, or the main chat without one.
     const topic =
       moved.length > 0
-        ? await options.householdConfigurationRepository.getHouseholdTopicBinding(
-            target.householdId,
-            'payments'
-          )
+        ? {
+            telegramThreadId: await topicThreadFor(
+              options.householdConfigurationRepository,
+              target.householdId,
+              'payments'
+            )
+          }
         : null
     const nameOf = (memberId: string) =>
       dashboard.members.find((member) => member.memberId === memberId)?.displayName ?? '—'
@@ -262,7 +267,7 @@ export function createPlanChangeNoticeService(options: {
    */
   async function postReplacement(input: {
     target: { householdId: string; telegramChatId: string; locale: BotLocale }
-    threadId: string
+    threadId: string | null
     period: string
     dashboard: FinanceDashboard
     cards: Parameters<LivePaymentCardService['freeze']>[0]['cards']

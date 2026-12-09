@@ -1,8 +1,4 @@
-import type {
-  FinanceCommandService,
-  HouseholdAuditNotificationService,
-  ScheduledDispatchService
-} from '@household/application'
+import type { FinanceCommandService, ScheduledDispatchService } from '@household/application'
 import { BillingPeriod, nowInstant } from '@household/domain'
 import type { Logger } from '@household/observability'
 import type {
@@ -16,6 +12,7 @@ import type { InlineKeyboardMarkup } from 'grammy/types'
 import { buildTopicNotificationText } from './ad-hoc-notifications'
 import { buildBillPhotoContent, type BillPhotoContent } from './bill-photo'
 import type { LivePaymentCardService } from './live-payment-cards'
+import { topicThreadFor } from './household-topics'
 import type { PaymentInstructionPublisher } from './payment-instruction-publisher'
 import { buildScheduledReminderMessageContent } from './scheduled-reminder-content'
 
@@ -95,9 +92,8 @@ export function createScheduledDispatchHandler(options: {
   }) => Promise<{ telegramMessageId: string }>
   sendDirectMessage: (input: { telegramUserId: string; text: string }) => Promise<void>
   financeServiceForHousehold?: (householdId: string) => FinanceCommandService
-  paymentInstructionPublisher?: PaymentInstructionPublisher
-  auditNotificationService?: HouseholdAuditNotificationService
   livePaymentCardService?: LivePaymentCardService
+  paymentInstructionPublisher?: PaymentInstructionPublisher
   miniAppUrl?: string
   botUsername?: string
   logger?: Logger
@@ -142,7 +138,8 @@ export function createScheduledDispatchHandler(options: {
 
       if (notification.deliveryMode === 'topic') {
         // A thread id only means something inside its own chat, so the source
-        // chat and thread are taken together or not at all.
+        // chat and thread are taken together or not at all. Without a source, the
+        // reminder goes to the household's main chat.
         const [householdChat, threadId] = notification.sourceTelegramChatId
           ? [notification.sourceTelegramChatId, notification.sourceTelegramThreadId]
           : [
@@ -151,12 +148,7 @@ export function createScheduledDispatchHandler(options: {
                   notification.householdId
                 )
               )?.telegramChatId,
-              (
-                await options.householdConfigurationRepository.getHouseholdTopicBinding(
-                  notification.householdId,
-                  'reminders'
-                )
-              )?.telegramThreadId ?? null
+              null
             ]
 
         if (!householdChat) {
@@ -246,14 +238,12 @@ export function createScheduledDispatchHandler(options: {
     }
 
     try {
-      const [chat, reminderTopic] = await Promise.all([
+      // A payment reminder goes where payments are made and recorded.
+      const [chat, threadId] = await Promise.all([
         options.householdConfigurationRepository.getHouseholdChatByHouseholdId(
           dispatch.householdId
         ),
-        options.householdConfigurationRepository.getHouseholdTopicBinding(
-          dispatch.householdId,
-          'reminders'
-        )
+        topicThreadFor(options.householdConfigurationRepository, dispatch.householdId, 'payments')
       ])
 
       if (!chat) {
@@ -287,35 +277,6 @@ export function createScheduledDispatchHandler(options: {
               return null
             })
         : null
-
-      if (options.paymentInstructionPublisher) {
-        if (
-          dispatch.kind === 'rent_due' ||
-          (dispatch.kind === 'utilities' &&
-            dashboard?.utilityBillingPlan &&
-            dashboard.utilityBillingPlan.categories.length > 0)
-        ) {
-          await options.paymentInstructionPublisher
-            .sendPaymentInstruction({
-              householdId: dispatch.householdId,
-              kind: dispatch.kind === 'utilities' ? 'utilities' : 'rent',
-              period
-            })
-            .catch((error) => {
-              options.logger?.warn(
-                {
-                  event: 'scheduled_dispatch.payment_instruction_failed',
-                  householdId: dispatch.householdId,
-                  dispatchId: dispatch.id,
-                  kind: dispatch.kind,
-                  period,
-                  error
-                },
-                'Failed to send payment instruction for scheduled dispatch'
-              )
-            })
-        }
-      }
 
       if (!dashboard && options.financeServiceForHousehold) {
         options.logger?.warn(
@@ -377,86 +338,26 @@ export function createScheduledDispatchHandler(options: {
             : {})
         })
 
-        let deliveredMessage: DeliveredReminder | undefined
-        if (options.auditNotificationService) {
-          const event = await options.auditNotificationService.recordEvent({
-            householdId: dispatch.householdId,
-            actorMemberId: null,
-            actorDisplayName: 'System',
-            eventType: `period.${dispatch.kind}`,
-            category: 'period_events',
-            summaryText: content.text,
-            metadata: {
-              dispatchId: dispatch.id,
-              kind: dispatch.kind,
-              period
-            },
-            ...(content.parseMode ? { parseMode: content.parseMode } : {}),
-            ...(content.parseMode
-              ? {
-                  preserveSummaryText: true as const
-                }
-              : {}),
-            deliveryTopicRole: 'reminders',
-            ...(content.replyMarkup
-              ? {
-                  replyMarkup: content.replyMarkup
-                }
-              : {})
-          })
-          if (event?.deliveredTelegramChatId && event.deliveredTelegramMessageId) {
-            deliveredMessage = {
-              chatId: event.deliveredTelegramChatId,
-              threadId: event.deliveredTelegramThreadId,
-              messageId: event.deliveredTelegramMessageId
-            }
-          }
-        }
-        // The audit feed swallows send errors and skips disabled categories, and a
-        // reminder it did not deliver must not be marked sent. Sending directly
-        // throws on failure, which releases the dispatch for the next tick.
-        if (!deliveredMessage) {
-          if (options.auditNotificationService) {
-            options.logger?.warn(
-              {
-                event: 'scheduled_dispatch.audit_delivery_missing',
-                householdId: dispatch.householdId,
-                dispatchId: dispatch.id,
-                kind: dispatch.kind
-              },
-              'Audit feed did not deliver the reminder; sending it directly'
-            )
-          }
-          const sent = await options.sendTopicMessage({
-            householdId: dispatch.householdId,
-            chatId: chat.telegramChatId,
-            threadId: reminderTopic?.telegramThreadId ?? null,
-            text: content.text,
-            ...(content.parseMode ? { parseMode: content.parseMode } : {}),
-            ...(content.replyMarkup
-              ? {
-                  replyMarkup: content.replyMarkup
-                }
-              : {})
-          })
-          if (sent?.telegramMessageId) {
-            deliveredMessage = {
-              chatId: chat.telegramChatId,
-              threadId: reminderTopic?.telegramThreadId ?? null,
-              messageId: sent.telegramMessageId
-            }
-          }
-        }
-        return deliveredMessage
+        // Sent directly: a failed send throws, which releases the dispatch for the
+        // next tick, so a reminder is never marked sent without being delivered.
+        const sent = await options.sendTopicMessage({
+          householdId: dispatch.householdId,
+          chatId: chat.telegramChatId,
+          threadId,
+          text: content.text,
+          ...(content.parseMode ? { parseMode: content.parseMode } : {}),
+          ...(content.replyMarkup ? { replyMarkup: content.replyMarkup } : {})
+        })
+        return sent?.telegramMessageId
+          ? { chatId: chat.telegramChatId, threadId, messageId: sent.telegramMessageId }
+          : undefined
       }
 
-      // The picture goes straight to the reminders topic: the audit feed only sends text.
-      // A failed send throws, and the caller falls back to the text reminder.
+      // A failed picture send throws, and the caller falls back to the text reminder.
       const deliverPhoto = async (
         content: BillPhotoContent,
         sendTopicPhoto: NonNullable<typeof options.sendTopicPhoto>
       ): Promise<DeliveredReminder> => {
-        const threadId = reminderTopic?.telegramThreadId ?? null
         const sent = await sendTopicPhoto({
           householdId: dispatch.householdId,
           chatId: chat.telegramChatId,
@@ -489,7 +390,13 @@ export function createScheduledDispatchHandler(options: {
 
       // The reminder is out: from here a failure must not release the dispatch, or the
       // next tick would send it again.
-      if (dashboard && deliveredMessage && options.livePaymentCardService) {
+      const planShown = Boolean(
+        dashboard?.utilityBillingPlan && dashboard.utilityBillingPlan.categories.length > 0
+      )
+      // A utilities prompt sent before any bill is a request to enter them, not a plan
+      // card: the payment card posted after bill entry shows the plan instead.
+      const isPlanCard = dispatch.kind !== 'utilities' || planShown
+      if (dashboard && deliveredMessage && isPlanCard && options.livePaymentCardService) {
         try {
           await options.livePaymentCardService.register({
             householdId: dispatch.householdId,
@@ -509,6 +416,25 @@ export function createScheduledDispatchHandler(options: {
             'Reminder sent, but its live card was not registered'
           )
         }
+      }
+
+      // The plan picture says who pays what; the payment card under it carries each
+      // bill's account number and copy buttons. Rent's reminder already is that card.
+      if (dispatch.kind === 'utilities' && planShown && options.paymentInstructionPublisher) {
+        await options.paymentInstructionPublisher
+          .sendPaymentInstruction({ householdId: dispatch.householdId, kind: 'utilities', period })
+          .catch((error: unknown) => {
+            options.logger?.warn(
+              {
+                event: 'scheduled_dispatch.payment_instruction_failed',
+                householdId: dispatch.householdId,
+                dispatchId: dispatch.id,
+                period,
+                error
+              },
+              'Reminder sent, but its payment card was not'
+            )
+          })
       }
 
       await options.scheduledDispatchService.markDispatchSent(dispatch.id, currentNow)

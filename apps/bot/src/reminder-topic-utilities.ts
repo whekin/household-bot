@@ -323,7 +323,7 @@ async function resolveReminderContext(
     ctx,
     householdConfigurationRepository,
     financeServiceForHousehold,
-    allowedTopicRoles: ['reminders', 'notifications']
+    allowedTopicRoles: ['payments', 'reminders', 'notifications']
   })
   if (!actorContext || !actorContext.telegramThreadId) {
     return null
@@ -421,6 +421,23 @@ export function registerReminderTopicUtilities(options: {
     )
 
     if (!reminderContext) {
+      // Step-by-step entry lives in a topic; outside one, say so instead of a spinner.
+      const message =
+        ctx.callbackQuery && 'message' in ctx.callbackQuery ? ctx.callbackQuery.message : undefined
+      const inTopic = Boolean(
+        message && 'message_thread_id' in message && message.message_thread_id
+      )
+      if (inTopic) {
+        await ctx.answerCallbackQuery().catch(() => {})
+        return
+      }
+      const locale = await resolveReplyLocale({
+        ctx,
+        repository: options.householdConfigurationRepository
+      })
+      await ctx
+        .answerCallbackQuery({ text: utilityEntryCopy[locale].topicOnly, show_alert: true })
+        .catch(() => {})
       return
     }
 

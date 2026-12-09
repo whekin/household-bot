@@ -8,13 +8,14 @@ import type { InlineKeyboardMarkup } from 'grammy/types'
 
 import { buildPaymentInstructionContent } from './payment-instruction-content'
 import type { LivePaymentCardService } from './live-payment-cards'
+import { topicThreadFor } from './household-topics'
 
 export type PaymentInstructionKind = 'utilities' | 'rent'
 
 export type PaymentInstructionPublishStatus =
   | 'sent'
   | 'skipped_duplicate'
-  | 'skipped_missing_topic'
+  | 'skipped_missing_chat'
   | 'skipped_no_plan'
 
 export interface PaymentInstructionPublishResult {
@@ -63,15 +64,13 @@ export function createPaymentInstructionPublisher(options: {
 
   return {
     async sendPaymentInstruction(input) {
-      const [chat, paymentsTopic] = await Promise.all([
+      // The payments topic, or the main chat without one.
+      const [chat, threadId] = await Promise.all([
         options.householdConfigurationRepository.getHouseholdChatByHouseholdId(input.householdId),
-        options.householdConfigurationRepository.getHouseholdTopicBinding(
-          input.householdId,
-          'payments'
-        )
+        topicThreadFor(options.householdConfigurationRepository, input.householdId, 'payments')
       ])
-      if (!chat || !paymentsTopic) {
-        return { status: 'skipped_missing_topic' }
+      if (!chat) {
+        return { status: 'skipped_missing_chat' }
       }
 
       const dashboard = await options
@@ -125,7 +124,7 @@ export function createPaymentInstructionPublisher(options: {
         const sent = await options.sendTopicMessage({
           householdId: input.householdId,
           chatId: chat.telegramChatId,
-          threadId: paymentsTopic.telegramThreadId,
+          threadId,
           text: content.text,
           parseMode: content.parseMode,
           ...(content.replyMarkup ? { replyMarkup: content.replyMarkup } : {})
@@ -138,7 +137,7 @@ export function createPaymentInstructionPublisher(options: {
             surface: 'instruction',
             locale: chat.defaultLocale,
             telegramChatId: chat.telegramChatId,
-            telegramThreadId: paymentsTopic.telegramThreadId,
+            telegramThreadId: threadId,
             telegramMessageId: sent.telegramMessageId
           })
         }

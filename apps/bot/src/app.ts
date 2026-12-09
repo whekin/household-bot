@@ -456,7 +456,7 @@ export async function createBotRuntimeApp(): Promise<BotRuntimeApp> {
                 {
                   caption: input.caption,
                   parse_mode: 'HTML',
-                  message_thread_id: Number(input.threadId),
+                  ...(input.threadId ? { message_thread_id: Number(input.threadId) } : {}),
                   reply_markup: input.replyMarkup
                 }
               )
@@ -465,7 +465,7 @@ export async function createBotRuntimeApp(): Promise<BotRuntimeApp> {
             async sendMessage(input) {
               const message = await bot.api.sendMessage(input.chatId, input.text, {
                 parse_mode: 'HTML',
-                message_thread_id: Number(input.threadId),
+                ...(input.threadId ? { message_thread_id: Number(input.threadId) } : {}),
                 reply_markup: input.replyMarkup
               })
               return { telegramMessageId: message.message_id.toString() }
@@ -508,7 +508,7 @@ export async function createBotRuntimeApp(): Promise<BotRuntimeApp> {
             async sendMessage(input) {
               await bot.api.sendMessage(input.chatId, input.text, {
                 parse_mode: 'HTML',
-                message_thread_id: Number(input.threadId),
+                ...(input.threadId ? { message_thread_id: Number(input.threadId) } : {}),
                 ...(input.replyToMessageId
                   ? {
                       reply_parameters: {
@@ -534,7 +534,7 @@ export async function createBotRuntimeApp(): Promise<BotRuntimeApp> {
                 {
                   caption: photo.caption,
                   parse_mode: photo.parseMode,
-                  message_thread_id: Number(input.threadId),
+                  ...(input.threadId ? { message_thread_id: Number(input.threadId) } : {}),
                   ...(photo.replyMarkup ? { reply_markup: photo.replyMarkup } : {})
                 }
               )
@@ -766,13 +766,8 @@ export async function createBotRuntimeApp(): Promise<BotRuntimeApp> {
             await telegramTransport.sendDirectMessage(input)
           },
           financeServiceForHousehold,
-          ...(paymentInstructionPublisher ? { paymentInstructionPublisher } : {}),
-          ...(auditNotificationService
-            ? {
-                auditNotificationService
-              }
-            : {}),
           ...(livePaymentCardService ? { livePaymentCardService } : {}),
+          ...(paymentInstructionPublisher ? { paymentInstructionPublisher } : {}),
           ...(runtime.miniAppUrl
             ? {
                 miniAppUrl: runtime.miniAppUrl

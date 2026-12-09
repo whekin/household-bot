@@ -39,11 +39,11 @@ export async function resolveReminderTopicActorContext(input: {
     | 'getTelegramHouseholdChat'
     | 'getHouseholdMember'
     | 'getHouseholdChatByHouseholdId'
-    | 'getHouseholdTopicBinding'
     | 'listHouseholdMembersByTelegramUserId'
   >
   financeServiceForHousehold: (householdId: string) => FinanceCommandService
-  allowedTopicRoles?: readonly HouseholdTopicRole[]
+  /** Topics the action may come from; the main chat is always allowed. */
+  allowedTopicRoles: readonly HouseholdTopicRole[]
 }): Promise<ReminderTopicActorContext | null> {
   const message = callbackMessage(input.ctx)
   if (!message || (message.chat.type !== 'group' && message.chat.type !== 'supergroup')) {
@@ -72,32 +72,20 @@ export async function resolveReminderTopicActorContext(input: {
     return null
   }
 
-  const [householdChat, reminderTopic] = await Promise.all([
-    input.householdConfigurationRepository.getHouseholdChatByHouseholdId(householdId),
-    input.householdConfigurationRepository.getHouseholdTopicBinding(householdId, 'reminders')
-  ])
+  const householdChat =
+    await input.householdConfigurationRepository.getHouseholdChatByHouseholdId(householdId)
   if (!householdChat || householdChat.telegramChatId !== telegramChatId) {
     return null
   }
 
-  const allowedTopicRoles = input.allowedTopicRoles ?? (['reminders'] as const)
   if (topicBinding) {
     if (
       topicBinding.householdId !== householdId ||
-      !allowedTopicRoles.includes(topicBinding.role)
+      !input.allowedTopicRoles.includes(topicBinding.role)
     ) {
       return null
     }
   } else if (telegramThreadId) {
-    return null
-  }
-
-  if (
-    reminderTopic &&
-    allowedTopicRoles.length === 1 &&
-    allowedTopicRoles[0] === 'reminders' &&
-    topicBinding?.telegramThreadId !== reminderTopic.telegramThreadId
-  ) {
     return null
   }
 

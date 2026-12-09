@@ -39,6 +39,8 @@ const ru = {
   stepsStarted: 'Вводим по шагам.',
   templateSent: 'Шаблон отправлен.',
   unavailable: 'Это уже неактуально.',
+  topicOnly:
+    'Здесь так не получится: ответьте на это сообщение счетами или внесите их в приложении.',
   pickPayerFirst: 'Сначала выберите, кто доплатил.',
   fixListFirst: 'Сначала исправьте список.',
 
@@ -159,6 +161,8 @@ const en: typeof ru = {
   stepsStarted: 'Step-by-step entry started.',
   templateSent: 'Template sent.',
   unavailable: 'This is no longer available.',
+  topicOnly:
+    'This does not work here: reply to this message with the bills, or enter them in the app.',
   pickPayerFirst: 'Pick who paid first.',
   fixListFirst: 'Fix the list first.',
 
