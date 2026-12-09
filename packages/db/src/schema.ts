@@ -134,6 +134,9 @@ export const householdTopicBindings = pgTable(
     role: text('role').notNull(),
     telegramThreadId: text('telegram_thread_id').notNull(),
     topicName: text('topic_name'),
+    // A name the bot still has to give the topic in Telegram: set when a topic changes
+    // role, cleared once renamed or refused.
+    pendingName: text('pending_name'),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull()
   },

@@ -116,9 +116,9 @@ describe('createScheduledDispatchHandler', () => {
         async getHouseholdTopicBinding(): Promise<HouseholdTopicBindingRecord | null> {
           return {
             householdId: 'household-1',
-            role: 'reminders',
+            role: 'chores',
             telegramThreadId: '103',
-            topicName: 'Reminders'
+            topicName: 'Chores'
           }
         },
         async getHouseholdBillingSettings() {

@@ -93,7 +93,7 @@ const noop = () => {}
 export function createOverdueDigestService(options: {
   householdConfigurationRepository: Pick<
     HouseholdConfigurationRepository,
-    'listReminderTargets' | 'getHouseholdTopicBinding'
+    'listHouseholdTargets' | 'getHouseholdTopicBinding'
   >
   financeServiceForHousehold: (
     householdId: string
@@ -176,7 +176,7 @@ export function createOverdueDigestService(options: {
     const found = await findLive(householdId)
     if (!found) return null
     const { record: live, shown } = found
-    const target = (await options.householdConfigurationRepository.listReminderTargets()).find(
+    const target = (await options.householdConfigurationRepository.listHouseholdTargets()).find(
       (candidate) => candidate.householdId === householdId
     )
     if (!target) return shown
@@ -399,7 +399,7 @@ export function createOverdueDigestService(options: {
   }
 
   async function tickOnce(): Promise<void> {
-    const targets = await options.householdConfigurationRepository.listReminderTargets()
+    const targets = await options.householdConfigurationRepository.listHouseholdTargets()
     const seen = new Set<string>()
     for (const target of targets) {
       if (seen.has(target.householdId)) continue

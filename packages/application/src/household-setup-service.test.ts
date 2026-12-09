@@ -91,13 +91,17 @@ function createRepositoryStub() {
       )
     },
 
+    async listPendingTopicRenames() {
+      return []
+    },
+    async settleTopicRename() {},
     async listHouseholdTopicBindings(householdId) {
       return bindings.get(householdId) ?? []
     },
     async clearHouseholdTopicBindings(householdId) {
       bindings.set(householdId, [])
     },
-    async listReminderTargets() {
+    async listHouseholdTargets() {
       return []
     },
 

@@ -31,7 +31,7 @@ describe('daily balance check', () => {
     let builds = 0
     const service = createBalanceCheckService({
       householdConfigurationRepository: {
-        listReminderTargets: async () =>
+        listHouseholdTargets: async () =>
           [
             { householdId: 'h1', telegramChatId: '-1', locale: 'ru' },
             { householdId: 'h1', telegramChatId: '-1', locale: 'ru' }

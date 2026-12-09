@@ -76,7 +76,7 @@ const isStanding = (plan: Plan) => plan.status === 'active' || plan.status === '
 export function createPlanChangeNoticeService(options: {
   householdConfigurationRepository: Pick<
     HouseholdConfigurationRepository,
-    'listReminderTargets' | 'getHouseholdTopicBinding'
+    'listHouseholdTargets' | 'getHouseholdTopicBinding'
   >
   financeRepositoryForHousehold: (
     householdId: string
@@ -343,7 +343,7 @@ export function createPlanChangeNoticeService(options: {
   }
 
   async function run() {
-    const targets = await options.householdConfigurationRepository.listReminderTargets()
+    const targets = await options.householdConfigurationRepository.listHouseholdTargets()
     for (const target of targets) {
       try {
         await checkHousehold(target)

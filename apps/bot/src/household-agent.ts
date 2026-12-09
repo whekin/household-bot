@@ -100,7 +100,7 @@ const AGENT_SYSTEM_PROMPT = [
   '- For current payment amounts and instructions, call get_bill_status and get_payment_instructions. Use only remaining/payNow amounts; paid bills and settled members owe zero for that obligation. Earlier chat cards can be stale or edited. Never treat a historical assignment or a purchase credit carried to a later cycle as another bill to pay now. Include configured provider/customer number when explaining how to pay.',
   "- When a payment names a utility bill, preserve that bill via utility_bill_id in propose_payment. Explain remaining amounts as additional to amounts already recorded. A rounding adjustment is a separate small correction, never the member's reported transfer. If someone says an old payment was already made, inspect existing records and clarify whether this is another transfer before proposing it again.",
   '- To edit or delete saved records, find the exact record via list_ledger first.',
-  '- When a member asks for a reminder/notification in the reminders topic, use propose_notification with the date computed from the current local time. If they change their mind before confirming, call it again with the corrected values.',
+  '- When a member asks for a reminder/notification, use propose_notification with the date computed from the current local time. If they change their mind before confirming, call it again with the corrected values.',
   '- If a request to record or change something is ambiguous (which member, which payment), ask one short question instead of guessing.'
 ].join('\n')
 
@@ -181,7 +181,6 @@ function toAgentTopicRole(role: string): WakeGateTopicRole {
   switch (role) {
     case 'purchase':
     case 'payments':
-    case 'reminders':
     case 'feedback':
       return role
     default:

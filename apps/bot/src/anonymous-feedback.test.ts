@@ -228,9 +228,11 @@ function createHouseholdConfigurationRepository(): HouseholdConfigurationReposit
           }
         : null,
     findHouseholdTopicByTelegramContext: async () => null,
+    listPendingTopicRenames: async () => [],
+    settleTopicRename: async () => {},
     listHouseholdTopicBindings: async () => [],
     clearHouseholdTopicBindings: async () => {},
-    listReminderTargets: async () => [],
+    listHouseholdTargets: async () => [],
     upsertHouseholdJoinToken: async () => ({
       householdId: 'household-1',
       householdName: 'Kojori House',
@@ -717,9 +719,9 @@ describe('registerAnonymousFeedback', () => {
 
     repository.findHouseholdTopicByTelegramContext = async () => ({
       householdId: 'household-1',
-      role: 'chat',
+      role: 'chores',
       telegramThreadId: '77',
-      topicName: 'Chat'
+      topicName: 'Chores'
     })
 
     bot.botInfo = {

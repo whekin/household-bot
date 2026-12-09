@@ -141,7 +141,7 @@ function setup(
   let nextMessageId = 100
   const service = createOverdueDigestService({
     householdConfigurationRepository: {
-      listReminderTargets: async () => [
+      listHouseholdTargets: async () => [
         {
           householdId: 'h',
           householdName: 'Кожур',

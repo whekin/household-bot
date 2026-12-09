@@ -34,7 +34,6 @@ export interface HouseholdAuditNotificationService {
     parseMode?: 'HTML'
     replyMarkup?: unknown
     preserveSummaryText?: boolean
-    deliveryTopicRole?: 'notifications' | 'reminders'
     dedupeKey?: string
   }): Promise<HouseholdAuditEventRecord | null>
 }
@@ -706,12 +705,6 @@ export function createHouseholdAuditNotificationService(input: {
    * "3 из 4" and the month's "fully paid" milestone is announced exactly once.
    */
   paymentProgress?: HouseholdPaymentProgressLoader
-  onDelivered?: (input: {
-    event: HouseholdAuditEventRecord
-    chatId: string
-    threadId: string | null
-    messageId: string
-  }) => Promise<void>
   logger?: HouseholdAuditNotificationLogger
 }): HouseholdAuditNotificationService {
   async function markSkipped(eventId: string, reason: string) {
@@ -807,7 +800,7 @@ export function createHouseholdAuditNotificationService(input: {
           return event
         }
 
-        const [resolvedChat, notificationTopic, reminderTopic] = await Promise.all([
+        const [chat, topic] = await Promise.all([
           chatForLocale
             ? Promise.resolve(chatForLocale)
             : input.householdConfigurationRepository.getHouseholdChatByHouseholdId(
@@ -816,19 +809,10 @@ export function createHouseholdAuditNotificationService(input: {
           input.householdConfigurationRepository.getHouseholdTopicBinding(
             event.householdId,
             'notifications'
-          ),
-          input.householdConfigurationRepository.getHouseholdTopicBinding(
-            event.householdId,
-            'reminders'
           )
         ])
-        const chat = resolvedChat
-        const topic =
-          eventInput.deliveryTopicRole === 'reminders'
-            ? (reminderTopic ?? null)
-            : (notificationTopic ?? reminderTopic)
 
-        if (!chat || (!topic && eventInput.deliveryTopicRole !== 'reminders')) {
+        if (!chat || !topic) {
           await markSkipped(event.id, 'notification_topic_unavailable')
           return event
         }
@@ -836,7 +820,7 @@ export function createHouseholdAuditNotificationService(input: {
         const sent = await input.sendTopicMessage({
           householdId: event.householdId,
           chatId: chat.telegramChatId,
-          threadId: topic?.telegramThreadId ?? null,
+          threadId: topic.telegramThreadId,
           text: event.summaryText,
           ...(eventInput.parseMode ? { parseMode: eventInput.parseMode } : {}),
           ...(eventInput.replyMarkup !== undefined || rendered.details
@@ -860,26 +844,6 @@ export function createHouseholdAuditNotificationService(input: {
           deliveredTelegramMessageId: sent?.telegramMessageId ?? null,
           deliveryError: null
         })
-        if (sent?.telegramMessageId && input.onDelivered) {
-          try {
-            await input.onDelivered({
-              event,
-              chatId: chat.telegramChatId,
-              threadId: topic?.telegramThreadId ?? null,
-              messageId: sent.telegramMessageId
-            })
-          } catch (error) {
-            input.logger?.warn(
-              {
-                event: 'household.audit_notification.post_delivery_hook_failed',
-                householdId: event.householdId,
-                auditEventId: event.id,
-                error
-              },
-              'Audit notification post-delivery hook failed'
-            )
-          }
-        }
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error)
         input.logger?.warn(

@@ -301,13 +301,17 @@ function createHouseholdConfigurationRepository(): HouseholdConfigurationReposit
           ?.find((entry) => entry.telegramThreadId === input.telegramThreadId) ?? null
       )
     },
+    async listPendingTopicRenames() {
+      return []
+    },
+    async settleTopicRename() {},
     async listHouseholdTopicBindings(householdId) {
       return bindings.get(householdId) ?? []
     },
     async clearHouseholdTopicBindings(householdId) {
       bindings.set(householdId, [])
     },
-    async listReminderTargets() {
+    async listHouseholdTargets() {
       return []
     },
     async upsertHouseholdJoinToken(input) {
@@ -1167,8 +1171,8 @@ describe('registerHouseholdSetupCommands', () => {
         '',
         '<b>Topics: 0 of 5</b>',
         'Create the missing ones below or bind your own: /bind inside a topic.',
-        '⬜ Purchases  ⬜ Anonymous',
-        '⬜ Reminders  ⬜ Payments',
+        '⬜ Purchases  ⬜ Bills and payments',
+        '⬜ Chores  ⬜ Anonymous',
         '⬜ Notifications'
       ].join('\n')
     )
@@ -1177,11 +1181,11 @@ describe('registerHouseholdSetupCommands', () => {
       inline_keyboard: [
         [
           { text: '+ Purchases', callback_data: 'setup_topic:create:purchase' },
-          { text: '+ Anonymous', callback_data: 'setup_topic:create:feedback' },
-          { text: '+ Reminders', callback_data: 'setup_topic:create:reminders' }
+          { text: '+ Bills and payments', callback_data: 'setup_topic:create:payments' },
+          { text: '+ Chores', callback_data: 'setup_topic:create:chores' }
         ],
         [
-          { text: '+ Payments', callback_data: 'setup_topic:create:payments' },
+          { text: '+ Anonymous', callback_data: 'setup_topic:create:feedback' },
           { text: '+ Notifications', callback_data: 'setup_topic:create:notifications' }
         ],
         [
@@ -1320,7 +1324,7 @@ describe('registerHouseholdSetupCommands', () => {
       }
     })
     expect(editedText).toContain('<b>Topics: 1 of 5</b>')
-    expect(editedText).toContain('✅ Purchases  ⬜ Anonymous')
+    expect(editedText).toContain('✅ Purchases  ⬜ Bills and payments')
 
     expect(await repository.getHouseholdTopicBinding('household-1', 'purchase')).toMatchObject({
       telegramThreadId: '77',

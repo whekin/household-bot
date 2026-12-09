@@ -60,9 +60,11 @@ function createRepositoryStub() {
       }) satisfies HouseholdTopicBindingRecord,
     getHouseholdTopicBinding: async () => null,
     findHouseholdTopicByTelegramContext: async () => null,
+    listPendingTopicRenames: async () => [],
+    settleTopicRename: async () => {},
     listHouseholdTopicBindings: async () => [],
     clearHouseholdTopicBindings: async () => {},
-    listReminderTargets: async () => [],
+    listHouseholdTargets: async () => [],
     upsertHouseholdJoinToken: async (input) =>
       ({
         householdId: household.householdId,

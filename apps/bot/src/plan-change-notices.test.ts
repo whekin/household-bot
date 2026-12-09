@@ -71,7 +71,7 @@ function setup(
   let builds = 0
   const service = createPlanChangeNoticeService({
     householdConfigurationRepository: {
-      listReminderTargets: async () =>
+      listHouseholdTargets: async () =>
         [{ householdId: 'h', telegramChatId: '-100', locale: 'ru' }] as never,
       getHouseholdTopicBinding: async () =>
         ({

@@ -104,7 +104,7 @@ export interface MiniAppUtilityCategory {
 }
 
 export interface MiniAppTopicBinding {
-  role: 'purchase' | 'feedback' | 'reminders' | 'payments' | 'notifications'
+  role: 'purchase' | 'feedback' | 'payments' | 'chores' | 'notifications'
   telegramThreadId: string
   topicName: string | null
 }

@@ -297,32 +297,6 @@ describe('assessWake', () => {
     expect(decision.wake).toBe(false)
   })
 
-  test('a payment reported under the reminder card wakes', async () => {
-    const { classifier } = classifierStub({ completedPaymentFact: true })
-
-    const decision = await assessWake({
-      ...baseInput,
-      topicRole: 'reminders',
-      messageText: 'Оплатила коммуналку',
-      classifier
-    })
-
-    expect(decision).toEqual({ wake: true, reason: 'payment_fact' })
-  })
-
-  test('a notification request in the reminders topic wakes', async () => {
-    const { classifier } = classifierStub({ notificationRequest: true })
-
-    const decision = await assessWake({
-      ...baseInput,
-      topicRole: 'reminders',
-      messageText: 'напомни завтра вынести мусор',
-      classifier
-    })
-
-    expect(decision).toEqual({ wake: true, reason: 'notification_request' })
-  })
-
   test('a notification request outside the reminders topic wakes too', async () => {
     const { classifier } = classifierStub({ notificationRequest: true })
 

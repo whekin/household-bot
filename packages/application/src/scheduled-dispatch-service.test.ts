@@ -4,7 +4,7 @@ import { Temporal } from '@household/domain'
 import type {
   HouseholdBillingSettingsRecord,
   HouseholdTelegramChatRecord,
-  ReminderTarget,
+  HouseholdTarget,
   ScheduledDispatchRecord,
   ScheduledDispatchRepository,
   ScheduledDispatchScheduler
@@ -226,7 +226,7 @@ describe('createScheduledDispatchService', () => {
         async getHouseholdChatByHouseholdId() {
           return householdChat()
         },
-        async listReminderTargets(): Promise<readonly ReminderTarget[]> {
+        async listHouseholdTargets(): Promise<readonly HouseholdTarget[]> {
           return []
         }
       }
@@ -273,13 +273,12 @@ describe('createScheduledDispatchService', () => {
         async getHouseholdChatByHouseholdId() {
           return householdChat()
         },
-        async listReminderTargets(): Promise<readonly ReminderTarget[]> {
+        async listHouseholdTargets(): Promise<readonly HouseholdTarget[]> {
           return [
             {
               householdId: 'household-1',
               householdName: 'Kojori',
               telegramChatId: 'chat-1',
-              telegramThreadId: '103',
               locale: 'ru',
               timezone: 'Asia/Tbilisi',
               utilitiesReminderDay: 12,
@@ -319,7 +318,7 @@ describe('createScheduledDispatchService', () => {
         async getHouseholdChatByHouseholdId() {
           return householdChat()
         },
-        async listReminderTargets(): Promise<readonly ReminderTarget[]> {
+        async listHouseholdTargets(): Promise<readonly HouseholdTarget[]> {
           return []
         }
       }
@@ -366,7 +365,7 @@ describe('built-in reminders across restarts', () => {
         async getHouseholdChatByHouseholdId() {
           return householdChat()
         },
-        async listReminderTargets(): Promise<readonly ReminderTarget[]> {
+        async listHouseholdTargets(): Promise<readonly HouseholdTarget[]> {
           return []
         }
       }

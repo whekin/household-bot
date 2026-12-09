@@ -59,6 +59,7 @@
     "0055_link_legacy_provider_payments.sql": "3ecf070b1180551a8e848219f052a5d4e37a996eef46316d2af19c19f061126f",
     "0056_handy_doctor_doom.sql": "b84fefc906ee3218b97f981a144ce4b9e61501b2418b327cbf5f7bdfe0966da4",
     "0057_flawless_juggernaut.sql": "d8ccde7f88fb38ea98a010432e579c16f032262d2699f0db0e0ddec5de191d18",
-    "0058_conscious_natasha_romanoff.sql": "e6ae78c8f7d75ea53a8202927d0e9b87fe7ec2234a2e7810d87946d6765d83ba"
+    "0058_conscious_natasha_romanoff.sql": "e6ae78c8f7d75ea53a8202927d0e9b87fe7ec2234a2e7810d87946d6765d83ba",
+    "0059_known_prowler.sql": "74859d925b9fdc5bd33333559d03e51575bb14c9efc31de64c8f1b30cb1473f7"
   }
 }

@@ -104,32 +104,28 @@ export const enBotTranslations: BotTranslationCatalog = {
     setupTopicCreated: (role, topicName) => `✅ Topic "${topicName}" created: ${role}.`,
     setupTopicBindRoleName: (role) => {
       switch (role) {
-        case 'chat':
-          return 'Chat'
         case 'purchase':
           return 'Purchases'
         case 'feedback':
           return 'Anonymous'
-        case 'reminders':
-          return 'Reminders'
         case 'payments':
-          return 'Payments'
+          return 'Bills and payments'
+        case 'chores':
+          return 'Chores'
         case 'notifications':
           return 'Notifications'
       }
     },
     setupTopicSuggestedName: (role) => {
       switch (role) {
-        case 'chat':
-          return 'Chat'
         case 'purchase':
           return 'Shared purchases'
         case 'feedback':
           return 'Anonymous'
-        case 'reminders':
-          return 'Reminders'
         case 'payments':
-          return 'Payments'
+          return 'Bills and payments'
+        case 'chores':
+          return 'House chores'
         case 'notifications':
           return 'Notifications'
       }

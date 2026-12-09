@@ -27,6 +27,78 @@ describe('createDbHouseholdConfigurationRepository', () => {
     await queryClient.end({ timeout: 5 })
   })
 
+  testIfDatabase('renames a topic once, keeping its name when refused', async () => {
+    const repositoryClient = createDbHouseholdConfigurationRepository(databaseUrl!)
+    const { db, queryClient } = createDbClient(databaseUrl!, {
+      dedicated: true,
+      max: 1,
+      prepare: false
+    })
+    try {
+      const telegramChatId = `-100${Date.now()}1`
+      const registered = await repositoryClient.repository.registerTelegramHouseholdChat({
+        householdName: `Rename ${randomUUID()}`,
+        telegramChatId,
+        telegramChatType: 'supergroup',
+        title: 'Rename'
+      })
+      const householdId = registered.household.householdId
+      createdHouseholdIds.push(householdId)
+      for (const [role, thread, name] of [
+        ['chores', '8001', 'Напоминания'],
+        ['payments', '8002', 'Оплаты']
+      ] as const) {
+        await repositoryClient.repository.bindHouseholdTopic({
+          householdId,
+          role,
+          telegramThreadId: thread,
+          topicName: name
+        })
+      }
+      await db
+        .update(schema.householdTopicBindings)
+        .set({ pendingName: 'Новое имя' })
+        .where(eq(schema.householdTopicBindings.householdId, householdId))
+
+      const pending = (await repositoryClient.repository.listPendingTopicRenames()).filter(
+        (topic) => topic.householdId === householdId
+      )
+      expect(pending.map((topic) => [topic.role, topic.telegramChatId, topic.pendingName])).toEqual(
+        expect.arrayContaining([
+          ['chores', telegramChatId, 'Новое имя'],
+          ['payments', telegramChatId, 'Новое имя']
+        ])
+      )
+
+      await repositoryClient.repository.settleTopicRename({
+        householdId,
+        role: 'chores',
+        renamedTo: 'Новое имя'
+      })
+      await repositoryClient.repository.settleTopicRename({
+        householdId,
+        role: 'payments',
+        renamedTo: null
+      })
+      expect(
+        (await repositoryClient.repository.listPendingTopicRenames()).filter(
+          (topic) => topic.householdId === householdId
+        )
+      ).toEqual([])
+      expect(
+        (await repositoryClient.repository.listHouseholdTopicBindings(householdId))
+          .map((topic) => [topic.role, topic.topicName])
+          .toSorted()
+      ).toEqual([
+        ['chores', 'Новое имя'],
+        ['payments', 'Оплаты']
+      ])
+    } finally {
+      await repositoryClient.close()
+      await queryClient.end({ timeout: 5 })
+    }
+  })
+
   testIfDatabase(
     'registers a Telegram household chat and binds topics',
     async () => {

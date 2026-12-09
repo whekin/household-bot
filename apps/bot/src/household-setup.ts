@@ -36,9 +36,9 @@ const SETUP_CREATE_TOPIC_CALLBACK_PREFIX = 'setup_topic:create:'
 
 const HOUSEHOLD_TOPIC_ROLE_ORDER: readonly HouseholdTopicRole[] = [
   'purchase',
-  'feedback',
-  'reminders',
   'payments',
+  'chores',
+  'feedback',
   'notifications'
 ]
 
@@ -1003,7 +1003,7 @@ export function registerHouseholdSetupCommands(options: {
   if (options.promptRepository) {
     options.bot.callbackQuery(
       new RegExp(
-        `^${SETUP_CREATE_TOPIC_CALLBACK_PREFIX}(purchase|feedback|reminders|payments|notifications)$`
+        `^${SETUP_CREATE_TOPIC_CALLBACK_PREFIX}(purchase|feedback|payments|chores|notifications)$`
       ),
       async (ctx) => {
         const locale = await resolveReplyLocale({
@@ -1118,7 +1118,7 @@ export function registerHouseholdSetupCommands(options: {
     )
 
     options.bot.callbackQuery(
-      /^bind_topic:(purchase|feedback|reminders|payments|notifications):(\d+)$/,
+      /^bind_topic:(purchase|feedback|payments|chores|notifications):(\d+)$/,
       async (ctx) => {
         const locale = await resolveReplyLocale({
           ctx,

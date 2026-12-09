@@ -2,7 +2,7 @@ export * from './chip-ins'
 export * from './contributions'
 export * from './repayments'
 export * from './utility-bill-import'
-export { REMINDER_TYPES, type ReminderTarget, type ReminderType } from './reminders'
+export { REMINDER_TYPES, type HouseholdTarget, type ReminderType } from './reminders'
 export {
   HOUSEHOLD_AUDIT_DELIVERY_STATUSES,
   HOUSEHOLD_AUDIT_NOTIFICATION_CATEGORIES,

@@ -4,7 +4,7 @@
 
 A chore is one thing the house does now and then: «Поменять губку» every two weeks,
 «Почистить двор от снега» once. When it is due, the bot posts one message in the
-reminders topic with a «Готово» button. Whoever taps it is recorded, and the next due
+chores topic (the main chat without one) with a «Готово» button. Whoever taps it is recorded, and the next due
 date counts from that day. The mini app lists the chores by due date and answers
 "when did we last do it, and who?".
 
@@ -97,5 +97,5 @@ kittens left, and its machinery is removed.
 
 - Domain: next due date, state and day counts, title and interval validation.
 - Delivery: posts only in the window, once per due date, releases a rejected claim,
-  keeps an ambiguous one, uses the reminders topic or the main chat.
+  keeps an ambiguous one, uses the chores topic or the main chat.
 - Completion: stale due date is refused, one-off chores are deleted, the message is edited.

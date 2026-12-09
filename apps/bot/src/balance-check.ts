@@ -12,7 +12,7 @@ const CHECK_EVERY_HOURS = 24
  * day they appear, not when someone in the chat notices.
  */
 export function createBalanceCheckService(options: {
-  householdConfigurationRepository: Pick<HouseholdConfigurationRepository, 'listReminderTargets'>
+  householdConfigurationRepository: Pick<HouseholdConfigurationRepository, 'listHouseholdTargets'>
   financeServiceForHousehold: (
     householdId: string
   ) => Pick<FinanceCommandService, 'generateDashboard'>
@@ -47,7 +47,7 @@ export function createBalanceCheckService(options: {
 
   return {
     async tick() {
-      const targets = await options.householdConfigurationRepository.listReminderTargets()
+      const targets = await options.householdConfigurationRepository.listHouseholdTargets()
       const householdIds = [...new Set(targets.map((target) => target.householdId))]
       for (const householdId of householdIds) {
         const last = checkedAt.get(householdId)

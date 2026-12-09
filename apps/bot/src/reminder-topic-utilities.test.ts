@@ -142,7 +142,7 @@ function createPromptRepository(): TelegramPendingActionRepository & {
   }
 }
 
-function createHouseholdRepository(topicRole: 'reminders' | 'payments' = 'reminders') {
+function createHouseholdRepository(topicRole: 'notifications' | 'payments' = 'payments') {
   return {
     getTelegramHouseholdChat: async () => ({
       householdId: 'household-1',
@@ -164,13 +164,13 @@ function createHouseholdRepository(topicRole: 'reminders' | 'payments' = 'remind
       householdId: 'household-1',
       role: topicRole,
       telegramThreadId: '555',
-      topicName: topicRole === 'reminders' ? 'Напоминания' : 'Уведомления'
+      topicName: topicRole === 'payments' ? 'Счета и оплаты' : 'Уведомления'
     }),
     findHouseholdTopicByTelegramContext: async () => ({
       householdId: 'household-1',
       role: topicRole,
       telegramThreadId: '555',
-      topicName: topicRole === 'reminders' ? 'Напоминания' : 'Уведомления'
+      topicName: topicRole === 'payments' ? 'Счета и оплаты' : 'Уведомления'
     }),
     getHouseholdBillingSettings: async () => ({
       householdId: 'household-1',
@@ -348,7 +348,7 @@ function createFinanceService(): FinanceCommandService & {
 function setupBot(
   options: {
     paymentInstructionStatuses?: string[]
-    topicRole?: 'reminders' | 'payments'
+    topicRole?: 'notifications' | 'payments'
   } = {}
 ) {
   const bot = createTelegramBot('000000:test-token')

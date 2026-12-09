@@ -237,17 +237,18 @@ function createHouseholdRepository(
     getHouseholdChatByHouseholdId: async () => chat,
     getHouseholdTopicBinding: async (_householdId: string, role: string) => ({
       householdId: 'household-1',
-      role: role === 'payments' ? ('payments' as const) : ('reminders' as const),
+      role: role === 'payments' ? ('payments' as const) : ('chores' as const),
       telegramThreadId: role === 'payments' ? paymentsThreadId : reminderThreadId,
-      topicName: role === 'payments' ? 'Payments' : 'Reminders'
+      topicName: role === 'payments' ? 'Payments' : 'Дела по дому'
     }),
     findHouseholdTopicByTelegramContext: async (input: { telegramThreadId: string }) =>
       input.telegramThreadId === reminderThreadId
         ? {
             householdId: 'household-1',
-            role: 'reminders' as const,
+            // This month's cards still sit in the topic that became the chores topic.
+            role: 'chores' as const,
             telegramThreadId: reminderThreadId,
-            topicName: 'Reminders'
+            topicName: 'Дела по дому'
           }
         : input.telegramThreadId === paymentsThreadId
           ? {

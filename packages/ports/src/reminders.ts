@@ -4,11 +4,11 @@ export const REMINDER_TYPES = ['utilities', 'rent-warning', 'rent-due'] as const
 
 export type ReminderType = (typeof REMINDER_TYPES)[number]
 
-export interface ReminderTarget {
+/** A household with a group chat, and the settings its scheduled work needs. */
+export interface HouseholdTarget {
   householdId: string
   householdName: string
   telegramChatId: string
-  telegramThreadId: string | null
   locale: SupportedLocale
   timezone: string
   rentDueDay: number

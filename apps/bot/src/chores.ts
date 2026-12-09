@@ -15,6 +15,7 @@ import type {
 import { GrammyError, type Bot } from 'grammy'
 import type { InlineKeyboardMarkup } from 'grammy/types'
 
+import { topicThreadFor } from './household-topics'
 import { escapeHtml } from './html'
 import type { BotLocale } from './i18n'
 import { choreCopy } from './i18n/chores'
@@ -34,7 +35,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 type Households = Pick<
   HouseholdConfigurationRepository,
-  | 'listReminderTargets'
+  | 'listHouseholdTargets'
+  | 'getHouseholdTopicBinding'
   | 'getTelegramHouseholdChat'
   | 'getHouseholdMember'
   | 'getHouseholdBillingSettings'
@@ -141,7 +143,7 @@ export function createChoreRuntime(options: {
   }
 
   async function post(
-    target: { householdId: string; telegramChatId: string; telegramThreadId: string | null },
+    target: { householdId: string; telegramChatId: string; threadId: string | null },
     chore: HouseholdChore,
     locale: BotLocale,
     timezone: string
@@ -158,7 +160,7 @@ export function createChoreRuntime(options: {
     try {
       const sent = await transport.send({
         chatId: target.telegramChatId,
-        threadId: target.telegramThreadId,
+        threadId: target.threadId,
         ...message
       })
       const stored = await repository.setPostedMessage({ ...claim, messageId: sent.messageId })
@@ -258,7 +260,7 @@ export function createChoreRuntime(options: {
     app,
 
     async tick(): Promise<void> {
-      const targets = await households.listReminderTargets()
+      const targets = await households.listHouseholdTargets()
       const seen = new Set<string>()
       for (const target of targets) {
         if (seen.has(target.householdId)) continue
@@ -272,7 +274,11 @@ export function createChoreRuntime(options: {
             target.householdId,
             local.toPlainDate().toString()
           )
-          for (const chore of due) await post(target, chore, target.locale, target.timezone)
+          if (due.length === 0) continue
+          // The chores topic, or the main chat without one.
+          const threadId = await topicThreadFor(households, target.householdId, 'chores')
+          for (const chore of due)
+            await post({ ...target, threadId }, chore, target.locale, target.timezone)
         } catch (error) {
           logger?.warn(
             { event: 'chore.post_failed', householdId: target.householdId, error },

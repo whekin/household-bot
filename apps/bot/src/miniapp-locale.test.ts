@@ -67,9 +67,11 @@ function repository(): HouseholdConfigurationRepository {
       }) satisfies HouseholdTopicBindingRecord,
     getHouseholdTopicBinding: async () => null,
     findHouseholdTopicByTelegramContext: async () => null,
+    listPendingTopicRenames: async () => [],
+    settleTopicRename: async () => {},
     listHouseholdTopicBindings: async () => [],
     clearHouseholdTopicBindings: async () => {},
-    listReminderTargets: async () => [],
+    listHouseholdTargets: async () => [],
     upsertHouseholdJoinToken: async () => ({
       householdId: household.householdId,
       householdName: household.householdName,

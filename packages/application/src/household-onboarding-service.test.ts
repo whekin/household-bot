@@ -53,11 +53,15 @@ function createRepositoryStub() {
     async findHouseholdTopicByTelegramContext() {
       return null
     },
+    async listPendingTopicRenames() {
+      return []
+    },
+    async settleTopicRename() {},
     async listHouseholdTopicBindings() {
       return []
     },
     async clearHouseholdTopicBindings() {},
-    async listReminderTargets() {
+    async listHouseholdTargets() {
       return []
     },
     async upsertHouseholdJoinToken(input) {

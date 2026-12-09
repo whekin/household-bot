@@ -26,13 +26,12 @@ const sponge: HouseholdChore = {
 }
 
 const households = {
-  async listReminderTargets() {
+  async listHouseholdTargets() {
     return [
       {
         householdId: HOUSE,
         householdName: 'Kojori',
         telegramChatId: CHAT,
-        telegramThreadId: '7',
         locale: 'ru' as const,
         timezone: 'Asia/Tbilisi',
         rentDueDay: 20,
@@ -41,6 +40,11 @@ const households = {
         utilitiesReminderDay: 3
       }
     ]
+  },
+  async getHouseholdTopicBinding(householdId: string, role: string) {
+    return role === 'chores'
+      ? { householdId, role: 'chores' as const, telegramThreadId: '7', topicName: 'Дела по дому' }
+      : null
   },
   async getTelegramHouseholdChat(chatId: string) {
     return chatId === CHAT

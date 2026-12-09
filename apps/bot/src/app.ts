@@ -95,6 +95,7 @@ import { createPaymentInstructionPublisher } from './payment-instruction-publish
 import { registerPaymentReminderActions } from './payment-reminder-actions'
 import { registerPaymentReceiptPrompts } from './payment-receipt-prompts'
 import { registerReminderTopicUtilities } from './reminder-topic-utilities'
+import { renamePendingTopics } from './topic-renames'
 import { registerUtilityScreenshotEntry } from './utility-screenshot-entry'
 import { createOpenAiUtilityImageRecognizer } from './openai-utility-image-recognizer'
 import { createSchedulerRequestAuthorizer } from './scheduler-auth'
@@ -162,6 +163,17 @@ export async function createBotRuntimeApp(): Promise<BotRuntimeApp> {
   void syncTelegramCommandMenu(bot.api, commandOptions).catch((error) =>
     logger.warn({ event: 'telegram.command_menu_sync_failed', error }, 'Command menu not updated')
   )
+  if (householdConfigurationRepositoryClient) {
+    void renamePendingTopics({
+      repository: householdConfigurationRepositoryClient.repository,
+      renameTopic: async ({ chatId, threadId, name }) => {
+        await bot.api.editForumTopic(chatId, Number(threadId), { name })
+      },
+      logger: getLogger('topic-renames')
+    }).catch((error) =>
+      logger.warn({ event: 'topic_rename.run_failed', error }, 'Topic renames did not run')
+    )
+  }
   const webhookHandler = webhookCallback(bot, 'std/http', {
     onTimeout: 'return'
   })
@@ -309,35 +321,6 @@ export async function createBotRuntimeApp(): Promise<BotRuntimeApp> {
                   const dashboard =
                     await financeServiceForHousehold(householdId).generateDashboard(period)
                   return dashboard ? paymentProgressFromDashboard(dashboard, kind, period) : null
-                }
-              }
-            : {}),
-          ...(livePaymentCardService
-            ? {
-                onDelivered: async ({ event, chatId, threadId, messageId }) => {
-                  const kind = event.metadata.kind
-                  const period = event.metadata.period
-                  if (
-                    !event.eventType.startsWith('period.') ||
-                    (kind !== 'utilities' && kind !== 'rent_warning' && kind !== 'rent_due') ||
-                    typeof period !== 'string'
-                  ) {
-                    return
-                  }
-                  const chat =
-                    await householdConfigurationRepositoryClient.repository.getHouseholdChatByHouseholdId(
-                      event.householdId
-                    )
-                  await livePaymentCardService.register({
-                    householdId: event.householdId,
-                    kind: kind === 'utilities' ? 'utilities' : 'rent',
-                    period,
-                    surface: 'reminder',
-                    locale: chat?.defaultLocale ?? 'en',
-                    telegramChatId: chatId,
-                    telegramThreadId: threadId,
-                    telegramMessageId: messageId
-                  })
                 }
               }
             : {}),

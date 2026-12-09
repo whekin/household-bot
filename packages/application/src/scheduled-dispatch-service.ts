@@ -118,7 +118,7 @@ export function createScheduledDispatchService(input: {
   scheduler: ScheduledDispatchScheduler
   householdConfigurationRepository: Pick<
     HouseholdConfigurationRepository,
-    'getHouseholdBillingSettings' | 'getHouseholdChatByHouseholdId' | 'listReminderTargets'
+    'getHouseholdBillingSettings' | 'getHouseholdChatByHouseholdId' | 'listHouseholdTargets'
   >
 }): ScheduledDispatchService {
   async function createDispatchRecord(record: {
@@ -346,7 +346,7 @@ export function createScheduledDispatchService(input: {
     reconcileHouseholdBuiltInDispatches,
 
     async reconcileAllBuiltInDispatches(asOf = nowInstant()) {
-      const targets = await input.householdConfigurationRepository.listReminderTargets()
+      const targets = await input.householdConfigurationRepository.listHouseholdTargets()
       const householdIds = [...new Set(targets.map((target) => target.householdId))]
 
       for (const householdId of householdIds) {

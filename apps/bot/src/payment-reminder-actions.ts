@@ -152,8 +152,7 @@ export function registerPaymentReminderActions(options: {
     const actorContext = await resolveReminderTopicActorContext({
       ctx,
       householdConfigurationRepository: options.householdConfigurationRepository,
-      financeServiceForHousehold: options.financeServiceForHousehold,
-      allowedTopicRoles: ['payments', 'reminders', 'notifications']
+      financeServiceForHousehold: options.financeServiceForHousehold
     })
     if (!actorContext) {
       await safeAnswerCallback(

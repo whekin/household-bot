@@ -9,8 +9,8 @@ export function topicRoleLabel(role: MiniAppTopicBinding['role'], copy: Copy): s
   const labels: Record<MiniAppTopicBinding['role'], string> = {
     purchase: copy.topicPurchase,
     feedback: copy.topicFeedback,
-    reminders: copy.topicReminders,
     payments: copy.topicPayments,
+    chores: copy.topicChores,
     notifications: copy.topicNotifications
   }
   return labels[role] ?? role

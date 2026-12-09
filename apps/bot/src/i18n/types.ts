@@ -1,3 +1,4 @@
+import type { HouseholdTopicRole } from '@household/ports'
 export type BotLocale = 'en' | 'ru'
 
 export type TelegramCommandName =
@@ -80,12 +81,8 @@ export interface BotTranslationCatalog {
     setupTopicCreateFailed: string
     setupTopicCreateForbidden: string
     setupTopicCreated: (role: string, topicName: string) => string
-    setupTopicBindRoleName: (
-      role: 'chat' | 'purchase' | 'feedback' | 'reminders' | 'payments' | 'notifications'
-    ) => string
-    setupTopicSuggestedName: (
-      role: 'chat' | 'purchase' | 'feedback' | 'reminders' | 'payments' | 'notifications'
-    ) => string
+    setupTopicBindRoleName: (role: HouseholdTopicRole) => string
+    setupTopicSuggestedName: (role: HouseholdTopicRole) => string
     bindSelectRole: string
     topicBoundSuccess: (role: string, householdName: string) => string
     allRolesConfigured: string

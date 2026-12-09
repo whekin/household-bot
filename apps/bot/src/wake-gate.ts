@@ -1,6 +1,6 @@
 import { extractOpenAiResponseText, parseJsonFromResponseText } from './openai-responses'
 
-export type WakeGateTopicRole = 'payments' | 'purchase' | 'reminders' | 'feedback' | 'generic'
+export type WakeGateTopicRole = 'payments' | 'purchase' | 'feedback' | 'generic'
 
 export interface WakeGateDecision {
   wake: boolean
@@ -283,10 +283,7 @@ export async function assessWake(input: {
   }
 
   const namePresent = mentionsBotName(input.messageText, input.botUsername)
-  const factCheckNeeded =
-    input.topicRole === 'payments' ||
-    input.topicRole === 'purchase' ||
-    input.topicRole === 'reminders'
+  const factCheckNeeded = input.topicRole === 'payments' || input.topicRole === 'purchase'
 
   if ((!namePresent && !input.hasRecentBotConversation && !factCheckNeeded) || !input.classifier) {
     return { wake: false, reason: 'silent' }
@@ -313,11 +310,7 @@ export async function assessWake(input: {
     return { wake: true, reason: 'addressed' }
   }
 
-  // The reminders topic is where the payment card lives, so members report payments there too.
-  if (
-    (input.topicRole === 'payments' || input.topicRole === 'reminders') &&
-    verdict.completedPaymentFact
-  ) {
+  if (input.topicRole === 'payments' && verdict.completedPaymentFact) {
     return { wake: true, reason: 'payment_fact' }
   }
 

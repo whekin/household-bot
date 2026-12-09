@@ -46,6 +46,8 @@ function repository(): HouseholdConfigurationRepository {
     }),
     getHouseholdTopicBinding: async () => null,
     findHouseholdTopicByTelegramContext: async () => null,
+    listPendingTopicRenames: async () => [],
+    settleTopicRename: async () => {},
     listHouseholdTopicBindings: async () => [
       {
         householdId: 'household-1',
@@ -55,7 +57,7 @@ function repository(): HouseholdConfigurationRepository {
       }
     ],
     clearHouseholdTopicBindings: async () => {},
-    listReminderTargets: async () => [],
+    listHouseholdTargets: async () => [],
     upsertHouseholdJoinToken: async () => ({
       householdId: 'household-1',
       householdName: 'Kojori House',

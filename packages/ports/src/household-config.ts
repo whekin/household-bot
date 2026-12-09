@@ -1,12 +1,11 @@
 import type { CurrencyCode, Instant, SupportedLocale } from '@household/domain'
-import type { ReminderTarget } from './reminders'
+import type { HouseholdTarget } from './reminders'
 
 export const HOUSEHOLD_TOPIC_ROLES = [
-  'chat',
   'purchase',
   'feedback',
-  'reminders',
   'payments',
+  'chores',
   'notifications'
 ] as const
 export const HOUSEHOLD_MEMBER_LIFECYCLE_STATUSES = ['active', 'away', 'left'] as const
@@ -160,8 +159,21 @@ export interface HouseholdConfigurationRepository {
     telegramThreadId: string
   }): Promise<HouseholdTopicBindingRecord | null>
   listHouseholdTopicBindings(householdId: string): Promise<readonly HouseholdTopicBindingRecord[]>
+  /** Topics the bot still has to rename in Telegram, with the chat they are in. */
+  listPendingTopicRenames(): Promise<
+    readonly (HouseholdTopicBindingRecord & { telegramChatId: string; pendingName: string })[]
+  >
+  /**
+   * The rename is over: `renamedTo` is the topic's name now, or null when Telegram
+   * refused and the topic keeps its old name.
+   */
+  settleTopicRename(input: {
+    householdId: string
+    role: HouseholdTopicRole
+    renamedTo: string | null
+  }): Promise<void>
   clearHouseholdTopicBindings(householdId: string): Promise<void>
-  listReminderTargets(): Promise<readonly ReminderTarget[]>
+  listHouseholdTargets(): Promise<readonly HouseholdTarget[]>
   upsertHouseholdJoinToken(input: {
     householdId: string
     token: string

@@ -151,7 +151,7 @@ Spec: [HOUSEBOT-099](specs/HOUSEBOT-099-household-chores.md). Replaces the share
 (HOUSEBOT-093).
 
 - Chores repeat every N days from when they were done, or happen once.
-- The bot posts a due chore once in the reminders topic; «Готово» records who did it.
+- The bot posts a due chore once in the chores topic; «Готово» records who did it.
 - Trial: the sponge as the only live chore for two cycles; if it helps nobody act and
   answers no question, delete the feature before 1.0.
 

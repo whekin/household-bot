@@ -57,8 +57,8 @@ bun run docker:smoke
   - finance commands require `DATABASE_URL` plus household setup in Telegram via `/setup`
   - purchase ingestion requires `DATABASE_URL` plus a bound purchase topic via `/bind_purchase_topic`
   - anonymous feedback requires `DATABASE_URL` plus a bound feedback topic via `/bind_feedback_topic`
-  - reminders require `DATABASE_URL` plus `SCHEDULER_SHARED_SECRET`
-    and optionally use a dedicated reminders topic via `/bind_reminders_topic`
+  - reminders require `DATABASE_URL` plus `SCHEDULER_SHARED_SECRET`; payment reminders
+    go to the payments topic and chores to the chores topic (`/setup`), or to the main chat
   - mini app CORS can be constrained with `MINI_APP_ALLOWED_ORIGINS`
 - Migration workflow is documented in `docs/runbooks/migrations.md`.
 - Destructive dev reset guidance is documented in `docs/runbooks/dev-reset.md`.

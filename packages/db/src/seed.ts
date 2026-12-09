@@ -118,9 +118,9 @@ async function seed(): Promise<void> {
     },
     {
       householdId: FIXTURE_IDS.household,
-      role: 'reminders',
+      role: 'chores',
       telegramThreadId: '1003',
-      topicName: 'Напоминания'
+      topicName: 'Дела по дому'
     },
     {
       householdId: FIXTURE_IDS.household,

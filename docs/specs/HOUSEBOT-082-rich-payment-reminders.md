@@ -8,7 +8,7 @@ Make scheduled rent and utilities reminders useful as shared payment-status mess
 
 - Rent reminders show the month name, due date, unpaid members, remaining amounts, paid members, and configured rent requisites.
 - Utilities reminders show the month name, due date, planned utility provider assignments, and member paid/unpaid status.
-- Every scheduled reminder variant, including the no-plan utilities fallback, is delivered to the reminders topic.
+- Every scheduled reminder variant, including the no-plan utilities fallback, is delivered to the payments topic (the main chat without one).
 - Utility-entry callbacks remain usable on fallback cards previously delivered to the notifications topic.
 - Utility reminders include members whose current provider payment is zero when the plan creates a carry-forward credit for them.
 - Member rows use neutral payment wording without colored urgency markers, and carry-forward copy explicitly says the credit reduces future payments.

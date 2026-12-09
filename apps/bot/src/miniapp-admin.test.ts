@@ -50,6 +50,8 @@ function onboardingRepository(facts: HouseholdFactRecord[] = []): HouseholdConfi
       }) satisfies HouseholdTopicBindingRecord,
     getHouseholdTopicBinding: async () => null,
     findHouseholdTopicByTelegramContext: async () => null,
+    listPendingTopicRenames: async () => [],
+    settleTopicRename: async () => {},
     listHouseholdTopicBindings: async () => [
       {
         householdId: household.householdId,
@@ -59,7 +61,7 @@ function onboardingRepository(facts: HouseholdFactRecord[] = []): HouseholdConfi
       }
     ],
     clearHouseholdTopicBindings: async () => {},
-    listReminderTargets: async () => [],
+    listHouseholdTargets: async () => [],
     upsertHouseholdJoinToken: async (input) => ({
       householdId: household.householdId,
       householdName: household.householdName,

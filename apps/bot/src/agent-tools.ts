@@ -70,7 +70,7 @@ export interface AgentMessageRecord {
 export interface AgentToolContext {
   householdId: string
   locale: BotLocale
-  topicRole: 'payments' | 'purchase' | 'reminders' | 'feedback' | 'generic'
+  topicRole: 'payments' | 'purchase' | 'feedback' | 'generic'
   senderMember: FinanceMemberRecord
   record: AgentMessageRecord
   ctx: Context

@@ -104,32 +104,28 @@ export const ruBotTranslations: BotTranslationCatalog = {
     setupTopicCreated: (role, topicName) => `✅ Топик «${topicName}» создан: ${role}.`,
     setupTopicBindRoleName: (role) => {
       switch (role) {
-        case 'chat':
-          return 'Разговоры'
         case 'purchase':
           return 'Покупки'
         case 'feedback':
           return 'Анонимно'
-        case 'reminders':
-          return 'Напоминания'
         case 'payments':
-          return 'Оплаты'
+          return 'Счета и оплаты'
+        case 'chores':
+          return 'Дела'
         case 'notifications':
           return 'Уведомления'
       }
     },
     setupTopicSuggestedName: (role) => {
       switch (role) {
-        case 'chat':
-          return 'Разговоры'
         case 'purchase':
           return 'Общие покупки'
         case 'feedback':
           return 'Анонимно'
-        case 'reminders':
-          return 'Напоминания'
         case 'payments':
-          return 'Оплаты'
+          return 'Счета и оплаты'
+        case 'chores':
+          return 'Дела по дому'
         case 'notifications':
           return 'Уведомления'
       }

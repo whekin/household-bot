@@ -1,6 +1,6 @@
 import type { BotLocale } from './types'
 
-// Household chores in the reminders topic. Messages are Telegram HTML: the caller
+// Household chores in the chores topic. Messages are Telegram HTML: the caller
 // escapes titles and names. Toasts are plain text.
 
 const ru = {

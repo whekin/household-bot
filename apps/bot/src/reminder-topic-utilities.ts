@@ -322,8 +322,7 @@ async function resolveReminderContext(
   const actorContext = await resolveReminderTopicActorContext({
     ctx,
     householdConfigurationRepository,
-    financeServiceForHousehold,
-    allowedTopicRoles: ['payments', 'reminders', 'notifications']
+    financeServiceForHousehold
   })
   if (!actorContext || !actorContext.telegramThreadId) {
     return null

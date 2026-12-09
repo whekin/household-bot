@@ -1,4 +1,4 @@
-import { and, asc, eq, sql } from 'drizzle-orm'
+import { and, asc, eq, isNotNull, sql } from 'drizzle-orm'
 
 import { createDbClient, schema } from '@household/db'
 import {
@@ -30,7 +30,7 @@ import {
   type HouseholdTopicBindingRecord,
   type HouseholdTopicRole,
   type HouseholdUtilityCategoryRecord,
-  type ReminderTarget,
+  type HouseholdTarget,
   type RegisterTelegramHouseholdChatResult
 } from '@household/ports'
 
@@ -193,18 +193,17 @@ function toHouseholdMemberRecord(row: {
   }
 }
 
-function toReminderTarget(row: {
+function toHouseholdTarget(row: {
   householdId: string
   householdName: string
   telegramChatId: string
-  reminderThreadId: string | null
   defaultLocale: string
   timezone: string
   rentDueDay: number
   rentWarningDay: number
   utilitiesDueDay: number
   utilitiesReminderDay: number
-}): ReminderTarget {
+}): HouseholdTarget {
   const locale = normalizeSupportedLocale(row.defaultLocale)
   if (!locale) {
     throw new Error(`Unsupported household default locale: ${row.defaultLocale}`)
@@ -214,7 +213,6 @@ function toReminderTarget(row: {
     householdId: row.householdId,
     householdName: row.householdName,
     telegramChatId: row.telegramChatId,
-    telegramThreadId: row.reminderThreadId,
     locale,
     timezone: row.timezone,
     rentDueDay: row.rentDueDay,
@@ -539,6 +537,45 @@ export function createDbHouseholdConfigurationRepository(databaseUrl: string): {
       return row ? toHouseholdTelegramChatRecord(row) : null
     },
 
+    async listPendingTopicRenames() {
+      const rows = await db
+        .select({
+          householdId: schema.householdTopicBindings.householdId,
+          role: schema.householdTopicBindings.role,
+          telegramThreadId: schema.householdTopicBindings.telegramThreadId,
+          topicName: schema.householdTopicBindings.topicName,
+          pendingName: schema.householdTopicBindings.pendingName,
+          telegramChatId: schema.householdTelegramChats.telegramChatId
+        })
+        .from(schema.householdTopicBindings)
+        .innerJoin(
+          schema.householdTelegramChats,
+          eq(schema.householdTelegramChats.householdId, schema.householdTopicBindings.householdId)
+        )
+        .where(isNotNull(schema.householdTopicBindings.pendingName))
+      return rows.map((row) => ({
+        ...toHouseholdTopicBindingRecord(row),
+        telegramChatId: row.telegramChatId,
+        pendingName: row.pendingName!
+      }))
+    },
+
+    async settleTopicRename(input) {
+      await db
+        .update(schema.householdTopicBindings)
+        .set({
+          pendingName: null,
+          ...(input.renamedTo ? { topicName: input.renamedTo } : {}),
+          updatedAt: instantToDate(nowInstant())
+        })
+        .where(
+          and(
+            eq(schema.householdTopicBindings.householdId, input.householdId),
+            eq(schema.householdTopicBindings.role, input.role)
+          )
+        )
+    },
+
     async bindHouseholdTopic(input) {
       const rows = await db
         .insert(schema.householdTopicBindings)
@@ -553,6 +590,8 @@ export function createDbHouseholdConfigurationRepository(databaseUrl: string): {
           set: {
             telegramThreadId: input.telegramThreadId,
             topicName: input.topicName?.trim() || null,
+            // A rename meant for the topic bound before must not land on this one.
+            pendingName: null,
             updatedAt: instantToDate(nowInstant())
           }
         })
@@ -638,13 +677,12 @@ export function createDbHouseholdConfigurationRepository(databaseUrl: string): {
         .where(eq(schema.householdTopicBindings.householdId, householdId))
     },
 
-    async listReminderTargets() {
+    async listHouseholdTargets() {
       const rows = await db
         .select({
           householdId: schema.householdTelegramChats.householdId,
           householdName: schema.households.name,
           telegramChatId: schema.householdTelegramChats.telegramChatId,
-          reminderThreadId: schema.householdTopicBindings.telegramThreadId,
           defaultLocale: schema.households.defaultLocale,
           timezone:
             sql<string>`coalesce(${schema.householdBillingSettings.timezone}, 'Asia/Tbilisi')`.as(
@@ -675,19 +713,9 @@ export function createDbHouseholdConfigurationRepository(databaseUrl: string): {
           schema.householdBillingSettings,
           eq(schema.householdBillingSettings.householdId, schema.householdTelegramChats.householdId)
         )
-        .leftJoin(
-          schema.householdTopicBindings,
-          and(
-            eq(
-              schema.householdTopicBindings.householdId,
-              schema.householdTelegramChats.householdId
-            ),
-            eq(schema.householdTopicBindings.role, 'reminders')
-          )
-        )
         .orderBy(asc(schema.householdTelegramChats.telegramChatId), asc(schema.households.name))
 
-      return rows.map(toReminderTarget)
+      return rows.map(toHouseholdTarget)
     },
 
     async upsertHouseholdJoinToken(input) {

@@ -42,8 +42,6 @@ export async function resolveReminderTopicActorContext(input: {
     | 'listHouseholdMembersByTelegramUserId'
   >
   financeServiceForHousehold: (householdId: string) => FinanceCommandService
-  /** Topics the action may come from; the main chat is always allowed. */
-  allowedTopicRoles: readonly HouseholdTopicRole[]
 }): Promise<ReminderTopicActorContext | null> {
   const message = callbackMessage(input.ctx)
   if (!message || (message.chat.type !== 'group' && message.chat.type !== 'supergroup')) {
@@ -78,11 +76,11 @@ export async function resolveReminderTopicActorContext(input: {
     return null
   }
 
+  // A button press is on a message the bot wrote, so any of the household's topics will
+  // do: a card keeps working after its topic changes role (the reminders topic became
+  // the chores topic while this month's cards were still in it).
   if (topicBinding) {
-    if (
-      topicBinding.householdId !== householdId ||
-      !input.allowedTopicRoles.includes(topicBinding.role)
-    ) {
+    if (topicBinding.householdId !== householdId) {
       return null
     }
   } else if (telegramThreadId) {
