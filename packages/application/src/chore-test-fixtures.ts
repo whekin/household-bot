@@ -7,7 +7,9 @@ import type { ChoreCompletionTarget, ChoreRepository, HouseholdChore } from '@ho
  */
 export function memoryChoreRepository(
   initial: readonly HouseholdChore[] = [],
-  names: Record<string, string> = {}
+  names: Record<string, string> = {},
+  /** The clock for when a message was stored, as an ISO instant. */
+  now?: () => string
 ): { repository: ChoreRepository; chores: Map<string, HouseholdChore> } {
   const chores = new Map(initial.map((chore) => [chore.id, structuredClone(chore)]))
   const claims = new Map<string, string>()
@@ -36,6 +38,7 @@ export function memoryChoreRepository(
         lastDoneByMemberId: null,
         lastDoneByName: null,
         taken: null,
+        nudged: { open: false, taker: false },
         posted: null
       }
       chores.set(id, chore)
@@ -49,7 +52,7 @@ export function memoryChoreRepository(
       const retired = moved ? chore.posted : null
       Object.assign(chore, input, {
         version: chore.version + 1,
-        ...(moved ? { posted: null, taken: null } : {})
+        ...(moved ? { posted: null, taken: null, nudged: { open: false, taker: false } } : {})
       })
       return { chore: structuredClone(chore), retired }
     },
@@ -76,6 +79,7 @@ export function memoryChoreRepository(
           dueDate: nextDueDate,
           version: chore.version + 1,
           taken: null,
+          nudged: { open: false, taker: false },
           posted: null
         })
       return { chore: done, nextDueDate }
@@ -104,6 +108,7 @@ export function memoryChoreRepository(
       const mine = chore.taken?.memberId === input.memberId
       if (mine) {
         chore.taken = null
+        chore.nudged = { ...chore.nudged, taker: false }
         chore.version += 1
       }
       return { chore: structuredClone(chore), outcome: mine ? 'released' : 'not_taker' }
@@ -119,9 +124,23 @@ export function memoryChoreRepository(
         dueDate: nextDueDate,
         version: chore.version + 1,
         taken: null,
+        nudged: { open: false, taker: false },
         posted: null
       })
       return { chore: structuredClone(chore), nextDueDate, retired }
+    },
+    async claimNudge(input) {
+      const chore = chores.get(input.id)
+      if (!chore?.posted?.messageId || claims.get(input.id) !== input.claimId) return false
+      const stands =
+        input.kind === 'open'
+          ? !chore.nudged.open && !chore.taken
+          : !chore.nudged.taker &&
+            chore.taken?.memberId === input.takenBy &&
+            chore.taken.at === input.takenAt
+      if (!stands) return false
+      chore.nudged = { ...chore.nudged, [input.kind]: true }
+      return true
     },
     async listUnposted(householdId, today) {
       return (await repository.list(householdId)).filter(
@@ -135,7 +154,8 @@ export function memoryChoreRepository(
         dueDate: input.dueDate,
         chatId: input.chatId,
         messageId: null,
-        claimId: input.claimId
+        claimId: input.claimId,
+        at: null
       }
       claims.set(input.id, input.claimId)
       return true
@@ -145,6 +165,7 @@ export function memoryChoreRepository(
       if (!chore?.posted || chore.posted.messageId || claims.get(input.id) !== input.claimId)
         return false
       chore.posted.messageId = input.messageId
+      chore.posted.at = now?.() ?? '2026-01-01T00:00:00Z'
       return true
     },
     async releasePost(input) {

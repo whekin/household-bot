@@ -217,3 +217,58 @@ integration('a chore is posted once per due date and done once per press', async
     await client.close()
   }
 })
+
+integration('a nudge is claimed once, and only while the card stands', async () => {
+  const client = createDbClient(databaseUrl!)
+  const { repository, close } = createDbChoreRepository(databaseUrl!)
+  const householdId = crypto.randomUUID()
+  const memberId = crypto.randomUUID()
+  const id = crypto.randomUUID()
+  const at = Temporal.Instant.from('2026-12-10T09:00:00Z')
+  try {
+    await client.db.insert(schema.households).values({ id: householdId, name: 'Nudges' })
+    await client.db
+      .insert(schema.members)
+      .values({ id: memberId, householdId, telegramUserId: '1', displayName: 'Стас' })
+    await repository.create(
+      householdId,
+      id,
+      { title: 'Почистить машинку', intervalDays: 45, dueDate: '2026-12-08' },
+      30
+    )
+    const claimId = crypto.randomUUID()
+    // No message yet: nothing to answer.
+    expect(await repository.claimPost({ id, dueDate: '2026-12-08', chatId: '-100', claimId })).toBe(
+      true
+    )
+    expect(await repository.claimNudge({ id, claimId, kind: 'open' })).toBe(false)
+    expect(await repository.setPostedMessage({ id, claimId, messageId: '7' })).toBe(true)
+
+    expect(await repository.claimNudge({ id, claimId, kind: 'open' })).toBe(true)
+    expect(await repository.claimNudge({ id, claimId, kind: 'open' })).toBe(false)
+    const taker = { kind: 'taker' as const, takenBy: memberId, takenAt: at.toString() }
+    expect(await repository.claimNudge({ id, claimId, ...taker })).toBe(false)
+
+    const version = (await repository.list(householdId))[0]!.version
+    await repository.take({
+      householdId,
+      id,
+      target: { version },
+      memberId,
+      today: '2026-12-10',
+      at
+    })
+    // A nudge about someone else's taking does not land on this one.
+    expect(
+      await repository.claimNudge({ id, claimId, ...taker, takenBy: crypto.randomUUID() })
+    ).toBe(false)
+    expect(await repository.claimNudge({ id, claimId, ...taker })).toBe(true)
+    expect((await repository.list(householdId))[0]!.nudged).toEqual({ open: true, taker: true })
+    expect(await repository.claimNudge({ id, claimId: crypto.randomUUID(), ...taker })).toBe(false)
+    expect((await repository.list(householdId))[0]!.posted?.at).not.toBeNull()
+  } finally {
+    await client.db.delete(schema.households).where(eq(schema.households.id, householdId))
+    await close()
+    await client.close()
+  }
+})

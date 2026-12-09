@@ -17,7 +17,12 @@ kittens left, and its machinery is removed.
 
 - Creating «Поменять губку раз в 2 недели» takes: open, type the title, save.
 - A chore done late or early moves the next date: it counts from when it was done.
-- The group sees a chore once, when it comes due; nobody is reminded twice for the same date.
+- The group sees a chore once, when it comes due. It is asked about again at most twice,
+  each as one reply under that card: «Всё ещё ждёт: X. Кто возьмётся?» when nobody has it
+  2 days after it came due, and «Имя, как там «X»?» when whoever took it has not finished
+  3 days after taking it. Both count from the card going up when it went up later. A chore
+  given back late is asked about the next time the bot looks, once. Each is claimed before sending (`nudged_open_at`, `nudged_taker_at`), so
+  it never goes twice; taking it anew or a new due date starts over.
 - The mini app shows what is due, what is overdue, and who did each chore last.
 
 ## Non-goals

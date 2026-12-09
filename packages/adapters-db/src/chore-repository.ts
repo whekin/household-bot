@@ -1,4 +1,4 @@
-import { and, asc, count, eq, isNull, lte } from 'drizzle-orm'
+import { and, asc, count, eq, isNotNull, isNull, lte } from 'drizzle-orm'
 import { alias } from 'drizzle-orm/pg-core'
 
 import { instantToDate, nextChoreDueDate } from '@household/domain'
@@ -37,13 +37,15 @@ export function createDbChoreRepository(databaseUrl: string): {
             at: row.takenAt.toISOString()
           }
         : null,
+    nudged: { open: row.nudgedOpenAt !== null, taker: row.nudgedTakerAt !== null },
     posted:
       row.postedDueDate && row.postedChatId
         ? {
             dueDate: row.postedDueDate,
             chatId: row.postedChatId,
             messageId: row.postedMessageId,
-            claimId: row.postedClaimId
+            claimId: row.postedClaimId,
+            at: row.postedAt?.toISOString() ?? null
           }
         : null
   })
@@ -51,9 +53,11 @@ export function createDbChoreRepository(databaseUrl: string): {
     postedClaimId: null,
     postedDueDate: null,
     postedChatId: null,
-    postedMessageId: null
+    postedMessageId: null,
+    postedAt: null,
+    nudgedOpenAt: null
   }
-  const notTaken = { takenByMemberId: null, takenAt: null }
+  const notTaken = { takenByMemberId: null, takenAt: null, nudgedTakerAt: null }
   const matches = (row: Row, target: ChoreCompletionTarget) =>
     'version' in target ? row.version === target.version : row.postedClaimId === target.claimId
 
@@ -294,6 +298,28 @@ export function createDbChoreRepository(databaseUrl: string): {
         })
       },
 
+      async claimNudge(input) {
+        const nudged = await db
+          .update(table)
+          .set(input.kind === 'open' ? { nudgedOpenAt: new Date() } : { nudgedTakerAt: new Date() })
+          .where(
+            and(
+              eq(table.id, input.id),
+              eq(table.postedClaimId, input.claimId),
+              isNotNull(table.postedMessageId),
+              input.kind === 'open'
+                ? and(isNull(table.nudgedOpenAt), isNull(table.takenAt))
+                : and(
+                    isNull(table.nudgedTakerAt),
+                    eq(table.takenByMemberId, input.takenBy),
+                    eq(table.takenAt, new Date(input.takenAt))
+                  )
+            )
+          )
+          .returning({ id: table.id })
+        return nudged.length > 0
+      },
+
       async listUnposted(householdId, today) {
         const rows = await selectChores()
           .where(
@@ -330,7 +356,7 @@ export function createDbChoreRepository(databaseUrl: string): {
       async setPostedMessage(input) {
         const stored = await db
           .update(table)
-          .set({ postedMessageId: input.messageId })
+          .set({ postedMessageId: input.messageId, postedAt: new Date() })
           .where(
             and(
               eq(table.id, input.id),

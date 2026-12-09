@@ -250,9 +250,17 @@ export async function createBotRuntimeApp(): Promise<BotRuntimeApp> {
             async send(input) {
               const sent = await bot.api.sendMessage(input.chatId, input.text, {
                 parse_mode: 'HTML',
-                reply_markup: input.replyMarkup,
+                ...(input.replyMarkup ? { reply_markup: input.replyMarkup } : {}),
                 link_preview_options: { is_disabled: true },
-                ...(input.threadId ? { message_thread_id: Number(input.threadId) } : {})
+                ...(input.threadId ? { message_thread_id: Number(input.threadId) } : {}),
+                ...(input.replyToMessageId
+                  ? {
+                      reply_parameters: {
+                        message_id: Number(input.replyToMessageId),
+                        allow_sending_without_reply: true
+                      }
+                    }
+                  : {})
               })
               return { messageId: sent.message_id.toString() }
             },

@@ -23,6 +23,7 @@ const sponge: HouseholdChore = {
   lastDoneByMemberId: 'm-1',
   lastDoneByName: 'Алиса',
   taken: null,
+  nudged: { open: false, taker: false },
   posted: null
 }
 
@@ -79,6 +80,12 @@ const households = {
         }
       : null
   },
+  async listHouseholdMembers() {
+    return [
+      { id: 'm-1', telegramUserId: '10003', displayName: 'Алиса' },
+      { id: 'm-2', telegramUserId: '10002', displayName: 'Стас' }
+    ] as never
+  },
   async getHouseholdBillingSettings() {
     return { timezone: 'Asia/Tbilisi' } as never
   }
@@ -90,11 +97,14 @@ function setup(options: {
   send?: ChoreTransport['send']
   /** Runs before an edit is recorded, so a test can hold an edit back. */
   beforeEdit?: () => Promise<void>
+  /** A clock the test can move on; `at` is the start. */
+  clock?: { at: string }
 }) {
-  const { repository, chores } = memoryChoreRepository(options.chores ?? [sponge], {
-    'm-1': 'Алиса',
-    'm-2': 'Стас'
-  })
+  const { repository, chores } = memoryChoreRepository(
+    options.chores ?? [sponge],
+    { 'm-1': 'Алиса', 'm-2': 'Стас' },
+    () => options.clock?.at ?? options.at
+  )
   const sent: Parameters<ChoreTransport['send']>[0][] = []
   const edits: Parameters<ChoreTransport['edit']>[0][] = []
   const cleared: Parameters<ChoreTransport['clearButtons']>[0][] = []
@@ -120,7 +130,7 @@ function setup(options: {
         removed.push(input)
       }
     },
-    now: () => Temporal.Instant.from(options.at)
+    now: () => Temporal.Instant.from(options.clock?.at ?? options.at)
   })
   return { runtime, chores, sent, edits, cleared, removed }
 }
@@ -129,7 +139,7 @@ const DONE_DATA = new RegExp(`^chore:done:${SPONGE}:[0-9a-f]{16}$`)
 const TAKE_DATA = new RegExp(`^chore:take:${SPONGE}:[0-9a-f]{16}$`)
 
 function buttonData(input: Parameters<ChoreTransport['send']>[0], action: string): string {
-  const button = input.replyMarkup.inline_keyboard
+  const button = (input.replyMarkup?.inline_keyboard ?? [])
     .flat()
     .find(
       (entry) => 'callback_data' in entry && entry.callback_data?.startsWith(`chore:${action}:`)
@@ -367,6 +377,67 @@ describe('chores', () => {
 
     await expect(runtime.app.take(input)).rejects.toMatchObject({ code: 'stale' })
     await expect(runtime.app.skip(input)).rejects.toThrow('not due')
+  })
+
+  test('a card nobody takes is asked about once, two days late', async () => {
+    const clock = { at: '2026-12-08T08:00:00Z' }
+    const { runtime, sent } = setup({ at: clock.at, clock })
+    await runtime.tick()
+
+    clock.at = '2026-12-09T08:00:00Z'
+    await runtime.tick()
+    expect(sent).toHaveLength(1)
+
+    clock.at = '2026-12-10T08:00:00Z'
+    await runtime.tick()
+    await runtime.tick()
+    expect(sent.slice(1)).toEqual([
+      {
+        chatId: CHAT,
+        threadId: '7',
+        text: '🔔 Всё ещё ждёт: <b>Поменять &lt;губку&gt;</b>. Кто возьмётся?',
+        replyToMessageId: '101'
+      }
+    ])
+  })
+
+  test('a card that went up late is not asked about at once', async () => {
+    const clock = { at: '2026-12-08T08:00:00Z' }
+    const weekLate = { ...sponge, dueDate: '2026-12-01' }
+    const { runtime, sent } = setup({ at: clock.at, clock, chores: [weekLate] })
+    await runtime.tick()
+    await runtime.tick()
+    expect(sent).toHaveLength(1)
+
+    clock.at = '2026-12-10T08:00:00Z'
+    await runtime.tick()
+    expect(sent.map((entry) => entry.text)).toEqual([
+      expect.stringContaining('Пора'),
+      expect.stringContaining('Всё ещё ждёт')
+    ])
+  })
+
+  test('whoever took it is asked once, three days later, and not before', async () => {
+    const clock = { at: '2026-12-08T08:00:00Z' }
+    const { runtime, sent } = setup({ at: clock.at, clock })
+    await runtime.tick()
+    await runtime.app.take({ householdId: HOUSE, id: SPONGE, memberId: 'm-2', version: 3 })
+
+    clock.at = '2026-12-10T08:00:00Z'
+    await runtime.tick()
+    expect(sent).toHaveLength(1)
+
+    clock.at = '2026-12-11T08:00:00Z'
+    await runtime.tick()
+    await runtime.tick()
+    expect(sent.slice(1)).toEqual([
+      {
+        chatId: CHAT,
+        threadId: '7',
+        text: '<a href="tg://user?id=10002">Стас</a>, как там «Поменять &lt;губку&gt;»?',
+        replyToMessageId: '101'
+      }
+    ])
   })
 
   test('the mini app takes, gives back and skips, keeping the card in step', async () => {

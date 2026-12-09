@@ -3,7 +3,7 @@ import {
   createChoreService,
   type HouseholdOnboardingService
 } from '@household/application'
-import { formatDayDisplay, Temporal, type Instant } from '@household/domain'
+import { choreState, formatDayDisplay, Temporal, type Instant } from '@household/domain'
 import type { Logger } from '@household/observability'
 import type {
   ChoreCompletionTarget,
@@ -30,6 +30,10 @@ import {
 const SEND_FROM_HOUR = 10
 const SEND_UNTIL_HOUR = 21
 const RETRY_AFTER_REJECTION_MS = 15 * 60_000
+// Asked again, once, under the card: when nobody took it this many days after it came
+// due, and when whoever took it has not finished this many days later.
+const OPEN_NUDGE_AFTER_DAYS = 2
+const TAKER_NUDGE_AFTER_DAYS = 3
 // Telegram's 64-byte limit leaves the action at most four letters next to the IDs.
 const CHORE_CALLBACK = /^chore:(done|take|back):([0-9a-f-]{36}):([0-9a-f]{16})$/
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
@@ -40,6 +44,7 @@ type Households = Pick<
   | 'getHouseholdTopicBinding'
   | 'getTelegramHouseholdChat'
   | 'getHouseholdMember'
+  | 'listHouseholdMembers'
   | 'getHouseholdBillingSettings'
 >
 
@@ -48,7 +53,9 @@ export interface ChoreTransport {
     chatId: string
     threadId: string | null
     text: string
-    replyMarkup: InlineKeyboardMarkup
+    replyMarkup?: InlineKeyboardMarkup
+    /** A nudge answers the chore's card. */
+    replyToMessageId?: string
   }): Promise<{ messageId: string }>
   /** Without `replyMarkup` the message loses its buttons. */
   edit(input: {
@@ -230,7 +237,7 @@ export function createChoreRuntime(options: {
       await transport.remove({ chatId, messageId })
     } catch {
       // Past Telegram's window for deleting: at least the button must go.
-      await retire({ dueDate: '', chatId, messageId, claimId: null })
+      await retire({ dueDate: '', chatId, messageId, claimId: null, at: null })
     }
   }
 
@@ -303,6 +310,71 @@ export function createChoreRuntime(options: {
         { event: 'chore.settle_failed', choreId: chore.id, error },
         'Could not mark the chore message skipped'
       )
+    }
+  }
+
+  /**
+   * Asks again under a card that has waited too long, once per kind: nobody took it, or
+   * whoever took it has not finished. Claimed before sending, so it never goes twice.
+   */
+  async function nudge(
+    chore: HouseholdChore,
+    target: { householdId: string; threadId: string | null },
+    locale: BotLocale,
+    today: string,
+    timezone: string
+  ) {
+    const posted = chore.posted
+    if (!posted?.messageId || !posted.claimId) return
+    const copy = choreCopy[locale]
+    const title = escapeHtml(chore.title)
+    let text: string | null = null
+    let kind: 'open' | 'taker' = 'open'
+    // Counted from when the card went up, so a late card is not asked about at once. A
+    // card posted before that was recorded counts from its due date.
+    const postedDay = posted.at
+      ? localDate(Temporal.Instant.from(posted.at), timezone)
+      : chore.dueDate
+    const daysSince = (day: string) => -choreState(day > postedDay ? day : postedDay, today).days
+    if (!chore.taken) {
+      if (!chore.nudged.open && daysSince(chore.dueDate) >= OPEN_NUDGE_AFTER_DAYS)
+        text = copy.nudgeOpen(title)
+    } else if (!chore.nudged.taker) {
+      const days = daysSince(localDate(Temporal.Instant.from(chore.taken.at), timezone))
+      if (days >= TAKER_NUDGE_AFTER_DAYS) {
+        const member = (await households.listHouseholdMembers(target.householdId)).find(
+          (entry) => entry.id === chore.taken!.memberId
+        )
+        const name = escapeHtml(member?.displayName ?? chore.taken.name ?? '—')
+        const mention = member
+          ? `<a href="tg://user?id=${member.telegramUserId}">${name}</a>`
+          : name
+        text = copy.nudgeTaker(mention, title)
+        kind = 'taker'
+      }
+    }
+    if (!text) return
+    const claim =
+      kind === 'open'
+        ? { id: chore.id, claimId: posted.claimId, kind }
+        : {
+            id: chore.id,
+            claimId: posted.claimId,
+            kind,
+            takenBy: chore.taken!.memberId,
+            takenAt: chore.taken!.at
+          }
+    if (!(await repository.claimNudge(claim))) return
+    try {
+      await transport.send({
+        chatId: posted.chatId,
+        threadId: target.threadId,
+        text,
+        replyToMessageId: posted.messageId
+      })
+    } catch (error) {
+      // Claimed first: a lost nudge beats a doubled one.
+      logger?.warn({ event: 'chore.nudge_failed', choreId: chore.id, kind, error }, 'Nudge failed')
     }
   }
 
@@ -424,11 +496,22 @@ export function createChoreRuntime(options: {
             target.householdId,
             local.toPlainDate().toString()
           )
-          if (due.length === 0) continue
+          const today = local.toPlainDate().toString()
           // The chores topic, or the main chat without one.
           const threadId = await topicThreadFor(households, target.householdId, 'chores')
           for (const chore of due)
             await post({ ...target, threadId }, chore, target.locale, target.timezone)
+          for (const chore of await repository.list(target.householdId)) {
+            if (!chore.posted?.messageId) continue
+            await serial(chore.id, () =>
+              nudge(chore, { ...target, threadId }, target.locale, today, target.timezone)
+            ).catch((error: unknown) => {
+              logger?.warn(
+                { event: 'chore.nudge_failed', choreId: chore.id, error },
+                'Could not ask about a waiting chore'
+              )
+            })
+          }
         } catch (error) {
           logger?.warn(
             { event: 'chore.post_failed', householdId: target.householdId, error },
@@ -481,7 +564,7 @@ export function createChoreRuntime(options: {
             await redraw(
               {
                 ...result.chore,
-                posted: { dueDate: result.chore.dueDate, ...pressed, claimId: claimId! }
+                posted: { dueDate: result.chore.dueDate, ...pressed, claimId: claimId!, at: null }
               },
               chat.defaultLocale,
               timezone
@@ -514,7 +597,7 @@ export function createChoreRuntime(options: {
           await settle(
             {
               ...done.chore,
-              posted: { dueDate: done.chore.dueDate, ...pressed, claimId: claimId! }
+              posted: { dueDate: done.chore.dueDate, ...pressed, claimId: claimId!, at: null }
             },
             done.nextDueDate,
             chat.defaultLocale

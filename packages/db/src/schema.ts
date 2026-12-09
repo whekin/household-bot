@@ -1298,6 +1298,10 @@ export const householdChores = pgTable(
       onDelete: 'set null'
     }),
     takenAt: timestamp('taken_at', { withTimezone: true }),
+    // When the bot asked again under the card: nobody took it, or the taker has not
+    // finished. Once each per due date (and per taking); cleared with what they nudge.
+    nudgedOpenAt: timestamp('nudged_open_at', { withTimezone: true }),
+    nudgedTakerAt: timestamp('nudged_taker_at', { withTimezone: true }),
     // Bumped by every change the member sees; the mini app completes only the version it showed.
     version: integer('version').default(0).notNull(),
     // The post's own ID, also carried by its «Готово» button: a send stores or gives back
@@ -1306,6 +1310,8 @@ export const householdChores = pgTable(
     postedDueDate: date('posted_due_date'),
     postedChatId: text('posted_chat_id'),
     postedMessageId: text('posted_message_id'),
+    // When the card went up: a late card is not asked about the moment it appears.
+    postedAt: timestamp('posted_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull()
   },

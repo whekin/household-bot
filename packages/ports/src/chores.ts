@@ -7,6 +7,8 @@ export interface ChorePostedMessage {
   messageId: string | null
   /** The post's own ID, carried by its buttons. */
   claimId: string | null
+  /** When the message was stored, ISO instant; null while sending. */
+  at: string | null
 }
 
 /** Who took a chore on for its current due date. */
@@ -30,6 +32,8 @@ export interface HouseholdChore {
   lastDoneByName: string | null
   /** Null while the chore waits for someone; cleared once done, skipped or moved. */
   taken: ChoreTaker | null
+  /** Whether the bot already asked again: nobody took it / the taker has not finished. */
+  nudged: { open: boolean; taker: boolean }
   posted: ChorePostedMessage | null
 }
 
@@ -112,6 +116,16 @@ export interface ChoreRepository {
     | 'one_off'
     | 'not_due'
   >
+  /**
+   * Claims the one nudge of its kind for the posted card `claimId`: true once, false when
+   * it was sent already or the card no longer stands (done, moved, taken or given back).
+   */
+  claimNudge(
+    input:
+      | { id: string; claimId: string; kind: 'open' }
+      /** The taking it is about: a nudge for one taker never goes to the next. */
+      | { id: string; claimId: string; kind: 'taker'; takenBy: string; takenAt: string }
+  ): Promise<boolean>
   /** Chores due on or before `today` with no message for their due date. */
   listUnposted(householdId: string, today: string): Promise<HouseholdChore[]>
   /** Claims the post for the chore's due date before sending; false when taken or moved. */
