@@ -127,6 +127,30 @@ integration('a chore is posted once per due date and done once per press', async
     expect(racing.filter((chore) => chore !== null)).toHaveLength(2)
 
     expect(await repository.delete(householdId, sponge)).toMatchObject({ id: sponge })
+
+    // Every completion is kept, even after its chore is gone; the stale presses are not.
+    const events = await client.db
+      .select()
+      .from(schema.householdChoreEvents)
+      .where(eq(schema.householdChoreEvents.householdId, householdId))
+    expect(
+      events
+        .map(
+          (event) =>
+            [
+              event.title,
+              event.kind,
+              event.memberId,
+              event.choreId,
+              event.occurredAt.toISOString()
+            ] as const
+        )
+        .toSorted((left, right) => left[0].localeCompare(right[0]))
+    ).toEqual([
+      ['Поменять губку', 'done', memberId, sponge, '2026-12-08T09:00:00.000Z'],
+      ['Поменять губку', 'done', memberId, sponge, '2026-12-08T09:00:00.000Z'],
+      ['Почистить двор', 'done', memberId, snow, '2026-12-08T09:00:00.000Z']
+    ])
   } finally {
     await client.db
       .delete(schema.householdChores)

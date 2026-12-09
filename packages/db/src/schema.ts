@@ -1314,3 +1314,30 @@ export const householdChores = pgTable(
 )
 
 export type HouseholdChore = typeof householdChores.$inferSelect
+
+// What happened to a chore and who did it, kept after the chore itself is gone: who
+// does how much is read from here. `title` is the chore's name at the time.
+export const householdChoreEvents = pgTable(
+  'household_chore_events',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    householdId: uuid('household_id')
+      .notNull()
+      .references(() => households.id, { onDelete: 'cascade' }),
+    choreId: uuid('chore_id').notNull(),
+    title: text('title').notNull(),
+    memberId: uuid('member_id').references(() => members.id, { onDelete: 'set null' }),
+    kind: text('kind').notNull(),
+    occurredAt: timestamp('occurred_at', { withTimezone: true }).notNull()
+  },
+  (table) => ({
+    householdOccurredIdx: index('household_chore_events_household_occurred_idx').on(
+      table.householdId,
+      table.occurredAt
+    ),
+    kindCheck: check(
+      'household_chore_events_kind_check',
+      sql`${table.kind} in ('taken', 'released', 'done', 'skipped')`
+    )
+  })
+)

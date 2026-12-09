@@ -127,6 +127,14 @@ export function createDbChoreRepository(databaseUrl: string): {
           if (!matches) return null
           const nextDueDate = nextChoreDueDate(input.today, row.intervalDays)
           const doneAt = instantToDate(input.doneAt)
+          await tx.insert(schema.householdChoreEvents).values({
+            householdId: input.householdId,
+            choreId: row.id,
+            title: row.title,
+            memberId: input.memberId,
+            kind: 'done',
+            occurredAt: doneAt
+          })
           if (nextDueDate === null) {
             await tx.delete(table).where(own(input.householdId, input.id))
           } else {
