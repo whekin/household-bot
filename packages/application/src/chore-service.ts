@@ -12,7 +12,7 @@ import type {
   HouseholdChore
 } from '@household/ports'
 
-export type ChoreErrorCode = 'invalid' | 'not_found' | 'too_many' | 'stale'
+export type ChoreErrorCode = 'invalid' | 'not_found' | 'too_many' | 'stale' | 'taken' | 'not_due'
 
 export class ChoreError extends Error {
   constructor(
@@ -48,6 +48,32 @@ export interface ChoreService {
     today: string
     at: Instant
   }): Promise<{ chore: HouseholdChore; nextDueDate: string | null }>
+  /** Takes the chore on; `already_taken` when someone else has. */
+  take(input: {
+    householdId: string
+    id: string
+    target: ChoreCompletionTarget
+    memberId: string
+    today: string
+    at: Instant
+  }): Promise<{ chore: HouseholdChore; outcome: 'taken' | 'already_taken' }>
+  /** Gives it back to everyone; `not_taker` unless the member is the one who took it. */
+  release(input: {
+    householdId: string
+    id: string
+    target: ChoreCompletionTarget
+    memberId: string
+    at: Instant
+  }): Promise<{ chore: HouseholdChore; outcome: 'released' | 'not_taker' }>
+  /** Skips this time of a repeating chore; nobody is credited. */
+  skip(input: {
+    householdId: string
+    id: string
+    version: number
+    memberId: string
+    today: string
+    at: Instant
+  }): Promise<{ chore: HouseholdChore; nextDueDate: string; retired: ChorePostedMessage | null }>
 }
 
 function normalized(input: ChoreInput): ChoreInput {
@@ -101,6 +127,27 @@ export function createChoreService(options: {
       })
       if (!done) throw new ChoreError('stale', 'Already done or changed')
       return done
+    },
+
+    async take(input) {
+      const taken = await repository.take(input)
+      if (!taken) throw new ChoreError('stale', 'Already done or changed')
+      return taken
+    },
+
+    async release(input) {
+      const released = await repository.release(input)
+      if (!released) throw new ChoreError('stale', 'Already done or changed')
+      return released
+    },
+
+    async skip(input) {
+      const skipped = await repository.skip(input)
+      if (skipped === 'stale') throw new ChoreError('stale', 'Changed meanwhile')
+      if (skipped === 'one_off')
+        throw new ChoreError('invalid', 'A one-off chore cannot be skipped')
+      if (skipped === 'not_due') throw new ChoreError('not_due', 'It is not due yet')
+      return skipped
     }
   }
 }

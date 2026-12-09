@@ -1,5 +1,5 @@
 import { nextChoreDueDate } from '@household/domain'
-import type { ChoreRepository, HouseholdChore } from '@household/ports'
+import type { ChoreCompletionTarget, ChoreRepository, HouseholdChore } from '@household/ports'
 
 /**
  * In-memory ChoreRepository with the database adapter's rules (see chore-repository.ts),
@@ -11,6 +11,10 @@ export function memoryChoreRepository(
 ): { repository: ChoreRepository; chores: Map<string, HouseholdChore> } {
   const chores = new Map(initial.map((chore) => [chore.id, structuredClone(chore)]))
   const claims = new Map<string, string>()
+  const matches = (chore: HouseholdChore, target: ChoreCompletionTarget) =>
+    'version' in target
+      ? chore.version === target.version
+      : chore.posted !== null && claims.get(chore.id) === target.claimId
   const own = (householdId: string, id: string) => {
     const chore = chores.get(id)
     return chore?.householdId === householdId ? chore : null
@@ -31,6 +35,7 @@ export function memoryChoreRepository(
         lastDoneAt: null,
         lastDoneByMemberId: null,
         lastDoneByName: null,
+        taken: null,
         posted: null
       }
       chores.set(id, chore)
@@ -44,7 +49,7 @@ export function memoryChoreRepository(
       const retired = moved ? chore.posted : null
       Object.assign(chore, input, {
         version: chore.version + 1,
-        ...(moved ? { posted: null } : {})
+        ...(moved ? { posted: null, taken: null } : {})
       })
       return { chore: structuredClone(chore), retired }
     },
@@ -56,12 +61,7 @@ export function memoryChoreRepository(
     async complete(input) {
       const chore = own(input.householdId, input.id)
       if (!chore) return null
-      const target = input.target
-      const matches =
-        'version' in target
-          ? chore.version === target.version
-          : chore.posted !== null && claims.get(chore.id) === target.claimId
-      if (!matches) return null
+      if (!matches(chore, input.target)) return null
       const nextDueDate = nextChoreDueDate(input.today, chore.intervalDays)
       const done: HouseholdChore = {
         ...structuredClone(chore),
@@ -75,9 +75,53 @@ export function memoryChoreRepository(
           ...done,
           dueDate: nextDueDate,
           version: chore.version + 1,
+          taken: null,
           posted: null
         })
       return { chore: done, nextDueDate }
+    },
+    async take(input) {
+      const chore = own(input.householdId, input.id)
+      if (!chore || chore.dueDate > input.today) return null
+      const takenByOther = chore.taken !== null && chore.taken.memberId !== input.memberId
+      if (!takenByOther && !matches(chore, input.target)) return null
+      if (!chore.taken) {
+        chore.taken = {
+          memberId: input.memberId,
+          name: names[input.memberId] ?? null,
+          at: input.at.toString()
+        }
+        chore.version += 1
+      }
+      return {
+        chore: structuredClone(chore),
+        outcome: chore.taken.memberId === input.memberId ? 'taken' : 'already_taken'
+      }
+    },
+    async release(input) {
+      const chore = own(input.householdId, input.id)
+      if (!chore || !matches(chore, input.target)) return null
+      const mine = chore.taken?.memberId === input.memberId
+      if (mine) {
+        chore.taken = null
+        chore.version += 1
+      }
+      return { chore: structuredClone(chore), outcome: mine ? 'released' : 'not_taker' }
+    },
+    async skip(input) {
+      const chore = own(input.householdId, input.id)
+      if (!chore || chore.version !== input.version) return 'stale'
+      if (chore.dueDate > input.today) return 'not_due'
+      const nextDueDate = nextChoreDueDate(input.today, chore.intervalDays)
+      if (nextDueDate === null) return 'one_off'
+      const retired = chore.posted
+      Object.assign(chore, {
+        dueDate: nextDueDate,
+        version: chore.version + 1,
+        taken: null,
+        posted: null
+      })
+      return { chore: structuredClone(chore), nextDueDate, retired }
     },
     async listUnposted(householdId, today) {
       return (await repository.list(householdId)).filter(
@@ -87,7 +131,12 @@ export function memoryChoreRepository(
     async claimPost(input) {
       const chore = chores.get(input.id)
       if (!chore || chore.dueDate !== input.dueDate || chore.posted) return false
-      chore.posted = { dueDate: input.dueDate, chatId: input.chatId, messageId: null }
+      chore.posted = {
+        dueDate: input.dueDate,
+        chatId: input.chatId,
+        messageId: null,
+        claimId: input.claimId
+      }
       claims.set(input.id, input.claimId)
       return true
     },

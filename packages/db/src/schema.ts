@@ -1293,6 +1293,11 @@ export const householdChores = pgTable(
     lastDoneByMemberId: uuid('last_done_by_member_id').references(() => members.id, {
       onDelete: 'set null'
     }),
+    // Who took it on for the current due date; cleared once done, skipped or moved.
+    takenByMemberId: uuid('taken_by_member_id').references(() => members.id, {
+      onDelete: 'set null'
+    }),
+    takenAt: timestamp('taken_at', { withTimezone: true }),
     // Bumped by every change the member sees; the mini app completes only the version it showed.
     version: integer('version').default(0).notNull(),
     // The post's own ID, also carried by its «Готово» button: a send stores or gives back

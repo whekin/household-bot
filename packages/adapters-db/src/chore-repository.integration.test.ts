@@ -126,6 +126,59 @@ integration('a chore is posted once per due date and done once per press', async
     )
     expect(racing.filter((chore) => chore !== null)).toHaveLength(2)
 
+    // Taken once: a second member is told who has it; only the taker gives it back.
+    const other = crypto.randomUUID()
+    await client.db.insert(schema.members).values({
+      id: other,
+      householdId,
+      telegramUserId: '2',
+      displayName: 'Алиса'
+    })
+    const current = (await repository.list(householdId)).find((c) => c.id === sponge)!
+    const takeInput = {
+      householdId,
+      id: sponge,
+      target: { version: current.version },
+      memberId,
+      today: current.dueDate,
+      at: doneAt
+    }
+    const taken = await repository.take(takeInput)
+    expect(taken).toMatchObject({
+      outcome: 'taken',
+      chore: { taken: { memberId, name: 'Стас' } }
+    })
+    const byVersion = { version: taken!.chore.version }
+    expect(
+      await repository.take({ ...takeInput, target: byVersion, memberId: other })
+    ).toMatchObject({ outcome: 'already_taken', chore: { taken: { memberId } } })
+    expect(
+      await repository.release({ ...takeInput, target: byVersion, memberId: other })
+    ).toMatchObject({ outcome: 'not_taker' })
+    const released = await repository.release({ ...takeInput, target: byVersion })
+    expect(released).toMatchObject({ outcome: 'released', chore: { taken: null } })
+
+    // Skipping moves it on, credits nobody, and refuses a one-off and an old version.
+    const skipped = await repository.skip({
+      householdId,
+      id: sponge,
+      version: released!.chore.version,
+      memberId,
+      today: '2027-01-10',
+      at: doneAt
+    })
+    expect(skipped).toMatchObject({ nextDueDate: '2027-01-24', chore: { taken: null } })
+    expect(
+      await repository.skip({
+        householdId,
+        id: sponge,
+        version: released!.chore.version,
+        memberId,
+        today: '2027-01-10',
+        at: doneAt
+      })
+    ).toBe('stale')
+
     expect(await repository.delete(householdId, sponge)).toMatchObject({ id: sponge })
 
     // Every completion is kept, even after its chore is gone; the stale presses are not.
@@ -149,6 +202,9 @@ integration('a chore is posted once per due date and done once per press', async
     ).toEqual([
       ['Поменять губку', 'done', memberId, sponge, '2026-12-08T09:00:00.000Z'],
       ['Поменять губку', 'done', memberId, sponge, '2026-12-08T09:00:00.000Z'],
+      ['Поменять губку', 'taken', memberId, sponge, '2026-12-08T09:00:00.000Z'],
+      ['Поменять губку', 'released', memberId, sponge, '2026-12-08T09:00:00.000Z'],
+      ['Поменять губку', 'skipped', memberId, sponge, '2026-12-08T09:00:00.000Z'],
       ['Почистить двор', 'done', memberId, snow, '2026-12-08T09:00:00.000Z']
     ])
   } finally {

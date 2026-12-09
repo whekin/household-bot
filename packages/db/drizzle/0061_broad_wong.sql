@@ -1,0 +1,3 @@
+ALTER TABLE "household_chores" ADD COLUMN "taken_by_member_id" uuid;--> statement-breakpoint
+ALTER TABLE "household_chores" ADD COLUMN "taken_at" timestamp with time zone;--> statement-breakpoint
+ALTER TABLE "household_chores" ADD CONSTRAINT "household_chores_taken_by_member_id_members_id_fk" FOREIGN KEY ("taken_by_member_id") REFERENCES "public"."members"("id") ON DELETE set null ON UPDATE no action;

@@ -1,8 +1,9 @@
 import { and, asc, count, eq, isNull, lte } from 'drizzle-orm'
+import { alias } from 'drizzle-orm/pg-core'
 
 import { instantToDate, nextChoreDueDate } from '@household/domain'
 import { createDbClient, schema } from '@household/db'
-import type { ChoreRepository, HouseholdChore } from '@household/ports'
+import type { ChoreCompletionTarget, ChoreRepository, HouseholdChore } from '@household/ports'
 
 export function createDbChoreRepository(databaseUrl: string): {
   repository: ChoreRepository
@@ -11,9 +12,14 @@ export function createDbChoreRepository(databaseUrl: string): {
   const { db, close } = createDbClient(databaseUrl)
   const table = schema.householdChores
   const members = schema.members
+  const takers = alias(schema.members, 'chore_takers')
 
   type Row = typeof table.$inferSelect
-  const toChore = (row: Row, lastDoneByName: string | null): HouseholdChore => ({
+  const toChore = (
+    row: Row,
+    lastDoneByName: string | null,
+    takenByName: string | null = null
+  ): HouseholdChore => ({
     id: row.id,
     householdId: row.householdId,
     title: row.title,
@@ -23,12 +29,21 @@ export function createDbChoreRepository(databaseUrl: string): {
     lastDoneAt: row.lastDoneAt?.toISOString() ?? null,
     lastDoneByMemberId: row.lastDoneByMemberId,
     lastDoneByName,
+    taken:
+      row.takenByMemberId && row.takenAt
+        ? {
+            memberId: row.takenByMemberId,
+            name: takenByName,
+            at: row.takenAt.toISOString()
+          }
+        : null,
     posted:
       row.postedDueDate && row.postedChatId
         ? {
             dueDate: row.postedDueDate,
             chatId: row.postedChatId,
-            messageId: row.postedMessageId
+            messageId: row.postedMessageId,
+            claimId: row.postedClaimId
           }
         : null
   })
@@ -38,20 +53,28 @@ export function createDbChoreRepository(databaseUrl: string): {
     postedChatId: null,
     postedMessageId: null
   }
+  const notTaken = { takenByMemberId: null, takenAt: null }
+  const matches = (row: Row, target: ChoreCompletionTarget) =>
+    'version' in target ? row.version === target.version : row.postedClaimId === target.claimId
 
   type Executor = Pick<typeof db, 'select'>
   const selectChores = (executor: Executor = db) =>
     executor
-      .select({ chore: table, lastDoneByName: members.displayName })
+      .select({
+        chore: table,
+        lastDoneByName: members.displayName,
+        takenByName: takers.displayName
+      })
       .from(table)
       .leftJoin(members, eq(members.id, table.lastDoneByMemberId))
+      .leftJoin(takers, eq(takers.id, table.takenByMemberId))
 
   const own = (householdId: string, id: string) =>
     and(eq(table.householdId, householdId), eq(table.id, id))
 
   async function get(householdId: string, id: string) {
     const [row] = await selectChores().where(own(householdId, id))
-    return row ? toChore(row.chore, row.lastDoneByName) : null
+    return row ? toChore(row.chore, row.lastDoneByName, row.takenByName) : null
   }
 
   return {
@@ -61,7 +84,7 @@ export function createDbChoreRepository(databaseUrl: string): {
         const rows = await selectChores()
           .where(eq(table.householdId, householdId))
           .orderBy(asc(table.dueDate), asc(table.createdAt))
-        return rows.map((row) => toChore(row.chore, row.lastDoneByName))
+        return rows.map((row) => toChore(row.chore, row.lastDoneByName, row.takenByName))
       },
 
       async create(householdId, id, input, limit) {
@@ -93,14 +116,14 @@ export function createDbChoreRepository(databaseUrl: string): {
             .update(table)
             .set({
               ...input,
-              ...(moved ? notPosted : {}),
+              ...(moved ? { ...notPosted, ...notTaken } : {}),
               version: row.version + 1,
               updatedAt: new Date()
             })
             .where(own(householdId, id))
           const [saved] = await selectChores(tx).where(own(householdId, id))
           return {
-            chore: toChore(saved!.chore, saved!.lastDoneByName),
+            chore: toChore(saved!.chore, saved!.lastDoneByName, saved!.takenByName),
             retired: moved ? toChore(row, null).posted : null
           }
         })
@@ -119,12 +142,7 @@ export function createDbChoreRepository(databaseUrl: string): {
             .where(own(input.householdId, input.id))
             .for('update')
           if (!row) return null
-          const target = input.target
-          const matches =
-            'version' in target
-              ? row.version === target.version
-              : row.postedClaimId === target.claimId
-          if (!matches) return null
+          if (!matches(row, input.target)) return null
           const nextDueDate = nextChoreDueDate(input.today, row.intervalDays)
           const doneAt = instantToDate(input.doneAt)
           await tx.insert(schema.householdChoreEvents).values({
@@ -146,7 +164,8 @@ export function createDbChoreRepository(databaseUrl: string): {
                 lastDoneByMemberId: input.memberId,
                 version: row.version + 1,
                 updatedAt: new Date(),
-                ...notPosted
+                ...notPosted,
+                ...notTaken
               })
               .where(own(input.householdId, input.id))
           }
@@ -163,6 +182,118 @@ export function createDbChoreRepository(databaseUrl: string): {
         return { chore: toChore(done.row, member?.name ?? null), nextDueDate: done.nextDueDate }
       },
 
+      async take(input) {
+        return db.transaction(async (tx) => {
+          const [row] = await tx
+            .select()
+            .from(table)
+            .where(own(input.householdId, input.id))
+            .for('update')
+          if (!row || row.dueDate > input.today) return null
+          const takenBy = row.takenAt ? row.takenByMemberId : null
+          // Someone else has it: say who, even to a screen that showed an older version.
+          const takenByOther = takenBy !== null && takenBy !== input.memberId
+          if (!takenByOther && !matches(row, input.target)) return null
+          if (takenBy === null) {
+            const at = instantToDate(input.at)
+            await tx
+              .update(table)
+              .set({
+                takenByMemberId: input.memberId,
+                takenAt: at,
+                version: row.version + 1,
+                updatedAt: new Date()
+              })
+              .where(own(input.householdId, input.id))
+            await tx.insert(schema.householdChoreEvents).values({
+              householdId: input.householdId,
+              choreId: row.id,
+              title: row.title,
+              memberId: input.memberId,
+              kind: 'taken',
+              occurredAt: at
+            })
+          }
+          const [saved] = await selectChores(tx).where(own(input.householdId, input.id))
+          return {
+            chore: toChore(saved!.chore, saved!.lastDoneByName, saved!.takenByName),
+            outcome:
+              takenBy === null || takenBy === input.memberId
+                ? ('taken' as const)
+                : ('already_taken' as const)
+          }
+        })
+      },
+
+      async release(input) {
+        return db.transaction(async (tx) => {
+          const [row] = await tx
+            .select()
+            .from(table)
+            .where(own(input.householdId, input.id))
+            .for('update')
+          if (!row || !matches(row, input.target)) return null
+          const mine = row.takenAt !== null && row.takenByMemberId === input.memberId
+          if (mine) {
+            await tx
+              .update(table)
+              .set({ ...notTaken, version: row.version + 1, updatedAt: new Date() })
+              .where(own(input.householdId, input.id))
+            await tx.insert(schema.householdChoreEvents).values({
+              householdId: input.householdId,
+              choreId: row.id,
+              title: row.title,
+              memberId: input.memberId,
+              kind: 'released',
+              occurredAt: instantToDate(input.at)
+            })
+          }
+          const [saved] = await selectChores(tx).where(own(input.householdId, input.id))
+          return {
+            chore: toChore(saved!.chore, saved!.lastDoneByName, saved!.takenByName),
+            outcome: mine ? ('released' as const) : ('not_taker' as const)
+          }
+        })
+      },
+
+      async skip(input) {
+        return db.transaction(async (tx) => {
+          const [row] = await tx
+            .select()
+            .from(table)
+            .where(own(input.householdId, input.id))
+            .for('update')
+          if (!row || row.version !== input.version) return 'stale' as const
+          if (row.dueDate > input.today) return 'not_due' as const
+          const nextDueDate = nextChoreDueDate(input.today, row.intervalDays)
+          if (nextDueDate === null) return 'one_off' as const
+          await tx
+            .update(table)
+            .set({
+              dueDate: nextDueDate,
+              version: row.version + 1,
+              updatedAt: new Date(),
+              ...notPosted,
+              ...notTaken
+            })
+            .where(own(input.householdId, input.id))
+          await tx.insert(schema.householdChoreEvents).values({
+            householdId: input.householdId,
+            choreId: row.id,
+            title: row.title,
+            memberId: input.memberId,
+            kind: 'skipped',
+            occurredAt: instantToDate(input.at)
+          })
+          const [saved] = await selectChores(tx).where(own(input.householdId, input.id))
+          return {
+            chore: toChore(saved!.chore, saved!.lastDoneByName, saved!.takenByName),
+            nextDueDate,
+            retired: toChore(row, null).posted
+          }
+        })
+      },
+
       async listUnposted(householdId, today) {
         const rows = await selectChores()
           .where(
@@ -173,7 +304,7 @@ export function createDbChoreRepository(databaseUrl: string): {
             )
           )
           .orderBy(asc(table.dueDate), asc(table.createdAt))
-        return rows.map((row) => toChore(row.chore, row.lastDoneByName))
+        return rows.map((row) => toChore(row.chore, row.lastDoneByName, row.takenByName))
       },
 
       async claimPost(input) {

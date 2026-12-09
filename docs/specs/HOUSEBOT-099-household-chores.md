@@ -22,10 +22,21 @@ kittens left, and its machinery is removed.
 
 ## Non-goals
 
-- Daily checklists, times of day, weekday schedules, claims, quick actions.
-- A history of every completion: each chore keeps only its last one.
+- Daily checklists, times of day, weekday schedules, quick actions.
 - Shopping lists: what someone buys goes into Purchases.
-- Assigning chores to people or taking turns.
+- Assigning chores to people or taking turns (a fair suggestion may come later; the
+  history below is kept for it).
+
+## Taking a chore on
+
+- The due card offers «Беру» and «Готово». Taking it shows «Взято: Имя · с …» with «Готово»
+  and «Вернуть»; anyone may still press «Готово», and whoever presses it is credited.
+- Only the member who took it gives it back; the card returns to «Беру» / «Готово».
+- The mini app does the same, and can also skip this time of a repeating chore («Пропустить
+  в этот раз»): it comes due one interval later and nobody is credited. Skipping is not in
+  the group, so it is not the easy way out.
+- `household_chore_events` keeps every taken / released / done / skipped, with who and when,
+  even after a chore is deleted.
 
 ## Scope
 
@@ -68,15 +79,18 @@ kittens left, and its machinery is removed.
 
 - Table `household_chores`: `id`, `household_id`, `title`, `interval_days` (nullable),
   `due_date` (date), `version`, `last_done_at`, `last_done_by_member_id`,
-  `posted_claim_id`, `posted_due_date`, `posted_chat_id`, `posted_message_id`, `created_at`, `updated_at`.
-  `posted_*` always belongs to the current due date and is cleared when settled or retired.
+  `taken_by_member_id`, `taken_at`, `posted_claim_id`, `posted_due_date`, `posted_chat_id`,
+  `posted_message_id`, `created_at`, `updated_at`. `posted_*` and `taken_*` always belong to
+  the current due date and are cleared when it is done, skipped or moved.
 - `POST /api/miniapp/chores` with `operation`: `list`, `save` (`id?`, `title`,
   `intervalDays | null`, `dueDate`; an edit adds `id` and `version`), `delete` (`id`),
-  `done` (`id`, `version`). Each chore in the answer carries `lastDoneDate`, the household's
-  local date of the last completion.
+  `done`, `take`, `release`, `skip` (`id`, `version`). Each chore in the answer carries
+  `lastDoneDate`, the household's local date of the last completion, and `takenByName` /
+  `takenByMe`.
   Malformed input answers 400.
   Every answer is the fresh list.
-- Callback data `chore:done:<id>:<claim>`, where `<claim>` is the post's 16-hex claim ID.
+- Callback data `chore:<done|take|back>:<id>:<claim>`, where `<claim>` is the post's 16-hex
+  claim ID (Telegram's 64-byte limit leaves the action four letters).
 
 ## Mini app
 

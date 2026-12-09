@@ -44,7 +44,13 @@ export function ChoreRow({
         {' · '}
         {everyLabel(chore.intervalDays, copy, locale)}
       </span>
-      {showLast ? (
+      {chore.takenByName ? (
+        <span className="block truncate text-xs font-medium text-chore-ink">
+          {chore.takenByMe
+            ? copy.choresTakenByMe
+            : copy.choresTakenBy.replace('{name}', chore.takenByName)}
+        </span>
+      ) : showLast ? (
         <span className="block truncate text-xs text-faint">
           {lastDoneLabel(chore, copy, locale)}
         </span>

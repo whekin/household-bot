@@ -12,7 +12,7 @@ import type {
   HouseholdChore,
   HouseholdConfigurationRepository
 } from '@household/ports'
-import { GrammyError, type Bot } from 'grammy'
+import { GrammyError, type Bot, type CallbackQueryContext, type Context } from 'grammy'
 import type { InlineKeyboardMarkup } from 'grammy/types'
 
 import { topicThreadFor } from './household-topics'
@@ -30,7 +30,8 @@ import {
 const SEND_FROM_HOUR = 10
 const SEND_UNTIL_HOUR = 21
 const RETRY_AFTER_REJECTION_MS = 15 * 60_000
-const DONE_CALLBACK = /^chore:done:([0-9a-f-]{36}):([0-9a-f]{16})$/
+// Telegram's 64-byte limit leaves the action at most four letters next to the IDs.
+const CHORE_CALLBACK = /^chore:(done|take|back):([0-9a-f-]{36}):([0-9a-f]{16})$/
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 type Households = Pick<
@@ -49,7 +50,13 @@ export interface ChoreTransport {
     text: string
     replyMarkup: InlineKeyboardMarkup
   }): Promise<{ messageId: string }>
-  edit(input: { chatId: string; messageId: string; text: string }): Promise<void>
+  /** Without `replyMarkup` the message loses its buttons. */
+  edit(input: {
+    chatId: string
+    messageId: string
+    text: string
+    replyMarkup?: InlineKeyboardMarkup
+  }): Promise<void>
   clearButtons(input: { chatId: string; messageId: string }): Promise<void>
   remove(input: { chatId: string; messageId: string }): Promise<void>
 }
@@ -58,15 +65,35 @@ function localDate(at: Instant, timezone: string): string {
   return at.toZonedDateTimeISO(timezone).toPlainDate().toString()
 }
 
-/** The reminder for a due chore. Its button names the post claim it belongs to. */
-export function choreDueMessage(
+/**
+ * The card for a due chore, drawn from its row: waiting for someone (take or do it), or
+ * taken (do it or give it back). Its buttons name the post claim they belong to.
+ */
+export function choreCardMessage(
   chore: HouseholdChore,
   claimId: string,
   locale: BotLocale,
   timezone: string
 ): { text: string; replyMarkup: InlineKeyboardMarkup } {
   const copy = choreCopy[locale]
-  const lines = [copy.due(escapeHtml(chore.title))]
+  const title = escapeHtml(chore.title)
+  const button = (text: string, action: 'done' | 'take' | 'back') => ({
+    text,
+    callback_data: `chore:${action}:${chore.id}:${claimId}`
+  })
+  if (chore.taken) {
+    const since = localDate(Temporal.Instant.from(chore.taken.at), timezone)
+    return {
+      text: [
+        copy.taken(title),
+        copy.takenBy(escapeHtml(chore.taken.name ?? '—'), formatDayDisplay(since, locale))
+      ].join('\n'),
+      replyMarkup: {
+        inline_keyboard: [[button(copy.doneButton, 'done'), button(copy.releaseButton, 'back')]]
+      }
+    }
+  }
+  const lines = [copy.due(title)]
   if (chore.lastDoneAt && chore.lastDoneByName) {
     const day = localDate(Temporal.Instant.from(chore.lastDoneAt), timezone)
     lines.push(copy.lastDone(escapeHtml(chore.lastDoneByName), formatDayDisplay(day, locale)))
@@ -74,9 +101,7 @@ export function choreDueMessage(
   return {
     text: lines.join('\n'),
     replyMarkup: {
-      inline_keyboard: [
-        [{ text: copy.doneButton, callback_data: `chore:done:${chore.id}:${claimId}` }]
-      ]
+      inline_keyboard: [[button(copy.takeButton, 'take'), button(copy.doneButton, 'done')]]
     }
   }
 }
@@ -101,9 +126,12 @@ export interface ChoreView {
   /** The household's local date of the last completion. */
   lastDoneDate: string | null
   lastDoneByName: string | null
+  /** Who took it on, and whether that is the member asking. */
+  takenByName: string | null
+  takenByMe: boolean
 }
 
-function choreView(chore: HouseholdChore, timezone: string): ChoreView {
+function choreView(chore: HouseholdChore, timezone: string, memberId: string): ChoreView {
   return {
     id: chore.id,
     title: chore.title,
@@ -113,7 +141,9 @@ function choreView(chore: HouseholdChore, timezone: string): ChoreView {
     lastDoneDate: chore.lastDoneAt
       ? localDate(Temporal.Instant.from(chore.lastDoneAt), timezone)
       : null,
-    lastDoneByName: chore.lastDoneByName
+    lastDoneByName: chore.lastDoneByName,
+    takenByName: chore.taken ? (chore.taken.name ?? '—') : null,
+    takenByMe: chore.taken?.memberId === memberId
   }
 }
 
@@ -137,6 +167,20 @@ export function createChoreRuntime(options: {
   // the done line and must stay. The bot is one process, so the tick and the callback
   // share this. A send returning in the instant before the mark only deletes the message.
   const pressedClaims = new Set<string>()
+  // One chore's changes and the card edits that follow them run one after another, so a
+  // slow «Беру» redraw cannot land over the done line of a «Готово» pressed just after.
+  const queues = new Map<string, Promise<unknown>>()
+  function serial<T>(choreId: string, run: () => Promise<T>): Promise<T> {
+    const previous = queues.get(choreId) ?? Promise.resolve()
+    const next = previous.catch(() => {}).then(run)
+    queues.set(choreId, next)
+    void next
+      .catch(() => {})
+      .finally(() => {
+        if (queues.get(choreId) === next) queues.delete(choreId)
+      })
+    return next
+  }
 
   async function timezoneOf(householdId: string) {
     return (await households.getHouseholdBillingSettings(householdId)).timezone
@@ -156,7 +200,7 @@ export function createChoreRuntime(options: {
       chatId: target.telegramChatId
     })
     if (!claimed) return
-    const message = choreDueMessage(chore, claim.claimId, locale, timezone)
+    const message = choreCardMessage(chore, claim.claimId, locale, timezone)
     try {
       const sent = await transport.send({
         chatId: target.telegramChatId,
@@ -186,7 +230,7 @@ export function createChoreRuntime(options: {
       await transport.remove({ chatId, messageId })
     } catch {
       // Past Telegram's window for deleting: at least the button must go.
-      await retire({ dueDate: '', chatId, messageId })
+      await retire({ dueDate: '', chatId, messageId, claimId: null })
     }
   }
 
@@ -219,6 +263,53 @@ export function createChoreRuntime(options: {
     }
   }
 
+  /** Draws the posted card again from the chore's row, after it was taken or given back. */
+  async function redraw(chore: HouseholdChore, locale: BotLocale, timezone: string) {
+    const posted = chore.posted
+    if (!posted?.messageId || !posted.claimId) return
+    const card = choreCardMessage(chore, posted.claimId, locale, timezone)
+    try {
+      await transport.edit({ chatId: posted.chatId, messageId: posted.messageId, ...card })
+    } catch (error) {
+      if (/message is not modified/i.test(error instanceof Error ? error.message : String(error)))
+        return
+      logger?.warn(
+        { event: 'chore.redraw_failed', choreId: chore.id, error },
+        'Could not redraw the chore message'
+      )
+    }
+  }
+
+  /** Marks the posted card skipped: it no longer stands for the chore. */
+  async function settleSkipped(
+    posted: ChorePostedMessage | null,
+    chore: HouseholdChore,
+    nextDueDate: string,
+    locale: BotLocale
+  ) {
+    if (!posted?.messageId) return
+    const copy = choreCopy[locale]
+    try {
+      await transport.edit({
+        chatId: posted.chatId,
+        messageId: posted.messageId,
+        text: [
+          copy.skipped(escapeHtml(chore.title)),
+          copy.next(formatDayDisplay(nextDueDate, locale))
+        ].join('\n')
+      })
+    } catch (error) {
+      logger?.warn(
+        { event: 'chore.settle_failed', choreId: chore.id, error },
+        'Could not mark the chore message skipped'
+      )
+    }
+  }
+
+  async function localeOfChat(chatId: string): Promise<BotLocale> {
+    return (await households.getTelegramHouseholdChat(chatId))?.defaultLocale ?? 'ru'
+  }
+
   async function complete(input: {
     householdId: string
     id: string
@@ -231,7 +322,7 @@ export function createChoreRuntime(options: {
   }
 
   /** What the mini app does, with the group's messages kept in step. */
-  const app = {
+  const actions = {
     async save(householdId: string, input: Parameters<typeof service.save>[1]) {
       const saved = await service.save(householdId, input)
       await retire(saved.retired)
@@ -248,11 +339,70 @@ export function createChoreRuntime(options: {
         memberId: input.memberId
       })
       if (done.chore.posted) {
-        const chat = await households.getTelegramHouseholdChat(done.chore.posted.chatId)
-        await settle(done.chore, done.nextDueDate, chat?.defaultLocale ?? 'ru')
+        await settle(done.chore, done.nextDueDate, await localeOfChat(done.chore.posted.chatId))
       }
       return done
+    },
+    async take(input: { householdId: string; id: string; version: number; memberId: string }) {
+      const at = now()
+      const timezone = await timezoneOf(input.householdId)
+      const taken = await service.take({
+        householdId: input.householdId,
+        id: input.id,
+        target: { version: input.version },
+        memberId: input.memberId,
+        today: localDate(at, timezone),
+        at
+      })
+      if (taken.outcome === 'already_taken')
+        throw new ChoreError('taken', 'Someone else took it meanwhile')
+      if (taken.chore.posted)
+        await redraw(taken.chore, await localeOfChat(taken.chore.posted.chatId), timezone)
+    },
+    async release(input: { householdId: string; id: string; version: number; memberId: string }) {
+      const timezone = await timezoneOf(input.householdId)
+      const released = await service.release({
+        householdId: input.householdId,
+        id: input.id,
+        target: { version: input.version },
+        memberId: input.memberId,
+        at: now()
+      })
+      if (released.outcome === 'not_taker')
+        throw new ChoreError('stale', 'Only who took it can give it back')
+      if (released.chore.posted)
+        await redraw(released.chore, await localeOfChat(released.chore.posted.chatId), timezone)
+    },
+    async skip(input: { householdId: string; id: string; version: number; memberId: string }) {
+      const at = now()
+      const skipped = await service.skip({
+        ...input,
+        today: localDate(at, await timezoneOf(input.householdId)),
+        at
+      })
+      if (skipped.retired)
+        await settleSkipped(
+          skipped.retired,
+          skipped.chore,
+          skipped.nextDueDate,
+          await localeOfChat(skipped.retired.chatId)
+        )
     }
+  }
+
+  const app = {
+    save: (householdId: string, input: Parameters<typeof actions.save>[1]) =>
+      input.id
+        ? serial(input.id, () => actions.save(householdId, input))
+        : actions.save(householdId, input),
+    remove: (householdId: string, id: string) => serial(id, () => actions.remove(householdId, id)),
+    done: (input: Parameters<typeof actions.done>[0]) =>
+      serial(input.id, () => actions.done(input)),
+    take: (input: Parameters<typeof actions.take>[0]) =>
+      serial(input.id, () => actions.take(input)),
+    release: (input: Parameters<typeof actions.release>[0]) =>
+      serial(input.id, () => actions.release(input)),
+    skip: (input: Parameters<typeof actions.skip>[0]) => serial(input.id, () => actions.skip(input))
   }
 
   return {
@@ -290,8 +440,12 @@ export function createChoreRuntime(options: {
 
     /** «Готово» under a posted chore. */
     register(bot: Bot) {
-      bot.callbackQuery(DONE_CALLBACK, async (ctx) => {
-        const [, id, claimId] = ctx.match as RegExpMatchArray
+      bot.callbackQuery(CHORE_CALLBACK, (ctx) =>
+        serial((ctx.match as RegExpMatchArray)[2]!, () => press(ctx))
+      )
+
+      async function press(ctx: CallbackQueryContext<Context>) {
+        const [, action, id, claimId] = ctx.match as RegExpMatchArray
         const message = ctx.callbackQuery.message
         const chat = ctx.chat
           ? await households.getTelegramHouseholdChat(String(ctx.chat.id))
@@ -307,12 +461,50 @@ export function createChoreRuntime(options: {
           await ctx.answerCallbackQuery({ text: copy.toastMembersOnly, show_alert: true })
           return
         }
+        const pressed = { chatId: String(message.chat.id), messageId: String(message.message_id) }
+        const target = { claimId: claimId! }
         try {
-          const pressed = { chatId: String(message.chat.id), messageId: String(message.message_id) }
+          if (action === 'take' || action === 'back') {
+            const at = now()
+            const timezone = await timezoneOf(chat.householdId)
+            const input = {
+              householdId: chat.householdId,
+              id: id!,
+              target,
+              memberId: member.id,
+              today: localDate(at, timezone),
+              at
+            }
+            const result =
+              action === 'take' ? await service.take(input) : await service.release(input)
+            // The pressed message is the card, even before its send was recorded.
+            await redraw(
+              {
+                ...result.chore,
+                posted: { dueDate: result.chore.dueDate, ...pressed, claimId: claimId! }
+              },
+              chat.defaultLocale,
+              timezone
+            )
+            await ctx.answerCallbackQuery({
+              text:
+                result.outcome === 'taken'
+                  ? copy.toastTaken
+                  : result.outcome === 'already_taken'
+                    ? copy.toastAlreadyTaken(result.chore.taken?.name ?? '—')
+                    : result.outcome === 'released'
+                      ? copy.toastReleased
+                      : copy.toastNotTaker,
+              ...(result.outcome === 'already_taken' || result.outcome === 'not_taker'
+                ? { show_alert: true }
+                : {})
+            })
+            return
+          }
           const done = await complete({
             householdId: chat.householdId,
             id: id!,
-            target: { claimId: claimId! },
+            target,
             memberId: member.id
           })
           // Pressed before its send was recorded: when the send returns, keep this message.
@@ -320,7 +512,10 @@ export function createChoreRuntime(options: {
           if (!done.chore.posted?.messageId) pressedClaims.add(claimId!)
           // The pressed message is the one to settle, even before its send was recorded.
           await settle(
-            { ...done.chore, posted: { dueDate: done.chore.dueDate, ...pressed } },
+            {
+              ...done.chore,
+              posted: { dueDate: done.chore.dueDate, ...pressed, claimId: claimId! }
+            },
             done.nextDueDate,
             chat.defaultLocale
           )
@@ -337,10 +532,13 @@ export function createChoreRuntime(options: {
               .catch(() => {})
             return
           }
-          logger?.error({ event: 'chore.done_failed', choreId: id, error }, 'Chore done failed')
+          logger?.error(
+            { event: 'chore.action_failed', choreId: id, action, error },
+            'Chore action failed'
+          )
           await ctx.answerCallbackQuery({ text: copy.toastFailed, show_alert: true })
         }
-      })
+      }
     },
 
     /** `POST /api/miniapp/chores`: every answer is the household's fresh list. */
@@ -412,9 +610,17 @@ export function createChoreRuntime(options: {
                 if (!id) return invalid()
                 await app.remove(householdId, id)
                 break
-              case 'done': {
+              case 'done':
+              case 'take':
+              case 'release':
+              case 'skip': {
                 if (!id || !Number.isInteger(fields.version)) return invalid()
-                await app.done({ householdId, id, version: fields.version as number, memberId })
+                await app[fields.operation as 'done' | 'take' | 'release' | 'skip']({
+                  householdId,
+                  id,
+                  version: fields.version as number,
+                  memberId
+                })
                 break
               }
               default:
@@ -426,7 +632,7 @@ export function createChoreRuntime(options: {
             ])
             return miniAppJsonResponse(
               {
-                chores: chores.map((chore) => choreView(chore, timezone)),
+                chores: chores.map((chore) => choreView(chore, timezone, memberId)),
                 today: localDate(now(), timezone)
               },
               200,
@@ -434,7 +640,12 @@ export function createChoreRuntime(options: {
             )
           } catch (error) {
             if (error instanceof ChoreError) {
-              const status = error.code === 'not_found' ? 404 : error.code === 'stale' ? 409 : 400
+              const status =
+                error.code === 'not_found'
+                  ? 404
+                  : error.code === 'stale' || error.code === 'taken'
+                    ? 409
+                    : 400
               return miniAppJsonResponse({ error: error.code }, status, origin)
             }
             logger?.error({ event: 'chore.api_failed', error }, 'Chore request failed')

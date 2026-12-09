@@ -186,6 +186,40 @@ export function ChoreSheet({
           />
         </Field>
 
+        {chore && chore.dueDate <= today ? (
+          // What the group card offers, plus skipping, which only the app does.
+          <div className="flex flex-wrap gap-2">
+            {!chore.takenByName || chore.takenByMe ? (
+              <Button
+                variant="secondary"
+                className="flex-1"
+                loading={chores.busy === `${chore.takenByMe ? 'release' : 'take'}:${chore.id}`}
+                disabled={chores.busy !== null}
+                onClick={() =>
+                  void chores
+                    .act(chore, chore.takenByMe ? 'release' : 'take')
+                    .then((ok) => ok && onOpenChange(false))
+                }
+              >
+                {chore.takenByMe ? copy.choresRelease : copy.choresTake}
+              </Button>
+            ) : null}
+            {chore.intervalDays !== null ? (
+              <Button
+                variant="secondary"
+                className="flex-1"
+                loading={chores.busy === `skip:${chore.id}`}
+                disabled={chores.busy !== null}
+                onClick={() =>
+                  void chores.act(chore, 'skip').then((ok) => ok && onOpenChange(false))
+                }
+              >
+                {copy.choresSkip}
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
+
         {chore ? (
           <Button
             variant="destructive"

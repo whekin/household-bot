@@ -20,7 +20,7 @@ export type ChoreCommand =
       dueDate: string
     }
   | { operation: 'delete'; id: string }
-  | { operation: 'done'; id: string; version: number }
+  | { operation: 'done' | 'take' | 'release' | 'skip'; id: string; version: number }
 
 function localToday(): string {
   const now = new Date()
@@ -43,7 +43,9 @@ function demoChores(): ChoresResponse {
           dueDate: today,
           version: 0,
           lastDoneDate: addDays(today, -15),
-          lastDoneByName: 'Алиса'
+          lastDoneByName: 'Алиса',
+          takenByName: null,
+          takenByMe: false
         },
         {
           id: 'filter',
@@ -52,7 +54,9 @@ function demoChores(): ChoresResponse {
           dueDate: addDays(today, 9),
           version: 0,
           lastDoneDate: addDays(today, -21),
-          lastDoneByName: 'Стас'
+          lastDoneByName: 'Стас',
+          takenByName: null,
+          takenByMe: false
         }
       ]
     }
@@ -80,7 +84,9 @@ function runDemo(command: ChoreCommand, me: string): ChoresResponse {
             ...values,
             version: 0,
             lastDoneDate: null,
-            lastDoneByName: null
+            lastDoneByName: null,
+            takenByName: null,
+            takenByMe: false
           }
         ]
   }
@@ -95,10 +101,38 @@ function runDemo(command: ChoreCommand, me: string): ChoresResponse {
           dueDate: addDays(state.today, chore.intervalDays),
           version: chore.version + 1,
           lastDoneDate: state.today,
-          lastDoneByName: me
+          lastDoneByName: me,
+          takenByName: null,
+          takenByMe: false
         }
       ]
     })
+  }
+  if (command.operation === 'take' || command.operation === 'release') {
+    const taking = command.operation === 'take'
+    chores = chores.map((chore) =>
+      chore.id === command.id
+        ? {
+            ...chore,
+            version: chore.version + 1,
+            takenByName: taking ? me : null,
+            takenByMe: taking
+          }
+        : chore
+    )
+  }
+  if (command.operation === 'skip') {
+    chores = chores.map((chore) =>
+      chore.id === command.id && chore.intervalDays !== null
+        ? {
+            ...chore,
+            dueDate: addDays(state.today, chore.intervalDays),
+            version: chore.version + 1,
+            takenByName: null,
+            takenByMe: false
+          }
+        : chore
+    )
   }
   chores.sort((a, b) => a.dueDate.localeCompare(b.dueDate))
   demo = { ...state, chores }
@@ -155,6 +189,7 @@ export function useChores() {
   function failure(command: ChoreCommand, error: unknown): string {
     const code = error instanceof MiniAppApiError ? error.message : ''
     if (code === 'stale' && command.operation === 'save') return copy.choreChanged
+    if (code === 'taken') return copy.choresTakenAlready
     if (code === 'stale' || code === 'not_found') return copy.choresStale
     if (code === 'too_many') return copy.choresTooMany
     return copy.choresFailed
@@ -208,6 +243,24 @@ export function useChores() {
     )
   }
 
+  /** «Беру», «Вернуть» or «Пропустить» on one chore, with a toast saying what happened. */
+  function act(chore: Chore, operation: 'take' | 'release' | 'skip'): Promise<boolean> {
+    return run(
+      { operation, id: chore.id, version: chore.version },
+      `${operation}:${chore.id}`,
+      operation === 'take'
+        ? copy.choresTakenToast
+        : operation === 'release'
+          ? copy.choresReleasedToast
+          : (fresh) => {
+              const next = fresh.chores.find((item) => item.id === chore.id)?.dueDate
+              return next
+                ? copy.choresSkippedToast.replace('{date}', formatFriendlyDate(next, locale))
+                : copy.choresDoneToast
+            }
+    )
+  }
+
   return {
     chores: query.data?.chores ?? [],
     today: query.data?.today ?? localToday(),
@@ -216,6 +269,7 @@ export function useChores() {
     retry: () => void query.refetch(),
     busy,
     run,
-    markDone
+    markDone,
+    act
   }
 }

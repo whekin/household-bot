@@ -61,6 +61,7 @@
     "0057_flawless_juggernaut.sql": "d8ccde7f88fb38ea98a010432e579c16f032262d2699f0db0e0ddec5de191d18",
     "0058_conscious_natasha_romanoff.sql": "e6ae78c8f7d75ea53a8202927d0e9b87fe7ec2234a2e7810d87946d6765d83ba",
     "0059_known_prowler.sql": "74859d925b9fdc5bd33333559d03e51575bb14c9efc31de64c8f1b30cb1473f7",
-    "0060_drop_notifications_topic.sql": "ff8f531815ff5252eb82b98eb038315dedda809246564d448fb6265ef2a30a85"
+    "0060_drop_notifications_topic.sql": "ff8f531815ff5252eb82b98eb038315dedda809246564d448fb6265ef2a30a85",
+    "0061_broad_wong.sql": "2d2f595ff93239f8d18b950410cfe7fd735416c114c795c6ec37b80def2f803f"
   }
 }

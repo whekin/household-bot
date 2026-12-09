@@ -5,6 +5,16 @@ export interface ChorePostedMessage {
   dueDate: string
   chatId: string
   messageId: string | null
+  /** The post's own ID, carried by its buttons. */
+  claimId: string | null
+}
+
+/** Who took a chore on for its current due date. */
+export interface ChoreTaker {
+  memberId: string
+  name: string | null
+  /** When it was taken, ISO instant. */
+  at: string
 }
 
 export interface HouseholdChore {
@@ -18,6 +28,8 @@ export interface HouseholdChore {
   lastDoneAt: string | null
   lastDoneByMemberId: string | null
   lastDoneByName: string | null
+  /** Null while the chore waits for someone; cleared once done, skipped or moved. */
+  taken: ChoreTaker | null
   posted: ChorePostedMessage | null
 }
 
@@ -62,6 +74,44 @@ export interface ChoreRepository {
     doneAt: Instant
     today: string
   }): Promise<{ chore: HouseholdChore; nextDueDate: string | null } | null>
+  /**
+   * Takes the chore on for `memberId`, under a row lock, while `target` matches and it is
+   * due by `today`. Taking it again is a no-op; someone else's chore comes back as
+   * `already_taken`.
+   */
+  take(input: {
+    householdId: string
+    id: string
+    target: ChoreCompletionTarget
+    memberId: string
+    today: string
+    at: Instant
+  }): Promise<{ chore: HouseholdChore; outcome: 'taken' | 'already_taken' } | null>
+  /** Gives the chore back to everyone; only its taker can. Same lock and target rules. */
+  release(input: {
+    householdId: string
+    id: string
+    target: ChoreCompletionTarget
+    memberId: string
+    at: Instant
+  }): Promise<{ chore: HouseholdChore; outcome: 'released' | 'not_taker' } | null>
+  /**
+   * Skips this time of a repeating chore: it comes due one interval after `today` and
+   * nobody is credited. The returned `retired` message no longer stands for it.
+   */
+  skip(input: {
+    householdId: string
+    id: string
+    version: number
+    memberId: string
+    today: string
+    at: Instant
+  }): Promise<
+    | { chore: HouseholdChore; nextDueDate: string; retired: ChorePostedMessage | null }
+    | 'stale'
+    | 'one_off'
+    | 'not_due'
+  >
   /** Chores due on or before `today` with no message for their due date. */
   listUnposted(householdId: string, today: string): Promise<HouseholdChore[]>
   /** Claims the post for the chore's due date before sending; false when taken or moved. */

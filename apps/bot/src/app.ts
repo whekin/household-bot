@@ -259,7 +259,8 @@ export async function createBotRuntimeApp(): Promise<BotRuntimeApp> {
             async edit(input) {
               await bot.api.editMessageText(input.chatId, Number(input.messageId), input.text, {
                 parse_mode: 'HTML',
-                link_preview_options: { is_disabled: true }
+                link_preview_options: { is_disabled: true },
+                ...(input.replyMarkup ? { reply_markup: input.replyMarkup } : {})
               })
             },
             async clearButtons(input) {

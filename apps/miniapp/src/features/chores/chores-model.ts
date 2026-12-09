@@ -12,6 +12,9 @@ export interface Chore {
   /** The household's local date of the last completion. */
   lastDoneDate: string | null
   lastDoneByName: string | null
+  /** Who took it on for this time, and whether that is the viewer. */
+  takenByName: string | null
+  takenByMe: boolean
 }
 
 export interface ChoresResponse {

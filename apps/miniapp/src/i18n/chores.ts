@@ -2,7 +2,8 @@
 export const en = {
   choresBack: 'Back',
   choresTitle: 'Chores',
-  choresHint: 'The bot posts in the group when one is due. Whoever does it taps Done.',
+  choresHint:
+    'The bot posts in the group when one is due. Take it on, or just tap Done once it is done.',
   choresAdd: 'Add a chore',
   choresEmpty: 'Nothing yet. For example: change the sponge every 2 weeks.',
   choresLoading: 'Loading chores…',
@@ -47,13 +48,22 @@ export const en = {
   choreDelete: 'Delete chore',
   choreSaved: 'Saved',
   choreChanged: 'Someone changed this chore meanwhile. Open it again.',
-  choreDeleted: 'Deleted'
+  choreDeleted: 'Deleted',
+  choresTakenBy: 'Taken: {name}',
+  choresTakenByMe: 'Yours',
+  choresTake: 'On it',
+  choresTakenAlready: 'Someone else took it just now',
+  choresRelease: 'Give back',
+  choresSkip: 'Skip this time',
+  choresTakenToast: 'It is yours. Tap the circle once it is done',
+  choresReleasedToast: 'Back for anyone to take',
+  choresSkippedToast: 'Skipped · next time {date}'
 }
 
 export const ru: typeof en = {
   choresBack: 'Назад',
   choresTitle: 'Дела по дому',
-  choresHint: 'Когда пора, бот напишет в группу. Кто сделал — жмёт «Готово».',
+  choresHint: 'Когда пора, бот напишет в группу. Можно взять на себя или сразу отметить «Готово».',
   choresAdd: 'Добавить дело',
   choresEmpty: 'Пока пусто. Например: поменять губку раз в 2 недели.',
   choresLoading: 'Загружаем дела…',
@@ -98,5 +108,14 @@ export const ru: typeof en = {
   choreDelete: 'Удалить дело',
   choreSaved: 'Сохранено',
   choreChanged: 'Это дело кто-то изменил, пока вы его правили. Откройте его заново.',
-  choreDeleted: 'Удалено'
+  choreDeleted: 'Удалено',
+  choresTakenBy: 'Взято: {name}',
+  choresTakenByMe: 'Взято вами',
+  choresTake: 'Беру',
+  choresTakenAlready: 'Это уже взято',
+  choresRelease: 'Вернуть',
+  choresSkip: 'Пропустить в этот раз',
+  choresTakenToast: 'Записали на вас. Отметьте кружок, когда сделаете',
+  choresReleasedToast: 'Вернули в общий список',
+  choresSkippedToast: 'Пропустили · следующий раз {date}'
 }

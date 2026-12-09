@@ -22,6 +22,7 @@ const sponge: HouseholdChore = {
   lastDoneAt: '2026-11-24T08:00:00Z',
   lastDoneByMemberId: 'm-1',
   lastDoneByName: 'Алиса',
+  taken: null,
   posted: null
 }
 
@@ -59,12 +60,17 @@ const households = {
       : null
   },
   async getHouseholdMember(_householdId: string, telegramUserId: string) {
-    return telegramUserId === '10002'
+    const known: Record<string, { id: string; name: string }> = {
+      '10002': { id: 'm-2', name: 'Стас' },
+      '10003': { id: 'm-1', name: 'Алиса' }
+    }
+    const member = known[telegramUserId]
+    return member
       ? {
-          id: 'm-2',
+          id: member.id,
           householdId: HOUSE,
           telegramUserId,
-          displayName: 'Стас',
+          displayName: member.name,
           status: 'active' as const,
           preferredLocale: null,
           householdDefaultLocale: 'ru' as const,
@@ -78,8 +84,15 @@ const households = {
   }
 }
 
-function setup(options: { at: string; chores?: HouseholdChore[]; send?: ChoreTransport['send'] }) {
+function setup(options: {
+  at: string
+  chores?: HouseholdChore[]
+  send?: ChoreTransport['send']
+  /** Runs before an edit is recorded, so a test can hold an edit back. */
+  beforeEdit?: () => Promise<void>
+}) {
   const { repository, chores } = memoryChoreRepository(options.chores ?? [sponge], {
+    'm-1': 'Алиса',
     'm-2': 'Стас'
   })
   const sent: Parameters<ChoreTransport['send']>[0][] = []
@@ -97,6 +110,7 @@ function setup(options: { at: string; chores?: HouseholdChore[]; send?: ChoreTra
           return { messageId: String(100 + sent.length) }
         }),
       async edit(input) {
+        await options.beforeEdit?.()
         edits.push(input)
       },
       async clearButtons(input) {
@@ -112,11 +126,18 @@ function setup(options: { at: string; chores?: HouseholdChore[]; send?: ChoreTra
 }
 
 const DONE_DATA = new RegExp(`^chore:done:${SPONGE}:[0-9a-f]{16}$`)
+const TAKE_DATA = new RegExp(`^chore:take:${SPONGE}:[0-9a-f]{16}$`)
 
-function doneData(input: Parameters<ChoreTransport['send']>[0]): string {
-  const button = input.replyMarkup.inline_keyboard[0]?.[0]
+function buttonData(input: Parameters<ChoreTransport['send']>[0], action: string): string {
+  const button = input.replyMarkup.inline_keyboard
+    .flat()
+    .find(
+      (entry) => 'callback_data' in entry && entry.callback_data?.startsWith(`chore:${action}:`)
+    )
   return button && 'callback_data' in button ? (button.callback_data ?? '') : ''
 }
+
+const doneData = (input: Parameters<ChoreTransport['send']>[0]) => buttonData(input, 'done')
 
 function doneUpdate(data: string, fromId = 10002, messageId = 101) {
   return {
@@ -161,7 +182,7 @@ function botFor(runtime: ReturnType<typeof setup>['runtime']) {
 }
 
 describe('chores', () => {
-  test('a due chore is posted once, in daytime, to the reminders topic', async () => {
+  test('a due chore is posted once, in daytime, to the chores topic', async () => {
     const early = setup({ at: '2026-12-08T05:00:00Z' }) // 09:00 in Tbilisi
     await early.runtime.tick()
     expect(early.sent).toEqual([])
@@ -175,7 +196,12 @@ describe('chores', () => {
         threadId: '7',
         text: '🔔 Пора: <b>Поменять &lt;губку&gt;</b>\nПрошлый раз — Алиса, 24 ноября',
         replyMarkup: {
-          inline_keyboard: [[{ text: 'Готово', callback_data: expect.stringMatching(DONE_DATA) }]]
+          inline_keyboard: [
+            [
+              { text: 'Беру', callback_data: expect.stringMatching(TAKE_DATA) },
+              { text: 'Готово', callback_data: expect.stringMatching(DONE_DATA) }
+            ]
+          ]
         }
       }
     ])
@@ -203,7 +229,7 @@ describe('chores', () => {
       }
     })
     await lost.runtime.tick()
-    expect(lost.chores.get(SPONGE)?.posted).toEqual({
+    expect(lost.chores.get(SPONGE)?.posted).toMatchObject({
       dueDate: '2026-12-08',
       chatId: CHAT,
       messageId: null
@@ -232,6 +258,137 @@ describe('chores', () => {
         payload: { callback_query_id: 'cb-1', text: 'Записано. Следующий раз — 22 декабря' }
       }
     ])
+  })
+
+  test('«Беру» puts the chore on a member; only they give it back', async () => {
+    const { runtime, chores, sent, edits } = setup({ at: '2026-12-08T08:00:00Z' })
+    await runtime.tick()
+    const { bot, calls } = botFor(runtime)
+    const take = buttonData(sent[0]!, 'take')
+    const back = take.replace('chore:take:', 'chore:back:')
+
+    await bot.handleUpdate(doneUpdate(take) as never)
+    expect(chores.get(SPONGE)?.taken).toMatchObject({ memberId: 'm-2', name: 'Стас' })
+    expect(edits.at(-1)).toEqual({
+      chatId: CHAT,
+      messageId: '101',
+      text: '🧽 <b>Поменять &lt;губку&gt;</b>\nВзято: Стас · с 8 декабря',
+      replyMarkup: {
+        inline_keyboard: [
+          [
+            { text: 'Готово', callback_data: take.replace('chore:take:', 'chore:done:') },
+            { text: 'Вернуть', callback_data: back }
+          ]
+        ]
+      }
+    })
+
+    // Someone else can neither take it nor give it back.
+    await bot.handleUpdate(doneUpdate(take, 10003) as never)
+    await bot.handleUpdate(doneUpdate(back, 10003) as never)
+    expect(chores.get(SPONGE)?.taken?.memberId).toBe('m-2')
+
+    await bot.handleUpdate(doneUpdate(back) as never)
+    expect(chores.get(SPONGE)?.taken).toBeNull()
+    expect(edits.at(-1)?.text).toBe(
+      '🔔 Пора: <b>Поменять &lt;губку&gt;</b>\nПрошлый раз — Алиса, 24 ноября'
+    )
+    expect(
+      calls
+        .filter((call) => call.method === 'answerCallbackQuery')
+        .map((call) => (call.payload as { text: string }).text)
+    ).toEqual([
+      'Записали на вас. Нажмите «Готово», когда сделаете',
+      'Уже взято: Стас',
+      'Вернуть может тот, кто взял',
+      'Вернули в общий список'
+    ])
+  })
+
+  test('anyone may finish a taken chore, and it is free again next time', async () => {
+    const { runtime, chores, sent } = setup({ at: '2026-12-08T08:00:00Z' })
+    await runtime.tick()
+    const { bot } = botFor(runtime)
+
+    await bot.handleUpdate(doneUpdate(buttonData(sent[0]!, 'take')) as never)
+    await bot.handleUpdate(doneUpdate(doneData(sent[0]!), 10003) as never)
+
+    expect(chores.get(SPONGE)).toMatchObject({
+      dueDate: '2026-12-22',
+      lastDoneByName: 'Алиса',
+      taken: null
+    })
+  })
+
+  test('«Беру» and «Готово» pressed together leave the done line on the card', async () => {
+    // The take's redraw is held back until the done press has started: without the
+    // per-chore queue, the done line would land first and the redraw over it.
+    let release = () => {}
+    const held = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let first = true
+    const { runtime, chores, sent, edits } = setup({
+      at: '2026-12-08T08:00:00Z',
+      beforeEdit: async () => {
+        if (!first) return
+        first = false
+        await held
+      }
+    })
+    await runtime.tick()
+    const { bot } = botFor(runtime)
+
+    const take = bot.handleUpdate(doneUpdate(buttonData(sent[0]!, 'take')) as never)
+    const done = bot.handleUpdate(doneUpdate(doneData(sent[0]!), 10003) as never)
+    await new Promise((resolve) => setTimeout(resolve, 10))
+    release()
+    await Promise.all([take, done])
+
+    expect(chores.get(SPONGE)).toMatchObject({ dueDate: '2026-12-22', taken: null })
+    expect(edits.at(-1)?.text).toContain('✅')
+  })
+
+  test('the mini app tells a late taker who has it, whatever version it showed', async () => {
+    const { runtime, chores } = setup({ at: '2026-12-08T08:00:00Z' })
+    await runtime.tick()
+    const shown = chores.get(SPONGE)!.version
+    await runtime.app.take({ householdId: HOUSE, id: SPONGE, memberId: 'm-2', version: shown })
+
+    await expect(
+      runtime.app.take({ householdId: HOUSE, id: SPONGE, memberId: 'm-1', version: shown })
+    ).rejects.toMatchObject({ code: 'taken' })
+  })
+
+  test('a chore that is not due yet cannot be taken or skipped', async () => {
+    const later = { ...sponge, dueDate: '2026-12-20' }
+    const { runtime } = setup({ at: '2026-12-08T08:00:00Z', chores: [later] })
+    const input = { householdId: HOUSE, id: SPONGE, memberId: 'm-2', version: later.version }
+
+    await expect(runtime.app.take(input)).rejects.toMatchObject({ code: 'stale' })
+    await expect(runtime.app.skip(input)).rejects.toThrow('not due')
+  })
+
+  test('the mini app takes, gives back and skips, keeping the card in step', async () => {
+    const { runtime, chores, edits } = setup({ at: '2026-12-08T08:00:00Z' })
+    await runtime.tick()
+    const input = { householdId: HOUSE, id: SPONGE, memberId: 'm-2' }
+
+    await runtime.app.take({ ...input, version: chores.get(SPONGE)!.version })
+    expect(edits.at(-1)?.text).toContain('Взято: Стас')
+    await expect(
+      runtime.app.release({ ...input, memberId: 'm-1', version: chores.get(SPONGE)!.version })
+    ).rejects.toThrow()
+    await runtime.app.release({ ...input, version: chores.get(SPONGE)!.version })
+    expect(edits.at(-1)?.text).toContain('Пора:')
+
+    await runtime.app.skip({ ...input, version: chores.get(SPONGE)!.version })
+    expect(chores.get(SPONGE)).toMatchObject({ dueDate: '2026-12-22', posted: null })
+    expect(edits.at(-1)).toEqual({
+      chatId: CHAT,
+      messageId: '101',
+      text: '⏭ <b>Поменять &lt;губку&gt;</b> — в этот раз пропустили\nСледующий раз — 22 декабря'
+    })
   })
 
   test('a second tap, an old message and a stranger are all refused', async () => {
