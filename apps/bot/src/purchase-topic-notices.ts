@@ -75,10 +75,15 @@ function renderChipInLines(input: {
       moneyText(input.locale, view.amountMinor, view.currency)
     ),
     '',
-    t.participantBalanceChange(
-      nameOf(view.payerMemberId),
-      balanceChangeText(input.locale, view.collectedMinor, view.currency)
-    ),
+    // The payer gets back what was chipped in; before anyone has, «Стас 0 ₾» says nothing.
+    ...(view.collectedMinor > 0n
+      ? [
+          t.participantBalanceChange(
+            nameOf(view.payerMemberId),
+            balanceChangeText(input.locale, view.collectedMinor, view.currency)
+          )
+        ]
+      : []),
     ...view.members
       .filter((member) => member.answer !== 'payer' && member.shareMinor > 0n)
       .map((member) =>

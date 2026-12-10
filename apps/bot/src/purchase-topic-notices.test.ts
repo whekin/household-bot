@@ -218,6 +218,44 @@ describe('renderPurchaseTopicNotice', () => {
     expect(rendered.replyMarkup?.inline_keyboard).toEqual([[{ text: '🤝 Скинуться', url: link }]])
   })
 
+  test('a fresh chip-in does not list the payer at zero', () => {
+    const rendered = renderPurchaseTopicNotice({
+      locale: 'ru',
+      purchase: purchase({
+        amountMinor: 2000n,
+        description: 'Освежитель',
+        splitMode: 'custom_amounts'
+      }),
+      members,
+      billingPeriod: '2027-01',
+      chipIn: {
+        link: null,
+        canStart: true,
+        view: {
+          purchaseId: PURCHASE_ID,
+          description: 'Освежитель',
+          amountMinor: 2000n,
+          currency: 'GEL',
+          payerMemberId: 'member-1',
+          billingPeriod: '2027-01',
+          open: true,
+          ask: { kind: 'fraction', denominator: 3 },
+          capMinor: 666n,
+          members: [
+            { memberId: 'member-1', answer: 'payer', shareMinor: 2000n },
+            { memberId: 'member-2', answer: 'pending', shareMinor: 0n },
+            { memberId: 'member-3', answer: 'pending', shareMinor: 0n }
+          ],
+          collectedMinor: 0n,
+          equalNextMinor: 666n,
+          equalAllMinor: 666n
+        }
+      }
+    })
+    expect(rendered.text).not.toContain('Стас 0')
+    expect(rendered.text).toContain('Ещё думают: Дима, Алиса')
+  })
+
   test('the payer can turn an even purchase into a chip-in while its bill is open', () => {
     const open = renderPurchaseTopicNotice({
       locale: 'ru',
