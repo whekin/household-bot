@@ -486,6 +486,17 @@ export function createChoreRuntime(options: {
   }
 
   const app = {
+    /** The household's chores as the member sees them, with its local today. */
+    async list(householdId: string, memberId: string) {
+      const [chores, timezone] = await Promise.all([
+        service.list(householdId),
+        timezoneOf(householdId)
+      ])
+      return {
+        chores: chores.map((chore) => choreView(chore, timezone, memberId)),
+        today: localDate(now(), timezone)
+      }
+    },
     save: (householdId: string, input: Parameters<typeof actions.save>[1]) =>
       input.id
         ? serial(input.id, () => actions.save(householdId, input))
@@ -752,18 +763,7 @@ export function createChoreRuntime(options: {
               default:
                 return miniAppJsonResponse({ error: 'Unknown operation' }, 400, origin)
             }
-            const [chores, timezone] = await Promise.all([
-              service.list(householdId),
-              timezoneOf(householdId)
-            ])
-            return miniAppJsonResponse(
-              {
-                chores: chores.map((chore) => choreView(chore, timezone, memberId)),
-                today: localDate(now(), timezone)
-              },
-              200,
-              origin
-            )
+            return miniAppJsonResponse(await app.list(householdId, memberId), 200, origin)
           } catch (error) {
             if (error instanceof ChoreError) {
               const status =

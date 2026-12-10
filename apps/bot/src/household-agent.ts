@@ -22,6 +22,7 @@ import {
   type AssistantRateLimiter,
   type AssistantUsageTracker
 } from './assistant-state'
+import { CHORE_AGENT_PROMPT, type ChoreAgentAccess } from './chore-agent-tools'
 import type { HouseholdContextCache } from './household-context-cache'
 import { getBotTranslations, resolveBotLocale, type BotLocale } from './i18n'
 import { runToolSession } from './openai-tool-session'
@@ -120,6 +121,8 @@ export interface HouseholdAgentOptions {
   contextCache?: HouseholdContextCache
   processedBotMessageRepository?: ProcessedBotMessageRepository
   wakeClassifier?: WakeClassifier
+  /** Household chores, so the assistant can read and change them through cards. */
+  chores?: ChoreAgentAccess
   logger?: Logger
 }
 
@@ -634,6 +637,7 @@ export function registerHouseholdAgent(bot: Bot, options: HouseholdAgentOptions)
           ...(options.historyRepository ? { historyRepository: options.historyRepository } : {}),
           ...(options.memoryStore ? { memoryStore: options.memoryStore } : {}),
           commandCatalog,
+          ...(options.chores ? { chores: options.chores } : {}),
           postCard: async (text, replyMarkup) => {
             const reply = await ctx.reply(text, {
               reply_parameters: { message_id: Number(record.messageId) },
@@ -660,7 +664,9 @@ export function registerHouseholdAgent(bot: Bot, options: HouseholdAgentOptions)
           apiKey: options.apiKey,
           model: options.model,
           timeoutMs: options.timeoutMs,
-          systemPrompt: AGENT_SYSTEM_PROMPT,
+          systemPrompt: options.chores
+            ? `${AGENT_SYSTEM_PROMPT}\n${CHORE_AGENT_PROMPT}`
+            : AGENT_SYSTEM_PROMPT,
           contextPrompt,
           userMessage: record.rawText,
           tools: agentToolDefinitions({
@@ -668,7 +674,8 @@ export function registerHouseholdAgent(bot: Bot, options: HouseholdAgentOptions)
             adminToolsAvailable: senderMember.isAdmin,
             factToolsAvailable: householdFactToolsAvailable(
               options.householdConfigurationRepository
-            )
+            ),
+            choreToolsAvailable: options.chores !== undefined
           }),
           executeTool: (call) => executeAgentTool(toolContext, call),
           ...(options.logger ? { logger: options.logger } : {})

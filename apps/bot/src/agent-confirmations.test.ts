@@ -3,7 +3,11 @@ import { describe, expect, test } from 'bun:test'
 import { Money } from '@household/domain'
 import type { FinanceCommandService } from '@household/application'
 
-import { executeAgentAction, type AgentActionPayload } from './agent-confirmations'
+import {
+  executeAgentAction,
+  parseAgentActionPayload,
+  type AgentActionPayload
+} from './agent-confirmations'
 
 function rentPayload(periods: readonly string[]): AgentActionPayload {
   return {
@@ -42,5 +46,52 @@ describe('executeAgentAction set_period_rent', () => {
 
     expect(await executeAgentAction(financeService, rentPayload(['2026-07', 'July']))).toBe(false)
     expect(writes).toBe(0)
+  })
+})
+
+describe('executeAgentAction for chores', () => {
+  const payload: AgentActionPayload = {
+    actionId: 'action-2',
+    actionType: 'chore_action',
+    householdId: 'household-1',
+    requesterTelegramUserId: '10002',
+    locale: 'ru',
+    summaryText: '«Губка» сделано · Стас',
+    params: { id: 'sponge', version: 2, action: 'done', memberId: 'm-2' }
+  }
+
+  test('a saved card survives the round trip and runs through the chores', async () => {
+    const done: unknown[] = []
+    const chores = {
+      done: async (input: unknown) => {
+        done.push(input)
+      }
+    } as never
+    const stored = parseAgentActionPayload({ ...payload } as Record<string, unknown>)
+
+    expect(stored?.actionType).toBe('chore_action')
+    const active = { getHouseholdMember: async () => ({ status: 'active' }) } as never
+    expect(await executeAgentAction({} as never, stored!, active, 'admin', chores)).toBe(true)
+    // Credited to the member who asked, not to whoever pressed the button.
+    expect(done).toEqual([
+      { householdId: 'household-1', id: 'sponge', version: 2, memberId: 'm-2' }
+    ])
+  })
+
+  test('without chores the card does nothing', async () => {
+    expect(await executeAgentAction({} as never, payload)).toBe(false)
+  })
+
+  test('a card asked for by someone who has moved out since does nothing', async () => {
+    let ran = false
+    const chores = {
+      done: async () => {
+        ran = true
+      }
+    } as never
+    const left = { getHouseholdMember: async () => ({ status: 'left' }) } as never
+
+    expect(await executeAgentAction({} as never, payload, left, 'admin', chores)).toBe(false)
+    expect(ran).toBe(false)
   })
 })

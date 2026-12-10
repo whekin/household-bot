@@ -10,6 +10,12 @@ import type {
   TelegramPendingActionRepository
 } from '@household/ports'
 
+import {
+  CHORE_ACTION_TYPES,
+  executeChoreAction,
+  type ChoreActionType,
+  type ChoreAgentAccess
+} from './chore-agent-tools'
 import { getBotTranslations, type BotLocale } from './i18n'
 
 export const AGENT_ACTION = 'agent_action' as const
@@ -26,6 +32,7 @@ export type AgentActionType =
   | 'set_period_rent'
   | 'set_household_fact'
   | 'delete_household_fact'
+  | ChoreActionType
 
 export interface AgentActionPayload {
   actionId: string
@@ -101,7 +108,8 @@ export function parseAgentActionPayload(
       payload.actionType !== 'set_purchase_participants' &&
       payload.actionType !== 'set_period_rent' &&
       payload.actionType !== 'set_household_fact' &&
-      payload.actionType !== 'delete_household_fact') ||
+      payload.actionType !== 'delete_household_fact' &&
+      !(CHORE_ACTION_TYPES as readonly unknown[]).includes(payload.actionType)) ||
     !payload.params ||
     typeof payload.params !== 'object' ||
     Array.isArray(payload.params)
@@ -111,7 +119,7 @@ export function parseAgentActionPayload(
 
   return {
     actionId: payload.actionId,
-    actionType: payload.actionType,
+    actionType: payload.actionType as AgentActionType,
     householdId: payload.householdId,
     requesterTelegramUserId: payload.requesterTelegramUserId,
     locale: payload.locale,
@@ -139,9 +147,26 @@ export async function executeAgentAction(
   financeService: FinanceCommandService,
   payload: AgentActionPayload,
   householdConfigurationRepository?: HouseholdConfigurationRepository,
-  actorMemberId?: string
+  actorMemberId?: string,
+  chores?: ChoreAgentAccess
 ): Promise<boolean> {
   const params = payload.params
+  if ((CHORE_ACTION_TYPES as readonly string[]).includes(payload.actionType)) {
+    // Checked again at confirming: whoever asked may have moved out since.
+    const requester = await householdConfigurationRepository?.getHouseholdMember(
+      payload.householdId,
+      payload.requesterTelegramUserId
+    )
+    if (requester?.status !== 'active') return false
+    return chores
+      ? executeChoreAction({
+          chores,
+          householdId: payload.householdId,
+          actionType: payload.actionType as ChoreActionType,
+          params
+        })
+      : false
+  }
 
   switch (payload.actionType) {
     case 'set_household_fact': {
@@ -287,6 +312,9 @@ export async function executeAgentAction(
       }
       return true
     }
+
+    default:
+      return false
   }
 }
 
@@ -326,6 +354,7 @@ export function registerAgentActionCallbacks(
     householdConfigurationRepository?: HouseholdConfigurationRepository
     onHouseholdFactsChanged?: (householdId: string) => void
     auditNotificationService?: HouseholdAuditNotificationService
+    chores?: ChoreAgentAccess
     logger?: Logger
   }
 ): void {
@@ -380,7 +409,16 @@ export function registerAgentActionCallbacks(
       actorTelegramUserId: resolved.actorTelegramUserId,
       actorIsAdmin: actor?.isAdmin === true
     })
-    if (!allowed) {
+    // Chores: whoever confirms must live here too, admin or not.
+    const confirmerActive =
+      !(CHORE_ACTION_TYPES as readonly string[]).includes(payload.actionType) ||
+      (
+        await options.householdConfigurationRepository?.getHouseholdMember(
+          payload.householdId,
+          resolved.actorTelegramUserId
+        )
+      )?.status === 'active'
+    if (!allowed || !confirmerActive) {
       await ctx.answerCallbackQuery({ text: t.notYourAction, show_alert: true })
       return
     }
@@ -391,10 +429,16 @@ export function registerAgentActionCallbacks(
         options.financeServiceForHousehold(payload.householdId),
         payload,
         options.householdConfigurationRepository,
-        actor?.id
+        actor?.id,
+        options.chores
       )
     } catch (error) {
-      options.logger?.error(
+      // A chore that changed since the card was drawn is expected, not a fault.
+      const log =
+        error instanceof Error && error.name === 'ChoreError'
+          ? options.logger?.warn.bind(options.logger)
+          : options.logger?.error.bind(options.logger)
+      log?.(
         { event: 'agent_action.execute_failed', actionType: payload.actionType, error },
         'Agent action execution failed'
       )
@@ -425,9 +469,11 @@ export function registerAgentActionCallbacks(
         category:
           payload.actionType === 'set_period_rent' || payload.actionType.endsWith('household_fact')
             ? 'period_events'
-            : payload.actionType.endsWith('payment')
-              ? 'payment_events'
-              : 'purchase_events',
+            : (CHORE_ACTION_TYPES as readonly string[]).includes(payload.actionType)
+              ? 'plan_events'
+              : payload.actionType.endsWith('payment')
+                ? 'payment_events'
+                : 'purchase_events',
         summaryText: resultText,
         metadata: {
           actionId: payload.actionId,

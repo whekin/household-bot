@@ -54,6 +54,12 @@ import {
   type PurchaseTopicRecord
 } from './purchase-topic-ingestion'
 import type { ToolSessionToolDefinition, ToolSessionToolResult } from './openai-tool-session'
+import {
+  choreToolDefinitions,
+  listChoresForAgent,
+  proposeChoreChange,
+  type ChoreAgentAccess
+} from './chore-agent-tools'
 
 export interface AgentMessageRecord {
   updateId: number
@@ -82,6 +88,13 @@ export interface AgentToolContext {
   historyRepository?: TopicMessageHistoryRepository
   memoryStore?: AssistantConversationMemoryStore
   commandCatalog: string | null
+  /** Household chores, when the bot keeps them. */
+  chores?: ChoreAgentAccess
+  /**
+   * Set once this turn posted a confirmation card: a member has one pending card per chat,
+   * so a second one would quietly replace the first.
+   */
+  confirmationCardPosted?: boolean
   postCard: (
     text: string,
     replyMarkup?: { inline_keyboard: Array<Array<{ text: string; callback_data: string }>> }
@@ -855,6 +868,14 @@ async function requestConfirmedAction(
   summaryText: string,
   params: Record<string, unknown>
 ): Promise<ToolSessionToolResult> {
+  if (context.confirmationCardPosted) {
+    return {
+      result: {
+        error: 'one_card_at_a_time',
+        hint: 'One change per turn: say the rest can be asked for after this card is confirmed.'
+      }
+    }
+  }
   const t = getBotTranslations(context.locale).agent
   const payload: AgentActionPayload = {
     actionId: shortAgentActionId(),
@@ -875,6 +896,7 @@ async function requestConfirmedAction(
     t.actionPrompt(summaryText),
     agentActionReplyMarkup(context.locale, payload.actionId)
   )
+  context.confirmationCardPosted = true
 
   return {
     result: { status: 'confirmation_card_posted', nothingChangedYet: true },
@@ -1384,6 +1406,7 @@ export function agentToolDefinitions(input: {
   purchaseToolsAvailable: boolean
   adminToolsAvailable: boolean
   factToolsAvailable: boolean
+  choreToolsAvailable?: boolean
 }): readonly ToolSessionToolDefinition[] {
   const definitions: ToolSessionToolDefinition[] = [
     {
@@ -1635,6 +1658,10 @@ export function agentToolDefinitions(input: {
     )
   }
 
+  if (input.choreToolsAvailable) {
+    definitions.push(...choreToolDefinitions())
+  }
+
   if (input.adminToolsAvailable) {
     definitions.push({
       name: 'propose_period_rent',
@@ -1704,6 +1731,39 @@ export async function executeAgentTool(
       return setHouseholdFactTool(context, call.arguments)
     case 'delete_household_fact':
       return deleteHouseholdFactTool(context, call.arguments)
+    case 'list_chores':
+      return context.chores
+        ? {
+            result: await listChoresForAgent({
+              chores: context.chores,
+              householdId: context.householdId,
+              memberId: context.senderMember.id
+            })
+          }
+        : { result: { error: 'chores_unavailable' } }
+    case 'propose_chore':
+    case 'update_chore':
+    case 'delete_chore':
+    case 'chore_action': {
+      if (!context.chores) return { result: { error: 'chores_unavailable' } }
+      // As on the card and in the app: someone away or moved out has no say in chores.
+      const membership = await context.householdConfigurationRepository.getHouseholdMember(
+        context.householdId,
+        context.record.senderTelegramUserId
+      )
+      if (membership?.status !== 'active') return { result: { error: 'members_only' } }
+      const proposal = await proposeChoreChange({
+        tool: call.name,
+        args: call.arguments,
+        chores: context.chores,
+        householdId: context.householdId,
+        member: context.senderMember,
+        locale: context.locale
+      })
+      return 'error' in proposal
+        ? { result: proposal }
+        : requestConfirmedAction(context, proposal.actionType, proposal.summary, proposal.params)
+    }
     default:
       return { result: { error: 'unknown_tool' } }
   }

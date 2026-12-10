@@ -829,6 +829,7 @@ export async function createBotRuntimeApp(): Promise<BotRuntimeApp> {
       householdConfigurationRepository: householdConfigurationRepositoryClient.repository,
       onHouseholdFactsChanged: (householdId) => householdContextCache.invalidate(householdId),
       ...(auditNotificationService ? { auditNotificationService } : {}),
+      ...(choreRuntime ? { chores: choreRuntime.app } : {}),
       logger: getLogger('agent-actions')
     })
 
@@ -857,6 +858,7 @@ export async function createBotRuntimeApp(): Promise<BotRuntimeApp> {
         ? { processedBotMessageRepository: processedBotMessageRepositoryClient.repository }
         : {}),
       ...(wakeClassifier ? { wakeClassifier } : {}),
+      ...(choreRuntime ? { chores: choreRuntime.app } : {}),
       logger: getLogger('household-agent')
     })
   } else {
