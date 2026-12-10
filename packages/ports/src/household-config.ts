@@ -164,6 +164,9 @@ export interface HouseholdConfigurationRepository {
   settleTopicRename(input: {
     householdId: string
     role: HouseholdTopicRole
+    /** The binding the rename was for; a binding changed meanwhile is left alone. */
+    telegramThreadId: string
+    pendingName: string
     renamedTo: string | null
   }): Promise<void>
   clearHouseholdTopicBindings(householdId: string): Promise<void>

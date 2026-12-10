@@ -43,6 +43,7 @@ export function createDbChoreRepository(databaseUrl: string): {
         ? {
             dueDate: row.postedDueDate,
             chatId: row.postedChatId,
+            threadId: row.postedThreadId,
             messageId: row.postedMessageId,
             claimId: row.postedClaimId,
             at: row.postedAt?.toISOString() ?? null
@@ -54,6 +55,7 @@ export function createDbChoreRepository(databaseUrl: string): {
     postedDueDate: null,
     postedChatId: null,
     postedMessageId: null,
+    postedThreadId: null,
     postedAt: null,
     nudgedOpenAt: null
   }
@@ -195,9 +197,11 @@ export function createDbChoreRepository(databaseUrl: string): {
             .for('update')
           if (!row || row.dueDate > input.today) return null
           const takenBy = row.takenAt ? row.takenByMemberId : null
-          // Someone else has it: say who, even to a screen that showed an older version.
+          // Someone else has it: tell a mini app screen that showed an older version who.
+          // A button press must match its card exactly: an old card is not redrawn.
           const takenByOther = takenBy !== null && takenBy !== input.memberId
-          if (!takenByOther && !matches(row, input.target)) return null
+          const tellWho = takenByOther && 'version' in input.target
+          if (!tellWho && !matches(row, input.target)) return null
           if (takenBy === null) {
             const at = instantToDate(input.at)
             await tx
@@ -340,6 +344,7 @@ export function createDbChoreRepository(databaseUrl: string): {
             postedClaimId: input.claimId,
             postedDueDate: input.dueDate,
             postedChatId: input.chatId,
+            postedThreadId: input.threadId,
             postedMessageId: null
           })
           .where(

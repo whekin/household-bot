@@ -1309,6 +1309,8 @@ export const householdChores = pgTable(
     postedClaimId: text('posted_claim_id'),
     postedDueDate: date('posted_due_date'),
     postedChatId: text('posted_chat_id'),
+    // The topic the card went to: its nudges answer it there.
+    postedThreadId: text('posted_thread_id'),
     postedMessageId: text('posted_message_id'),
     // When the card went up: a late card is not asked about the moment it appears.
     postedAt: timestamp('posted_at', { withTimezone: true }),

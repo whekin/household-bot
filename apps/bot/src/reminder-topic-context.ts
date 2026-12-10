@@ -76,27 +76,25 @@ export async function resolveReminderTopicActorContext(input: {
     return null
   }
 
-  // A button press is on a message the bot wrote, so any of the household's topics will
-  // do: a card keeps working after its topic changes role (the reminders topic became
-  // the chores topic while this month's cards were still in it).
-  if (topicBinding) {
-    if (topicBinding.householdId !== householdId) {
-      return null
-    }
-  } else if (telegramThreadId) {
+  // A button press is on a message the bot wrote in the household's chat, so any of its
+  // threads will do: a card keeps working after its topic changed role or was unbound
+  // (the reminders topic became the chores topic, the notifications topic went away).
+  if (topicBinding && topicBinding.householdId !== householdId) {
     return null
   }
 
   const service = input.financeServiceForHousehold(householdId)
-  const [locale, member] = await Promise.all([
+  const [locale, member, membership] = await Promise.all([
     resolveReplyLocale({
       ctx: input.ctx,
       repository: input.householdConfigurationRepository,
       householdId
     }),
-    service.getMemberByTelegramUserId(actorTelegramUserId)
+    service.getMemberByTelegramUserId(actorTelegramUserId),
+    input.householdConfigurationRepository.getHouseholdMember(householdId, actorTelegramUserId)
   ])
-  if (!member) {
+  // A former flatmate still in the group keeps a member row, and maybe an admin flag.
+  if (!member || membership?.status !== 'active') {
     return null
   }
 

@@ -144,6 +144,7 @@ function createPromptRepository(): TelegramPendingActionRepository & {
 
 function createHouseholdRepository(topicRole: 'payments' = 'payments') {
   return {
+    getHouseholdMember: async () => ({ status: 'active' }) as never,
     getTelegramHouseholdChat: async () => ({
       householdId: 'household-1',
       householdName: 'Kojori House',
@@ -355,6 +356,7 @@ function setupBot(
   const calls: Array<{ method: string; payload: unknown }> = []
   const promptRepository = createPromptRepository()
   const financeService = createFinanceService()
+  const repository = createHouseholdRepository(options.topicRole)
 
   bot.botInfo = {
     id: 999000,
@@ -381,7 +383,7 @@ function setupBot(
 
   registerReminderTopicUtilities({
     bot,
-    householdConfigurationRepository: createHouseholdRepository(options.topicRole) as never,
+    householdConfigurationRepository: repository as never,
     promptRepository,
     financeServiceForHousehold: () => financeService,
     ...(options.paymentInstructionStatuses
@@ -399,6 +401,7 @@ function setupBot(
   })
 
   return {
+    repository,
     bot,
     calls,
     promptRepository,
@@ -688,6 +691,24 @@ describe('registerReminderTopicUtilities', () => {
         show_alert: true
       }
     })
+  })
+
+  test('someone who moved out while entering bills cannot save them', async () => {
+    const { bot, financeService, promptRepository, repository } = setupBot()
+
+    await bot.handleUpdate(reminderCallbackUpdate(REMINDER_UTILITY_TEMPLATE_CALLBACK) as never)
+    await bot.handleUpdate(reminderMessageUpdate('Electricity: 22\nWater: 0') as never)
+    const proposalId = (promptRepository.current()?.payload as { proposalId?: string } | null)
+      ?.proposalId
+    ;(repository as { getHouseholdMember: unknown }).getHouseholdMember = async () => ({
+      status: 'left'
+    })
+
+    await bot.handleUpdate(
+      reminderCallbackUpdate(`reminder_util:confirm:${proposalId ?? 'missing'}`) as never
+    )
+
+    expect(financeService.addedUtilityBills).toEqual([])
   })
 
   test('consumes a confirmation proposal before side effects so duplicate callbacks cannot double-save', async () => {

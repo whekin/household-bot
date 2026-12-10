@@ -65,7 +65,7 @@ kittens left, and its machinery is removed.
 
 - Every background tick, for each household between 10:00 and 21:00 local time:
   each chore due today or earlier that was not posted for its current due date is posted
-  to the `reminders` topic (the main chat when none is bound).
+  to the `chores` topic (the main chat when none is bound).
 - The post date is claimed before sending. A send Telegram rejects releases the claim
   for the next tick; an ambiguous failure keeps it. A missed reminder beats a double one.
 - An overdue chore is not posted again. It stays overdue in the mini app.

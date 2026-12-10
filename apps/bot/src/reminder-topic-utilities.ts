@@ -586,6 +586,17 @@ export function registerReminderTopicUtilities(options: {
       return
     }
 
+    // Membership is checked again here: someone who moved out since starting the entry
+    // no longer changes the household's bills.
+    const membership = await options.householdConfigurationRepository.getHouseholdMember(
+      payload.householdId!,
+      actorTelegramUserId
+    )
+    if (membership?.status !== 'active') {
+      await ctx.answerCallbackQuery({ text: copy.unavailable, show_alert: true })
+      return
+    }
+
     const financeService = options.financeServiceForHousehold(payload.householdId!)
     await financeService.addUtilityBills(
       payload.entries.map((entry) => ({

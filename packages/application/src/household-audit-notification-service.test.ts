@@ -719,7 +719,7 @@ describe('createHouseholdAuditNotificationService', () => {
     const repository = new AuditNotificationRepositoryStub()
     repository.settings = {
       ...repository.settings,
-      purchaseEvents: false
+      paymentEvents: false
     }
     let sendCount = 0
     const service = createHouseholdAuditNotificationService({
@@ -733,9 +733,9 @@ describe('createHouseholdAuditNotificationService', () => {
     const event = await service.recordEvent({
       householdId: 'household-1',
       actorDisplayName: 'Alex',
-      eventType: 'purchase.deleted',
-      category: 'purchase_events',
-      summaryText: 'Alex deleted purchase: groceries'
+      eventType: 'payment.deleted',
+      category: 'payment_events',
+      summaryText: 'Alex deleted payment: rent'
     })
 
     expect(repository.events.get(event!.id)).toMatchObject({
@@ -743,6 +743,64 @@ describe('createHouseholdAuditNotificationService', () => {
       deliveryError: 'category_disabled'
     })
     expect(sendCount).toBe(0)
+  })
+
+  test('the payments switch does not hide a purchase the assistant changed', async () => {
+    const repository = new AuditNotificationRepositoryStub()
+    repository.settings = { ...repository.settings, paymentEvents: false }
+    const sent: (string | null)[] = []
+    const service = createHouseholdAuditNotificationService({
+      repository,
+      householdConfigurationRepository: householdRepository({ purchaseThreadId: '502' }),
+      sendTopicMessage: async (message) => {
+        sent.push(message.threadId)
+      }
+    })
+
+    await service.recordEvent({
+      householdId: 'household-1',
+      actorMemberId: 'admin',
+      actorDisplayName: 'Admin',
+      eventType: 'agent.delete_purchase',
+      category: 'purchase_events',
+      summaryText: 'Admin deleted a purchase'
+    })
+
+    expect(sent).toEqual(['502'])
+  })
+
+  test('the old plan switch, hidden now, no longer silences a payment note', async () => {
+    const repository = new AuditNotificationRepositoryStub()
+    repository.settings = { ...repository.settings, planEvents: false, purchaseEvents: false }
+    let sendCount = 0
+    const service = createHouseholdAuditNotificationService({
+      repository,
+      householdConfigurationRepository: householdRepository({ paymentsThreadId: '501' }),
+      sendTopicMessage: async () => {
+        sendCount += 1
+      }
+    })
+
+    await service.recordEvent({
+      householdId: 'household-1',
+      actorMemberId: 'admin',
+      actorDisplayName: 'Admin',
+      eventType: 'utility_plan.resolved',
+      category: 'plan_events',
+      summaryText: 'Admin marked utilities paid',
+      metadata: { memberId: 'dima', allMembers: false }
+    })
+    await service.recordEvent({
+      householdId: 'household-1',
+      actorMemberId: 'admin',
+      actorDisplayName: 'Admin',
+      eventType: 'utility_vendor_payment.recorded',
+      category: 'plan_events',
+      summaryText: 'Admin recorded a gas payment for Dima',
+      metadata: { payerMemberId: 'dima' }
+    })
+
+    expect(sendCount).toBe(2)
   })
 
   test('keeps the audit event when Telegram delivery fails', async () => {

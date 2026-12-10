@@ -4,7 +4,7 @@ import { GrammyError } from 'grammy'
 
 /**
  * Gives topics the names a role change left pending: the reminders topic became the
- * chores topic, and the payments topic took a clearer name. Runs at start, once per
+ * chores topic. Runs at start, once per
  * pending name. A rename Telegram refuses (the bot may not manage topics) is dropped
  * and the topic keeps its name; anything else is tried again on the next start.
  */
@@ -18,10 +18,12 @@ export async function renamePendingTopics(options: {
 }): Promise<void> {
   const pending = await options.repository.listPendingTopicRenames()
   for (const topic of pending) {
+    // Settled only on the binding this rename was for: same thread, same pending name.
     const context = {
       householdId: topic.householdId,
       role: topic.role,
-      telegramThreadId: topic.telegramThreadId
+      telegramThreadId: topic.telegramThreadId,
+      pendingName: topic.pendingName
     }
     try {
       await options.renameTopic({

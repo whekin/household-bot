@@ -75,7 +75,15 @@ function runDemo(command: ChoreCommand, me: string): ChoresResponse {
     }
     chores = command.id
       ? chores.map((chore) =>
-          chore.id === command.id ? { ...chore, ...values, version: chore.version + 1 } : chore
+          chore.id === command.id
+            ? {
+                ...chore,
+                ...values,
+                version: chore.version + 1,
+                // A new due date is a new time: nobody has it yet, as on the server.
+                ...(values.dueDate !== chore.dueDate ? { takenByName: null, takenByMe: false } : {})
+              }
+            : chore
         )
       : [
           ...chores,

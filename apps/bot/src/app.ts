@@ -253,11 +253,12 @@ export async function createBotRuntimeApp(): Promise<BotRuntimeApp> {
                 ...(input.replyMarkup ? { reply_markup: input.replyMarkup } : {}),
                 link_preview_options: { is_disabled: true },
                 ...(input.threadId ? { message_thread_id: Number(input.threadId) } : {}),
+                // A nudge only makes sense under its card: without it, nothing is sent.
                 ...(input.replyToMessageId
                   ? {
                       reply_parameters: {
                         message_id: Number(input.replyToMessageId),
-                        allow_sending_without_reply: true
+                        allow_sending_without_reply: false
                       }
                     }
                   : {})

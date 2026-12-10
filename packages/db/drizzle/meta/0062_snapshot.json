@@ -1,5 +1,5 @@
 {
-  "id": "9737b8ae-6ac2-405a-9eff-68d0dab5f8f9",
+  "id": "cb351571-c698-43ad-b9f6-988ec36c80a0",
   "prevId": "e3685ffe-9489-4510-85da-6b8fe9cff2c5",
   "version": "7",
   "dialect": "postgresql",
@@ -1225,6 +1225,12 @@
         },
         "posted_chat_id": {
           "name": "posted_chat_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "posted_thread_id": {
+          "name": "posted_thread_id",
           "type": "text",
           "primaryKey": false,
           "notNull": false

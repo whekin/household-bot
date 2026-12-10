@@ -401,6 +401,75 @@ describe('chores', () => {
     ])
   })
 
+  test('a take while the card is being sent is drawn once the card is stored', async () => {
+    let takeDuringSend = async () => {}
+    const f = setup({
+      at: '2026-12-08T08:00:00Z',
+      send: async () => {
+        await takeDuringSend()
+        return { messageId: '101' }
+      }
+    })
+    takeDuringSend = async () => {
+      await f.runtime.app.take({ householdId: HOUSE, id: SPONGE, memberId: 'm-2', version: 3 })
+    }
+    await f.runtime.tick()
+
+    expect(f.edits.at(-1)?.text).toContain('Взято: Стас')
+  })
+
+  test('taken in the group and given back in the app during the send: the card is open', async () => {
+    let duringSend = async (_messageId: string, _data: string) => {}
+    const f = setup({
+      at: '2026-12-08T08:00:00Z',
+      send: async (input) => {
+        await duringSend('101', buttonData(input, 'take'))
+        return { messageId: '101' }
+      }
+    })
+    const { bot } = botFor(f.runtime)
+    duringSend = async (_messageId, take) => {
+      await bot.handleUpdate(doneUpdate(take) as never)
+      await f.runtime.app.release({
+        householdId: HOUSE,
+        id: SPONGE,
+        memberId: 'm-2',
+        version: f.chores.get(SPONGE)!.version
+      })
+    }
+    await f.runtime.tick()
+
+    expect(f.chores.get(SPONGE)?.taken).toBeNull()
+    expect(f.edits.at(-1)?.replyMarkup?.inline_keyboard[0]?.[0]).toMatchObject({ text: 'Беру' })
+  })
+
+  test('an old card cannot be redrawn by its «Беру» once the chore is taken anew', async () => {
+    const { runtime, chores, sent, edits } = setup({ at: '2026-12-08T08:00:00Z' })
+    await runtime.tick()
+    const { bot } = botFor(runtime)
+    await runtime.app.take({ householdId: HOUSE, id: SPONGE, memberId: 'm-2', version: 3 })
+    const editsBefore = edits.length
+
+    // A take from a card whose claim no longer stands (here: a made-up old claim).
+    await bot.handleUpdate(doneUpdate(`chore:take:${SPONGE}:0123456789abcdef`, 10003, 55) as never)
+
+    expect(chores.get(SPONGE)?.taken?.memberId).toBe('m-2')
+    expect(edits.slice(editsBefore).filter((edit) => edit.messageId === '55')).toEqual([])
+    expect(sent).toHaveLength(1)
+  })
+
+  test('a chore taken before its card went up is posted as taken', async () => {
+    const taken = {
+      ...sponge,
+      taken: { memberId: 'm-2', name: 'Стас', at: '2026-12-08T07:00:00Z' }
+    }
+    const { runtime, sent } = setup({ at: '2026-12-08T08:00:00Z', chores: [taken] })
+    await runtime.tick()
+
+    expect(sent[0]?.text).toContain('Взято: Стас')
+    expect(buttonData(sent[0]!, 'back')).not.toBe('')
+  })
+
   test('a card that went up late is not asked about at once', async () => {
     const clock = { at: '2026-12-08T08:00:00Z' }
     const weekLate = { ...sponge, dueDate: '2026-12-01' }

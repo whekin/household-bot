@@ -38,7 +38,13 @@ integration('a chore is posted once per due date and done once per press', async
     expect((await repository.listUnposted(householdId, '2026-12-08')).map((c) => c.id)).toEqual([
       sponge
     ])
-    const post = { id: sponge, dueDate: '2026-12-08', chatId: '-100', claimId: crypto.randomUUID() }
+    const post = {
+      id: sponge,
+      dueDate: '2026-12-08',
+      chatId: '-100',
+      threadId: '7',
+      claimId: crypto.randomUUID()
+    }
     expect(await repository.claimPost(post)).toBe(true)
     expect(await repository.claimPost({ ...post, claimId: crypto.randomUUID() })).toBe(false)
     await repository.releasePost(post)
@@ -67,7 +73,7 @@ integration('a chore is posted once per due date and done once per press', async
       chore: {
         lastDoneByName: 'Стас',
         lastDoneAt: '2026-12-08T09:00:00.000Z',
-        posted: { dueDate: '2026-12-08', chatId: '-100', messageId: '42' }
+        posted: { dueDate: '2026-12-08', chatId: '-100', threadId: '7', messageId: '42' }
       }
     })
     const [after] = (await repository.list(householdId)).filter((c) => c.id === sponge)
@@ -85,6 +91,7 @@ integration('a chore is posted once per due date and done once per press', async
       id: sponge,
       dueDate: '2026-12-22',
       chatId: '-100',
+      threadId: '7',
       claimId: crypto.randomUUID()
     }
     expect(await repository.claimPost(early)).toBe(true)
@@ -100,7 +107,13 @@ integration('a chore is posted once per due date and done once per press', async
     expect(await repository.setPostedMessage({ ...early, messageId: '50' })).toBe(false)
 
     // Moving the due date retires the message posted for the old one.
-    const move = { id: sponge, dueDate: '2027-01-05', chatId: '-100', claimId: crypto.randomUUID() }
+    const move = {
+      id: sponge,
+      dueDate: '2027-01-05',
+      chatId: '-100',
+      threadId: '7',
+      claimId: crypto.randomUUID()
+    }
     expect(await repository.claimPost(move)).toBe(true)
     expect(await repository.setPostedMessage({ ...move, messageId: '43' })).toBe(true)
     const renamed = await repository.update(householdId, sponge, 2, {
@@ -238,9 +251,15 @@ integration('a nudge is claimed once, and only while the card stands', async () 
     )
     const claimId = crypto.randomUUID()
     // No message yet: nothing to answer.
-    expect(await repository.claimPost({ id, dueDate: '2026-12-08', chatId: '-100', claimId })).toBe(
-      true
-    )
+    expect(
+      await repository.claimPost({
+        id,
+        dueDate: '2026-12-08',
+        chatId: '-100',
+        threadId: '7',
+        claimId
+      })
+    ).toBe(true)
     expect(await repository.claimNudge({ id, claimId, kind: 'open' })).toBe(false)
     expect(await repository.setPostedMessage({ id, claimId, messageId: '7' })).toBe(true)
 

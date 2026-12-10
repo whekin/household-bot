@@ -204,10 +204,12 @@ export function createChoreRuntime(options: {
     const claimed = await repository.claimPost({
       ...claim,
       dueDate: chore.dueDate,
-      chatId: target.telegramChatId
+      chatId: target.telegramChatId,
+      threadId: target.threadId
     })
     if (!claimed) return
     const message = choreCardMessage(chore, claim.claimId, locale, timezone)
+    const shownVersion = chore.version
     try {
       const sent = await transport.send({
         chatId: target.telegramChatId,
@@ -216,6 +218,7 @@ export function createChoreRuntime(options: {
       })
       const stored = await repository.setPostedMessage({ ...claim, messageId: sent.messageId })
       if (!stored) await withdraw(claim.claimId, target.telegramChatId, sent.messageId)
+      else await catchUp(chore.id, shownVersion, target.householdId, locale, timezone)
     } catch (error) {
       // Telegram answered no, so nothing was posted. Anything else may have posted it.
       if (error instanceof GrammyError) {
@@ -237,7 +240,7 @@ export function createChoreRuntime(options: {
       await transport.remove({ chatId, messageId })
     } catch {
       // Past Telegram's window for deleting: at least the button must go.
-      await retire({ dueDate: '', chatId, messageId, claimId: null, at: null })
+      await retire({ dueDate: '', chatId, messageId, threadId: null, claimId: null, at: null })
     }
   }
 
@@ -366,9 +369,10 @@ export function createChoreRuntime(options: {
           }
     if (!(await repository.claimNudge(claim))) return
     try {
+      // Under the card, in the topic it went to, even if the chores topic moved since.
       await transport.send({
         chatId: posted.chatId,
-        threadId: target.threadId,
+        threadId: posted.threadId,
         text,
         replyToMessageId: posted.messageId
       })
@@ -376,6 +380,25 @@ export function createChoreRuntime(options: {
       // Claimed first: a lost nudge beats a doubled one.
       logger?.warn({ event: 'chore.nudge_failed', choreId: chore.id, kind, error }, 'Nudge failed')
     }
+  }
+
+  /**
+   * A take or give-back that landed while the card was being sent found no message to
+   * redraw: draw the card again from the row once it is stored, if the row changed.
+   */
+  async function catchUp(
+    id: string,
+    shownVersion: number,
+    householdId: string,
+    locale: BotLocale,
+    timezone: string
+  ) {
+    await serial(id, async () => {
+      const now = (await repository.list(householdId)).find((entry) => entry.id === id)
+      if (!now?.posted?.messageId) return
+      if (now.version === shownVersion) return
+      await redraw(now, locale, timezone)
+    })
   }
 
   async function localeOfChat(chatId: string): Promise<BotLocale> {
@@ -499,8 +522,15 @@ export function createChoreRuntime(options: {
           const today = local.toPlainDate().toString()
           // The chores topic, or the main chat without one.
           const threadId = await topicThreadFor(households, target.householdId, 'chores')
-          for (const chore of due)
+          for (const listed of due) {
+            // From the row as it is now, so a take that landed since the list is drawn.
+            // Not in the chore's queue: a slow send must not hold its buttons up.
+            const chore = (await repository.list(target.householdId)).find(
+              (entry) => entry.id === listed.id
+            )
+            if (!chore || chore.posted || chore.dueDate > today) continue
             await post({ ...target, threadId }, chore, target.locale, target.timezone)
+          }
           for (const chore of await repository.list(target.householdId)) {
             if (!chore.posted?.messageId) continue
             await serial(chore.id, () =>
@@ -564,7 +594,13 @@ export function createChoreRuntime(options: {
             await redraw(
               {
                 ...result.chore,
-                posted: { dueDate: result.chore.dueDate, ...pressed, claimId: claimId!, at: null }
+                posted: {
+                  dueDate: result.chore.dueDate,
+                  ...pressed,
+                  threadId: null,
+                  claimId: claimId!,
+                  at: null
+                }
               },
               chat.defaultLocale,
               timezone
@@ -597,7 +633,13 @@ export function createChoreRuntime(options: {
           await settle(
             {
               ...done.chore,
-              posted: { dueDate: done.chore.dueDate, ...pressed, claimId: claimId!, at: null }
+              posted: {
+                dueDate: done.chore.dueDate,
+                ...pressed,
+                threadId: null,
+                claimId: claimId!,
+                at: null
+              }
             },
             done.nextDueDate,
             chat.defaultLocale
@@ -661,7 +703,8 @@ export function createChoreRuntime(options: {
             if (!session) {
               return miniAppJsonResponse({ error: 'Invalid Telegram init data' }, 401, origin)
             }
-            if (!session.authorized || !session.member) {
+            // Someone who moved out or is away keeps a member row, not a say in the chores.
+            if (!session.authorized || !session.member || session.member.status !== 'active') {
               return miniAppJsonResponse({ error: 'Access limited to active members' }, 403, origin)
             }
             const { householdId, id: memberId } = session.member

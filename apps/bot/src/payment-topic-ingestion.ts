@@ -519,22 +519,24 @@ async function safeEditPaymentCallbackMessage(
   text: string,
   options?: Parameters<Context['editMessageText']>[1],
   logger?: Logger
-): Promise<void> {
+): Promise<boolean> {
   if (!ctx.msg) {
-    return
+    return false
   }
 
   try {
     await ctx.editMessageText(text, { parse_mode: 'HTML', ...options })
+    return true
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     if (/message is not modified/i.test(message)) {
-      return
+      return true
     }
     logger?.warn(
       { event: 'payment_topic.callback_edit_failed', error },
       'Failed to edit payment topic callback message'
     )
+    return false
   }
 }
 
@@ -1233,7 +1235,7 @@ export function registerPaymentTopicCallbacks(
         ? formatMultiRecordedText(locale, payload, handledMemberIds, alreadyPaidMemberIds)
         : formatMultiPartialRecordedText(locale, payload, handledMemberIds, alreadyPaidMemberIds)
 
-      await safeEditPaymentCallbackMessage(
+      const proposalUpdated = await safeEditPaymentCallbackMessage(
         ctx,
         recordedText,
         {
@@ -1261,9 +1263,9 @@ export function registerPaymentTopicCallbacks(
           category: 'payment_events',
           summaryText: `${actorDisplayName} recorded ${payload.kind} payments for ${recordedNames}`,
           metadata: {
-            // Confirmed in the group, the proposal already says it there; from a private
-            // chat nobody else has seen it.
-            shownInChat: ctx.chat?.type !== 'private',
+            // Confirmed in the group, the updated proposal already says it there; from a
+            // private chat, or when the update failed, nobody else has seen it.
+            shownInChat: ctx.chat?.type !== 'private' && proposalUpdated,
             proposalId: payload.proposalId,
             kind: payload.kind,
             period: payload.period,
@@ -1524,7 +1526,7 @@ export function registerPaymentTopicCallbacks(
       }
 
       const recordedText = formatRecordedPaymentText(locale, payload, result.amount)
-      await safeEditPaymentCallbackMessage(
+      const proposalUpdated = await safeEditPaymentCallbackMessage(
         ctx,
         recordedText,
         {
@@ -1552,9 +1554,9 @@ export function registerPaymentTopicCallbacks(
           category: 'payment_events',
           summaryText: `${memberDisplayName} recorded ${result.kind} payment: ${result.amount.toMajorString()} ${result.amount.currency}`,
           metadata: {
-            // Confirmed in the group, the proposal already says it there; from a private
-            // chat nobody else has seen it.
-            shownInChat: ctx.chat?.type !== 'private',
+            // Confirmed in the group, the updated proposal already says it there; from a
+            // private chat, or when the update failed, nobody else has seen it.
+            shownInChat: ctx.chat?.type !== 'private' && proposalUpdated,
             memberId: payload.memberId,
             memberDisplayName,
             kind: result.kind,

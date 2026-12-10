@@ -4,6 +4,8 @@ import type { ChoreInput, Instant } from '@household/domain'
 export interface ChorePostedMessage {
   dueDate: string
   chatId: string
+  /** The topic it went to; null for the main chat. */
+  threadId: string | null
   messageId: string | null
   /** The post's own ID, carried by its buttons. */
   claimId: string | null
@@ -133,6 +135,7 @@ export interface ChoreRepository {
     id: string
     dueDate: string
     chatId: string
+    threadId: string | null
     claimId: string
   }): Promise<boolean>
   /** False when this claim no longer stands: done, moved, deleted or claimed anew. */

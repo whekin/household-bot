@@ -88,7 +88,8 @@ export function memoryChoreRepository(
       const chore = own(input.householdId, input.id)
       if (!chore || chore.dueDate > input.today) return null
       const takenByOther = chore.taken !== null && chore.taken.memberId !== input.memberId
-      if (!takenByOther && !matches(chore, input.target)) return null
+      const tellWho = takenByOther && 'version' in input.target
+      if (!tellWho && !matches(chore, input.target)) return null
       if (!chore.taken) {
         chore.taken = {
           memberId: input.memberId,
@@ -153,6 +154,7 @@ export function memoryChoreRepository(
       chore.posted = {
         dueDate: input.dueDate,
         chatId: input.chatId,
+        threadId: input.threadId,
         messageId: null,
         claimId: input.claimId,
         at: null

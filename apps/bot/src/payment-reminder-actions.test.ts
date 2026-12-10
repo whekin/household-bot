@@ -219,7 +219,7 @@ function utilityPaymentDashboard(): FinanceDashboard {
 }
 
 function createHouseholdRepository(
-  options: { reminderThreadId?: string; paymentsThreadId?: string } = {}
+  options: { reminderThreadId?: string; paymentsThreadId?: string; formerMember?: boolean } = {}
 ) {
   const reminderThreadId = options.reminderThreadId ?? '555'
   const paymentsThreadId = options.paymentsThreadId ?? '777'
@@ -258,7 +258,8 @@ function createHouseholdRepository(
               topicName: 'Payments'
             }
           : null,
-    getHouseholdMember: async () => null,
+    getHouseholdMember: async () =>
+      options.formerMember ? ({ status: 'left' } as never) : ({ status: 'active' } as never),
     listHouseholdMembersByTelegramUserId: async () => []
   }
 }
@@ -340,6 +341,7 @@ function setupBot(
   options: {
     reminderThreadId?: string
     paymentsThreadId?: string
+    formerMember?: boolean
     dashboard?: FinanceDashboard
     failAudit?: boolean
     overdueDigests?: Parameters<typeof registerPaymentReminderActions>[0]['overdueDigests']
@@ -531,6 +533,23 @@ describe('registerPaymentReminderActions', () => {
     expect(JSON.stringify(editCall?.payload)).toContain('Reply to this message')
   })
 
+  test('someone who moved out cannot press the buttons, admin or not', async () => {
+    const { bot, calls, financeService } = setupBot({ formerMember: true })
+
+    await bot.handleUpdate(rentReminderCallbackUpdate('pr:p:rent:2026-05') as never)
+
+    expect(financeService.closeInputs).toEqual([])
+    expect(calls[0]).toMatchObject({ method: 'answerCallbackQuery' })
+  })
+
+  test('a card in a topic that is no longer bound still works', async () => {
+    const { bot, financeService } = setupBot()
+
+    await bot.handleUpdate(rentReminderCallbackUpdate('pr:p:rent:2026-05', 999) as never)
+
+    expect(financeService.closeInputs).toHaveLength(1)
+  })
+
   test('treats duplicate paid clicks as already paid without a duplicate audit event', async () => {
     const { bot, calls, auditEvents } = setupBot()
 
@@ -547,24 +566,6 @@ describe('registerPaymentReminderActions', () => {
       }
     })
     expect(auditEvents).toEqual([])
-  })
-
-  test('rejects payment buttons outside configured reminder and payments topics', async () => {
-    const { bot, calls, financeService } = setupBot()
-
-    await bot.handleUpdate(rentReminderCallbackUpdate('pr:p:rent:2026-05', 999) as never)
-
-    expect(financeService.closeInputs).toEqual([])
-    expect(calls).toEqual([
-      {
-        method: 'answerCallbackQuery',
-        payload: {
-          callback_query_id: 'callback-pr:p:rent:2026-05-999',
-          text: 'This reminder is no longer available',
-          show_alert: true
-        }
-      }
-    ])
   })
 
   test('tells the member when marking the payment fails instead of leaving the button spinning', async () => {

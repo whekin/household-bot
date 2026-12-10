@@ -571,7 +571,9 @@ export function createDbHouseholdConfigurationRepository(databaseUrl: string): {
         .where(
           and(
             eq(schema.householdTopicBindings.householdId, input.householdId),
-            eq(schema.householdTopicBindings.role, input.role)
+            eq(schema.householdTopicBindings.role, input.role),
+            eq(schema.householdTopicBindings.telegramThreadId, input.telegramThreadId),
+            eq(schema.householdTopicBindings.pendingName, input.pendingName)
           )
         )
     },

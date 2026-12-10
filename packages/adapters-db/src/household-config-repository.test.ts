@@ -70,14 +70,26 @@ describe('createDbHouseholdConfigurationRepository', () => {
         ])
       )
 
+      // A rename for a thread that is no longer bound leaves the binding alone.
       await repositoryClient.repository.settleTopicRename({
         householdId,
         role: 'chores',
+        telegramThreadId: '9999',
+        pendingName: 'Новое имя',
+        renamedTo: 'Чужое'
+      })
+      await repositoryClient.repository.settleTopicRename({
+        householdId,
+        role: 'chores',
+        telegramThreadId: '8001',
+        pendingName: 'Новое имя',
         renamedTo: 'Новое имя'
       })
       await repositoryClient.repository.settleTopicRename({
         householdId,
         role: 'payments',
+        telegramThreadId: '8002',
+        pendingName: 'Новое имя',
         renamedTo: null
       })
       expect(
