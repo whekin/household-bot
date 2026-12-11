@@ -70,3 +70,22 @@ export {
 export type { PaymentFundingContext } from './payment-funding-revision'
 export { CHIP_IN_FRACTIONS, chipInAskIsLower, chipInCapMinor, chipInShares } from './chip-in'
 export type { ChipInAsk, ChipInChoice } from './chip-in'
+export {
+  changeOwnPurchasePosition,
+  percentOfMinor,
+  purchaseReviewFingerprint,
+  purchaseReviewGate,
+  purchaseReviewState,
+  purchaseSplitShares,
+  signOffIsCurrent
+} from './purchase-review'
+export type {
+  PurchasePosition,
+  PurchaseReviewGate,
+  PurchaseReviewGateInput,
+  PurchaseReviewRecord,
+  PurchaseReviewSignOff,
+  PurchaseReviewState,
+  PurchaseReviewStatus,
+  PurchaseSplitState
+} from './purchase-review'

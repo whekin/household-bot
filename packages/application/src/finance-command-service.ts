@@ -2659,6 +2659,47 @@ async function invalidateCurrentUtilityBillingPlan(
   await invalidateUtilityBillingPlanForCycle(repository, cycle.id)
 }
 
+/**
+ * Drops the plans a purchase change can move: the plan of the purchase's own bill
+ * while that bill is still open, and the open bill's plan when the purchase is in it
+ * or in an earlier bill (that one reaches it through the balance carried in). A
+ * purchase waiting for a later bill moves no balance yet, so the open plan stays.
+ * Closed bills are never touched.
+ */
+async function invalidateUtilityBillingPlansForPurchaseBills(
+  dependencies: FinanceCommandServiceDependencies,
+  purchases: readonly Pick<
+    FinanceParsedPurchaseRecord,
+    'billingPeriod' | 'billingPeriodOverride' | 'recordedAt'
+  >[]
+): Promise<void> {
+  const { repository } = dependencies
+  const open = await getDefaultOpenCycle(dependencies)
+  if (!open) {
+    return
+  }
+
+  const settings = await dependencies.householdConfigurationRepository.getHouseholdBillingSettings(
+    dependencies.householdId
+  )
+  const periods = new Set(
+    purchases.map(
+      (purchase) => purchase.billingPeriodOverride ?? assignedBillingPeriod(purchase, settings)
+    )
+  )
+  if (periods.size === 0 || [...periods].some((period) => period <= open.period)) {
+    await invalidateUtilityBillingPlanForCycle(repository, open.id)
+  }
+
+  for (const period of periods) {
+    if (period === open.period) continue
+    const own = await repository.getCycleByPeriod(period)
+    if (own && !own.closedAt) {
+      await invalidateUtilityBillingPlanForCycle(repository, own.id)
+    }
+  }
+}
+
 async function invalidateUtilityBillingPlanForCycle(
   repository: FinanceRepository,
   cycleId: string
@@ -6210,7 +6251,10 @@ export function createFinanceCommandService(
         return null
       }
 
-      await invalidateCurrentUtilityBillingPlan(dependencies)
+      await invalidateUtilityBillingPlansForPurchaseBills(
+        dependencies,
+        existingPurchase ? [existingPurchase, updated] : [updated]
+      )
       const current = await getDefaultOpenCycle(dependencies)
       if (current) {
         const seen = new Set<string>()
@@ -6277,7 +6321,7 @@ export function createFinanceCommandService(
           : {})
       })
 
-      await invalidateCurrentUtilityBillingPlan(dependencies)
+      await invalidateUtilityBillingPlansForPurchaseBills(dependencies, [created])
 
       return {
         purchaseId: created.id,
@@ -6288,9 +6332,13 @@ export function createFinanceCommandService(
 
     async deletePurchase(purchaseId) {
       await prepareOpenPaymentContexts()
+      const purchase = await repository.getParsedPurchase(purchaseId)
       const deleted = await repository.deleteParsedPurchase(purchaseId)
       if (deleted) {
-        await invalidateCurrentUtilityBillingPlan(dependencies)
+        await invalidateUtilityBillingPlansForPurchaseBills(
+          dependencies,
+          purchase ? [purchase] : []
+        )
       }
 
       return deleted
@@ -6300,7 +6348,11 @@ export function createFinanceCommandService(
       await prepareOpenPaymentContexts()
       const result = await repository.setSavedPurchaseParticipation(input)
       if (result.status === 'updated') {
-        await invalidateCurrentUtilityBillingPlan(dependencies)
+        const purchase = await repository.getParsedPurchase(input.purchaseId)
+        await invalidateUtilityBillingPlansForPurchaseBills(
+          dependencies,
+          purchase ? [purchase] : []
+        )
       }
       return result
     },

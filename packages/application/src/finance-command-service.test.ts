@@ -8912,6 +8912,172 @@ test('a payment never funds a purchase that waits for a later bill', async () =>
   expect(allocations.map((allocation) => allocation.purchaseId)).toEqual(['in-this-bill'])
 })
 
+test('changing a purchase that waits for a later bill leaves the open plan alone', async () => {
+  const repository = new FinanceRepositoryStub()
+  repository.openCycleRecord = { id: 'cycle-2026-04', period: '2026-04', currency: 'GEL' }
+  repository.latestCycleRecord = repository.openCycleRecord
+  repository.cycles = [repository.openCycleRecord]
+  repository.utilityBillingPlans = [
+    {
+      cycleId: 'cycle-2026-04',
+      version: 1,
+      status: 'active',
+      dueDate: '2026-04-05',
+      currency: 'GEL',
+      maxCategoriesPerMemberApplied: 0,
+      updatedFromPlanId: null,
+      reason: null,
+      payload: { categories: [], purchaseIds: [], memberSummaries: [], fairShareByMember: [] }
+    }
+  ]
+  const purchase = (id: string, billingPeriod: string) => ({
+    id,
+    cycleId: 'cycle-2026-04',
+    cyclePeriod: '2026-04',
+    payerMemberId: 'alice',
+    amountMinor: 3000n,
+    currency: 'GEL' as const,
+    description: id,
+    occurredAt: instantFromIso('2026-04-10T11:00:00.000Z'),
+    recordedAt: instantFromIso('2026-04-10T11:00:00.000Z'),
+    billingPeriod,
+    billingPeriodOverride: null
+  })
+  repository.purchases = [purchase('waits-for-may', '2026-05'), purchase('in-this-bill', '2026-04')]
+  const service = createService(repository)
+
+  await service.deletePurchase('waits-for-may')
+  expect(repository.utilityBillingPlans.map((plan) => plan.status)).toEqual(['active'])
+
+  await service.deletePurchase('in-this-bill')
+  expect(repository.utilityBillingPlans.map((plan) => plan.status)).toEqual(['superseded'])
+})
+
+test('changing a purchase of an earlier unclosed bill redraws that bill and the open one', async () => {
+  const repository = new FinanceRepositoryStub()
+  const april = { id: 'cycle-2026-04', period: '2026-04', currency: 'GEL' as const }
+  repository.openCycleRecord = { id: 'cycle-2026-05', period: '2026-05', currency: 'GEL' }
+  repository.latestCycleRecord = repository.openCycleRecord
+  repository.cycles = [april, repository.openCycleRecord]
+  const plan = (cycleId: string, version: number) => ({
+    cycleId,
+    version,
+    status: 'active' as const,
+    dueDate: '2026-04-05',
+    currency: 'GEL' as const,
+    maxCategoriesPerMemberApplied: 0,
+    updatedFromPlanId: null,
+    reason: null,
+    payload: { categories: [], purchaseIds: [], memberSummaries: [], fairShareByMember: [] }
+  })
+  repository.utilityBillingPlans = [plan('cycle-2026-04', 1), plan('cycle-2026-05', 2)]
+  repository.purchases = [
+    {
+      id: 'april-purchase',
+      cycleId: 'cycle-2026-04',
+      cyclePeriod: '2026-04',
+      payerMemberId: 'alice',
+      amountMinor: 3000n,
+      currency: 'GEL' as const,
+      description: 'april',
+      occurredAt: instantFromIso('2026-03-10T11:00:00.000Z'),
+      recordedAt: instantFromIso('2026-03-10T11:00:00.000Z'),
+      billingPeriod: '2026-04',
+      billingPeriodOverride: null
+    }
+  ]
+
+  await createService(repository).deletePurchase('april-purchase')
+  expect(repository.utilityBillingPlans.map((plan) => plan.status)).toEqual([
+    'superseded',
+    'superseded'
+  ])
+})
+
+test('editing a purchase pulled into the open bill redraws the open plan', async () => {
+  const repository = new FinanceRepositoryStub()
+  repository.members = [
+    { id: 'alice', telegramUserId: '1', displayName: 'Alice', rentShareWeight: 1, isAdmin: true }
+  ]
+  repository.openCycleRecord = { id: 'cycle-2026-04', period: '2026-04', currency: 'GEL' }
+  repository.latestCycleRecord = repository.openCycleRecord
+  repository.cycles = [repository.openCycleRecord]
+  repository.utilityBillingPlans = [
+    {
+      cycleId: 'cycle-2026-04',
+      version: 1,
+      status: 'active',
+      dueDate: '2026-04-05',
+      currency: 'GEL',
+      maxCategoriesPerMemberApplied: 0,
+      updatedFromPlanId: null,
+      reason: null,
+      payload: { categories: [], purchaseIds: [], memberSummaries: [], fairShareByMember: [] }
+    }
+  ]
+  repository.purchases = [
+    {
+      id: 'pulled-in',
+      cycleId: 'cycle-2026-04',
+      cyclePeriod: '2026-04',
+      payerMemberId: 'alice',
+      amountMinor: 3000n,
+      currency: 'GEL' as const,
+      description: 'pulled in',
+      occurredAt: instantFromIso('2026-04-10T11:00:00.000Z'),
+      recordedAt: instantFromIso('2026-04-10T11:00:00.000Z'),
+      billingPeriod: '2026-05',
+      billingPeriodOverride: '2026-04'
+    }
+  ]
+
+  await createService(repository).updatePurchase('pulled-in', 'pulled in', '40.00', 'GEL')
+  expect(repository.utilityBillingPlans.map((plan) => plan.status)).toEqual(['superseded'])
+})
+
+test('with no open bill a purchase change touches no plan', async () => {
+  const repository = new FinanceRepositoryStub()
+  repository.openCycleRecord = null
+  repository.latestCycleRecord = {
+    id: 'cycle-2026-04',
+    period: '2026-04',
+    currency: 'GEL',
+    closedAt: instantFromIso('2026-05-01T00:00:00.000Z')
+  }
+  repository.cycles = [repository.latestCycleRecord]
+  repository.utilityBillingPlans = [
+    {
+      cycleId: 'cycle-2026-04',
+      version: 1,
+      status: 'active',
+      dueDate: '2026-04-05',
+      currency: 'GEL',
+      maxCategoriesPerMemberApplied: 0,
+      updatedFromPlanId: null,
+      reason: null,
+      payload: { categories: [], purchaseIds: [], memberSummaries: [], fairShareByMember: [] }
+    }
+  ]
+  repository.purchases = [
+    {
+      id: 'april-purchase',
+      cycleId: 'cycle-2026-04',
+      cyclePeriod: '2026-04',
+      payerMemberId: 'alice',
+      amountMinor: 3000n,
+      currency: 'GEL' as const,
+      description: 'april',
+      occurredAt: instantFromIso('2026-03-10T11:00:00.000Z'),
+      recordedAt: instantFromIso('2026-03-10T11:00:00.000Z'),
+      billingPeriod: '2026-04',
+      billingPeriodOverride: null
+    }
+  ]
+
+  await createService(repository).deletePurchase('april-purchase')
+  expect(repository.utilityBillingPlans.map((plan) => plan.status)).toEqual(['active'])
+})
+
 test('a transfer counted now is not netted away by a purchase that waits for a later bill', async () => {
   const repository = new FinanceRepositoryStub()
   seedPurchaseMutationFixture(repository)
