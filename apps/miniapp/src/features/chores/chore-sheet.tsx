@@ -48,6 +48,7 @@ export function ChoreSheet({
       : '3'
   )
   const [pickedDate, setPickedDate] = useState<string | null>(chore?.dueDate ?? null)
+  const [pickedDeadline, setPickedDeadline] = useState<string | null>(chore?.deadline ?? null)
 
   // Whole days only: "7.5" must not quietly become 7.
   const parsedOther = /^\d{1,3}$/.test(otherDays.trim()) ? Number(otherDays.trim()) : Number.NaN
@@ -57,7 +58,13 @@ export function ChoreSheet({
     (Number.isInteger(intervalDays) && intervalDays >= 1 && intervalDays <= 365)
   const dueDate =
     pickedDate ?? addDays(today, intervalDays === null || !intervalValid ? 1 : intervalDays)
-  const valid = title.trim().length > 0 && intervalValid && /^\d{4}-\d{2}-\d{2}$/.test(dueDate)
+  // Only a one-off chore has a last day, never before its first.
+  const deadline = intervalDays === null ? pickedDeadline : null
+  const valid =
+    title.trim().length > 0 &&
+    intervalValid &&
+    /^\d{4}-\d{2}-\d{2}$/.test(dueDate) &&
+    (deadline === null || deadline >= dueDate)
   const optionLabel: Record<ChoreInterval, string> = {
     once: copy.choreOptionOnce,
     week: copy.choreOptionWeek,
@@ -74,7 +81,8 @@ export function ChoreSheet({
         ...(chore ? { id: chore.id, version: chore.version } : {}),
         title,
         intervalDays,
-        dueDate
+        dueDate,
+        deadline
       },
       'save',
       copy.choreSaved
@@ -185,6 +193,25 @@ export function ChoreSheet({
             onChange={(event) => setPickedDate(event.target.value || null)}
           />
         </Field>
+
+        {intervalDays === null ? (
+          <Field label={copy.choreDeadline} hint={copy.choreDeadlineHint}>
+            <div className="flex items-center gap-2">
+              <Input
+                type="date"
+                value={pickedDeadline ?? ''}
+                min={dueDate}
+                aria-invalid={deadline !== null && deadline < dueDate}
+                onChange={(event) => setPickedDeadline(event.target.value || null)}
+              />
+              {pickedDeadline ? (
+                <Button variant="secondary" onClick={() => setPickedDeadline(null)}>
+                  {copy.choreDeadlineClear}
+                </Button>
+              ) : null}
+            </div>
+          </Field>
+        ) : null}
 
         {chore && chore.dueDate <= today ? (
           // What the group card offers, plus skipping, which only the app does.

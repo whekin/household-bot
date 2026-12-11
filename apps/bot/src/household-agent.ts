@@ -185,6 +185,7 @@ function toAgentTopicRole(role: string): WakeGateTopicRole {
     case 'purchase':
     case 'payments':
     case 'feedback':
+    case 'chores':
       return role
     default:
       return 'generic'

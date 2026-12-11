@@ -55,6 +55,7 @@ export {
   CHORE_INTERVAL_LIMIT,
   CHORE_TITLE_LIMIT,
   CHORES_PER_HOUSEHOLD,
+  CHORE_DEADLINE_LIMIT_DAYS,
   choreState,
   nextChoreDueDate,
   normalizeChore

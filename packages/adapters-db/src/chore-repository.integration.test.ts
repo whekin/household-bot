@@ -291,3 +291,60 @@ integration('a nudge is claimed once, and only while the card stands', async () 
     await client.close()
   }
 })
+
+integration('a one-off chore keeps its deadline; a new deadline asks again', async () => {
+  const client = createDbClient(databaseUrl!)
+  const { repository, close } = createDbChoreRepository(databaseUrl!)
+  const householdId = crypto.randomUUID()
+  const id = crypto.randomUUID()
+  try {
+    await client.db.insert(schema.households).values({ id: householdId, name: 'Deadline' })
+    const input = {
+      title: 'Купить корм',
+      intervalDays: null,
+      dueDate: '2026-12-11',
+      deadline: '2026-12-12'
+    }
+    await repository.create(householdId, id, input, 30)
+    expect((await repository.list(householdId))[0]).toMatchObject({ deadline: '2026-12-12' })
+
+    const claimId = crypto.randomUUID().replaceAll('-', '').slice(0, 16)
+    await repository.claimPost({
+      id,
+      dueDate: '2026-12-11',
+      chatId: '-100',
+      threadId: null,
+      claimId
+    })
+    await repository.setPostedMessage({ id, claimId, messageId: '9' })
+    expect(await repository.claimNudge({ id, claimId, kind: 'open' })).toBe(true)
+
+    // The same deadline keeps the nudge spent; a new one asks again on its own last day.
+    let version = (await repository.list(householdId))[0]!.version
+    await repository.update(householdId, id, version, { ...input, title: 'Купить корм коту' })
+    expect((await repository.list(householdId))[0]!.nudged.open).toBe(true)
+    version = (await repository.list(householdId))[0]!.version
+    const moved = await repository.update(householdId, id, version, {
+      ...input,
+      deadline: '2026-12-14'
+    })
+    expect(moved).toMatchObject({ retired: null, chore: { deadline: '2026-12-14' } })
+    expect((await repository.list(householdId))[0]).toMatchObject({
+      nudged: { open: false, taker: false },
+      posted: { messageId: '9' }
+    })
+
+    // Clearing it asks nothing new: a nudge already sent stays sent.
+    expect(await repository.claimNudge({ id, claimId, kind: 'open' })).toBe(true)
+    version = (await repository.list(householdId))[0]!.version
+    await repository.update(householdId, id, version, { ...input, deadline: null })
+    expect((await repository.list(householdId))[0]).toMatchObject({
+      deadline: null,
+      nudged: { open: true }
+    })
+  } finally {
+    await client.db.delete(schema.households).where(eq(schema.households.id, householdId))
+    await close()
+    await client.close()
+  }
+})

@@ -76,7 +76,7 @@ export interface AgentMessageRecord {
 export interface AgentToolContext {
   householdId: string
   locale: BotLocale
-  topicRole: 'payments' | 'purchase' | 'feedback' | 'generic'
+  topicRole: 'payments' | 'purchase' | 'feedback' | 'chores' | 'generic'
   senderMember: FinanceMemberRecord
   record: AgentMessageRecord
   ctx: Context
@@ -866,7 +866,8 @@ async function requestConfirmedAction(
   context: AgentToolContext,
   actionType: AgentActionType,
   summaryText: string,
-  params: Record<string, unknown>
+  params: Record<string, unknown>,
+  resultText?: string
 ): Promise<ToolSessionToolResult> {
   if (context.confirmationCardPosted) {
     return {
@@ -884,6 +885,7 @@ async function requestConfirmedAction(
     requesterTelegramUserId: context.record.senderTelegramUserId,
     locale: context.locale,
     summaryText,
+    ...(resultText ? { resultText } : {}),
     params
   }
 
@@ -1762,7 +1764,13 @@ export async function executeAgentTool(
       })
       return 'error' in proposal
         ? { result: proposal }
-        : requestConfirmedAction(context, proposal.actionType, proposal.summary, proposal.params)
+        : requestConfirmedAction(
+            context,
+            proposal.actionType,
+            proposal.summary,
+            proposal.params,
+            proposal.resultText
+          )
     }
     default:
       return { result: { error: 'unknown_tool' } }

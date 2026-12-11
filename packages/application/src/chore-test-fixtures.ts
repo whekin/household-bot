@@ -33,6 +33,7 @@ export function memoryChoreRepository(
         id,
         householdId,
         ...input,
+        deadline: input.deadline ?? null,
         version: 0,
         lastDoneAt: null,
         lastDoneByMemberId: null,
@@ -50,8 +51,12 @@ export function memoryChoreRepository(
       if (chore.version !== version) return 'stale'
       const moved = chore.dueDate !== input.dueDate
       const retired = moved ? chore.posted : null
+      const deadline = input.deadline ?? null
+      const newDeadline = deadline !== null && chore.deadline !== deadline
       Object.assign(chore, input, {
+        deadline,
         version: chore.version + 1,
+        ...(newDeadline ? { nudged: { open: false, taker: false } } : {}),
         ...(moved ? { posted: null, taken: null, nudged: { open: false, taker: false } } : {})
       })
       return { chore: structuredClone(chore), retired }

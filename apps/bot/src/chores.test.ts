@@ -18,6 +18,7 @@ const sponge: HouseholdChore = {
   title: 'Поменять <губку>',
   intervalDays: 14,
   dueDate: '2026-12-08',
+  deadline: null,
   version: 3,
   lastDoneAt: '2026-11-24T08:00:00Z',
   lastDoneByMemberId: 'm-1',
@@ -99,16 +100,26 @@ function setup(options: {
   beforeEdit?: () => Promise<void>
   /** A clock the test can move on; `at` is the start. */
   clock?: { at: string }
+  /** Runs right after a sent card is stored, before anything else touches the chore. */
+  afterStore?: (runtime: ReturnType<typeof createChoreRuntime>) => Promise<void>
 }) {
   const { repository, chores } = memoryChoreRepository(
     options.chores ?? [sponge],
     { 'm-1': 'Алиса', 'm-2': 'Стас' },
     () => options.clock?.at ?? options.at
   )
+  const store = repository.setPostedMessage.bind(repository)
+  repository.setPostedMessage = async (input) => {
+    const stored = await store(input)
+    if (stored && options.afterStore) await options.afterStore(runtime)
+    return stored
+  }
   const sent: Parameters<ChoreTransport['send']>[0][] = []
   const edits: Parameters<ChoreTransport['edit']>[0][] = []
   const cleared: Parameters<ChoreTransport['clearButtons']>[0][] = []
   const removed: Parameters<ChoreTransport['remove']>[0][] = []
+  const pinned: Parameters<ChoreTransport['pin']>[0][] = []
+  const unpinned: Parameters<ChoreTransport['unpin']>[0][] = []
   const runtime = createChoreRuntime({
     repository,
     households,
@@ -128,11 +139,17 @@ function setup(options: {
       },
       async remove(input) {
         removed.push(input)
+      },
+      async pin(input) {
+        pinned.push(input)
+      },
+      async unpin(input) {
+        unpinned.push(input)
       }
     },
     now: () => Temporal.Instant.from(options.clock?.at ?? options.at)
   })
-  return { runtime, chores, sent, edits, cleared, removed }
+  return { runtime, chores, sent, edits, cleared, removed, pinned, unpinned }
 }
 
 const DONE_DATA = new RegExp(`^chore:done:${SPONGE}:[0-9a-f]{16}$`)
@@ -215,6 +232,180 @@ describe('chores', () => {
         }
       }
     ])
+  })
+
+  test('a chore saved for today goes up at once, pinned, and is unpinned once done', async () => {
+    const { runtime, chores, sent, pinned, unpinned } = setup({
+      at: '2026-12-11T08:00:00Z',
+      chores: []
+    })
+    const saved = await runtime.app.save(HOUSE, {
+      title: 'Купить корм',
+      intervalDays: null,
+      dueDate: '2026-12-11',
+      deadline: '2026-12-12'
+    })
+    await runtime.idle()
+    await runtime.tick()
+
+    expect(sent).toEqual([
+      {
+        chatId: CHAT,
+        threadId: '7',
+        text: '🔔 Пора: <b>Купить корм</b> · до 12 декабря',
+        replyMarkup: expect.anything()
+      }
+    ])
+    expect(pinned).toEqual([{ chatId: CHAT, messageId: '101' }])
+
+    await runtime.app.done({
+      householdId: HOUSE,
+      id: saved.id,
+      version: chores.get(saved.id)!.version,
+      memberId: 'm-2'
+    })
+    expect(unpinned).toEqual([{ chatId: CHAT, messageId: '101' }])
+  })
+
+  test('a chore saved for later, or saved at night, waits for its round', async () => {
+    const later = setup({ at: '2026-12-11T08:00:00Z', chores: [] })
+    await later.runtime.app.save(HOUSE, { title: 'Губка', intervalDays: 14, dueDate: '2026-12-12' })
+    await later.runtime.idle()
+    expect(later.sent).toEqual([])
+
+    const night = setup({ at: '2026-12-11T19:00:00Z', chores: [] }) // 23:00 in Tbilisi
+    await night.runtime.app.save(HOUSE, { title: 'Губка', intervalDays: 14, dueDate: '2026-12-11' })
+    await night.runtime.idle()
+    expect(night.sent).toEqual([])
+  })
+
+  test('a new deadline redraws the card and is asked about on its last day', async () => {
+    const clock = { at: '2026-12-08T08:00:00Z' }
+    const once = { ...sponge, intervalDays: null, deadline: '2026-12-10' }
+    const { runtime, chores, sent, edits } = setup({ at: clock.at, clock, chores: [once] })
+    await runtime.tick()
+
+    await runtime.app.save(HOUSE, {
+      id: SPONGE,
+      version: chores.get(SPONGE)!.version,
+      title: once.title,
+      intervalDays: null,
+      dueDate: once.dueDate,
+      deadline: '2026-12-09'
+    })
+    expect(edits.at(-1)?.text).toContain('· до 9 декабря')
+
+    clock.at = '2026-12-09T08:00:00Z'
+    await runtime.tick()
+    await runtime.tick()
+    expect(sent.slice(1)).toEqual([
+      {
+        chatId: CHAT,
+        threadId: '7',
+        text: '🔔 Сегодня последний день: <b>Поменять &lt;губку&gt;</b>. Кто возьмётся?',
+        replyToMessageId: '101'
+      }
+    ])
+  })
+
+  test('a deadline already past is refused, but an unchanged one still saves', async () => {
+    const clock = { at: '2026-12-12T08:00:00Z' }
+    const once = { ...sponge, intervalDays: null, deadline: '2026-12-10' }
+    const { runtime, chores } = setup({ at: clock.at, clock, chores: [once] })
+    const edit = (deadline: string | null, title = once.title) =>
+      runtime.app.save(HOUSE, {
+        id: SPONGE,
+        version: chores.get(SPONGE)!.version,
+        title,
+        intervalDays: null,
+        dueDate: once.dueDate,
+        deadline
+      })
+
+    await expect(edit('2026-12-11')).rejects.toMatchObject({ code: 'invalid' })
+    await edit('2026-12-10', 'Поменять губку')
+    expect(chores.get(SPONGE)!.title).toBe('Поменять губку')
+  })
+
+  test('a deadline on the day the card goes up: no last-day nudge after it', async () => {
+    const clock = { at: '2026-12-11T08:00:00Z' }
+    const once = { ...sponge, intervalDays: null, dueDate: '2026-12-11', deadline: '2026-12-11' }
+    const { runtime, sent } = setup({ at: clock.at, clock, chores: [once] })
+    await runtime.tick()
+    clock.at = '2026-12-11T12:00:00Z'
+    await runtime.tick()
+    // The day after the deadline is ordinary lateness, asked about by the usual rule.
+    clock.at = '2026-12-12T08:00:00Z'
+    await runtime.tick()
+    expect(sent).toHaveLength(1)
+    clock.at = '2026-12-13T08:00:00Z'
+    await runtime.tick()
+    expect(sent.slice(1).map((entry) => entry.text)).toEqual([
+      '🔔 Всё ещё ждёт: <b>Поменять &lt;губку&gt;</b>. Кто возьмётся?'
+    ])
+  })
+
+  test('whoever takes it on the last day is not asked about it that day', async () => {
+    const clock = { at: '2026-12-08T08:00:00Z' }
+    const once = { ...sponge, intervalDays: null, deadline: '2026-12-09' }
+    const { runtime, chores, sent } = setup({ at: clock.at, clock, chores: [once] })
+    await runtime.tick()
+    clock.at = '2026-12-09T08:00:00Z'
+    await runtime.app.take({
+      householdId: HOUSE,
+      id: SPONGE,
+      version: chores.get(SPONGE)!.version,
+      memberId: 'm-2'
+    })
+    await runtime.tick()
+    clock.at = '2026-12-09T15:00:00Z'
+    await runtime.tick()
+    expect(sent).toHaveLength(1)
+  })
+
+  test('a card finished right after it was stored is never pinned', async () => {
+    const { runtime, chores, pinned, unpinned } = setup({
+      at: '2026-12-08T08:00:00Z',
+      afterStore: async (runtime) => {
+        await runtime.app.done({
+          householdId: HOUSE,
+          id: SPONGE,
+          version: chores.get(SPONGE)!.version,
+          memberId: 'm-2'
+        })
+      }
+    })
+    await runtime.tick()
+    expect(unpinned).toEqual([{ chatId: CHAT, messageId: '101' }])
+    expect(pinned).toEqual([])
+  })
+
+  test("Telegram's note of the bot pinning its own card is deleted, nothing else", async () => {
+    const { runtime, removed } = setup({ at: '2026-12-08T08:00:00Z' })
+    await runtime.tick()
+    const { bot } = botFor(runtime)
+    const note = (fromId: number, isBot: boolean, pinnedId: number) => ({
+      update_id: 2,
+      message: {
+        message_id: 102,
+        date: 0,
+        chat: { id: Number(CHAT), type: 'supergroup' },
+        from: { id: fromId, is_bot: isBot, first_name: 'x' },
+        pinned_message: {
+          message_id: pinnedId,
+          date: 0,
+          chat: { id: Number(CHAT), type: 'supergroup' },
+          text: 'card'
+        }
+      }
+    })
+
+    await bot.handleUpdate(note(10002, false, 101) as never)
+    await bot.handleUpdate(note(1, true, 55) as never)
+    expect(removed).toEqual([])
+
+    await bot.handleUpdate(note(1, true, 101) as never)
+    expect(removed).toEqual([{ chatId: CHAT, messageId: '102' }])
   })
 
   test('a send Telegram refused is tried again later; a lost one is not', async () => {

@@ -66,6 +66,9 @@ export interface ChoreTransport {
   }): Promise<void>
   clearButtons(input: { chatId: string; messageId: string }): Promise<void>
   remove(input: { chatId: string; messageId: string }): Promise<void>
+  /** Pins a card silently while it waits; unpins it once it no longer does. */
+  pin(input: { chatId: string; messageId: string }): Promise<void>
+  unpin(input: { chatId: string; messageId: string }): Promise<void>
 }
 
 function localDate(at: Instant, timezone: string): string {
@@ -84,6 +87,8 @@ export function choreCardMessage(
 ): { text: string; replyMarkup: InlineKeyboardMarkup } {
   const copy = choreCopy[locale]
   const title = escapeHtml(chore.title)
+  // «Пора: X · до 12 декабря»: the last day follows the name, outside its bold.
+  const until = chore.deadline ? ` · ${copy.until(formatDayDisplay(chore.deadline, locale))}` : ''
   const button = (text: string, action: 'done' | 'take' | 'back') => ({
     text,
     callback_data: `chore:${action}:${chore.id}:${claimId}`
@@ -92,7 +97,7 @@ export function choreCardMessage(
     const since = localDate(Temporal.Instant.from(chore.taken.at), timezone)
     return {
       text: [
-        copy.taken(title),
+        copy.taken(title) + until,
         copy.takenBy(escapeHtml(chore.taken.name ?? '—'), formatDayDisplay(since, locale))
       ].join('\n'),
       replyMarkup: {
@@ -100,7 +105,7 @@ export function choreCardMessage(
       }
     }
   }
-  const lines = [copy.due(title)]
+  const lines = [copy.due(title) + until]
   if (chore.lastDoneAt && chore.lastDoneByName) {
     const day = localDate(Temporal.Instant.from(chore.lastDoneAt), timezone)
     lines.push(copy.lastDone(escapeHtml(chore.lastDoneByName), formatDayDisplay(day, locale)))
@@ -129,6 +134,8 @@ export interface ChoreView {
   title: string
   intervalDays: number | null
   dueDate: string
+  /** The last day a one-off chore may be done on; null without one. */
+  deadline: string | null
   version: number
   /** The household's local date of the last completion. */
   lastDoneDate: string | null
@@ -144,6 +151,7 @@ function choreView(chore: HouseholdChore, timezone: string, memberId: string): C
     title: chore.title,
     intervalDays: chore.intervalDays,
     dueDate: chore.dueDate,
+    deadline: chore.deadline,
     version: chore.version,
     lastDoneDate: chore.lastDoneAt
       ? localDate(Temporal.Instant.from(chore.lastDoneAt), timezone)
@@ -218,7 +226,8 @@ export function createChoreRuntime(options: {
       })
       const stored = await repository.setPostedMessage({ ...claim, messageId: sent.messageId })
       if (!stored) await withdraw(claim.claimId, target.telegramChatId, sent.messageId)
-      else await catchUp(chore.id, shownVersion, target.householdId, locale, timezone)
+      else
+        await catchUp(chore.id, shownVersion, target.householdId, locale, timezone, sent.messageId)
     } catch (error) {
       // Telegram answered no, so nothing was posted. Anything else may have posted it.
       if (error instanceof GrammyError) {
@@ -226,6 +235,28 @@ export function createChoreRuntime(options: {
         retryAt.set(target.householdId, now().epochMilliseconds + RETRY_AFTER_REJECTION_MS)
       }
       throw error
+    }
+  }
+
+  /** Pins the card while it waits. Without the right to pin, the card just stays unpinned. */
+  async function pin(chatId: string, messageId: string) {
+    try {
+      await transport.pin({ chatId, messageId })
+    } catch (error) {
+      logger?.warn({ event: 'chore.pin_failed', chatId, messageId, error }, 'Could not pin a chore')
+    }
+  }
+
+  /** Unpins a card that no longer waits; a card that was never pinned is no harm. */
+  async function unpin(posted: { chatId: string; messageId: string | null } | null) {
+    if (!posted?.messageId) return
+    try {
+      await transport.unpin({ chatId: posted.chatId, messageId: posted.messageId })
+    } catch (error) {
+      logger?.warn(
+        { event: 'chore.unpin_failed', messageId: posted.messageId, error },
+        'Could not unpin a chore'
+      )
     }
   }
 
@@ -247,6 +278,7 @@ export function createChoreRuntime(options: {
   /** Takes the «Готово» button off a message that no longer stands for the chore. */
   async function retire(posted: ChorePostedMessage | null) {
     if (!posted?.messageId) return
+    await unpin(posted)
     try {
       await transport.clearButtons({ chatId: posted.chatId, messageId: posted.messageId })
     } catch (error) {
@@ -259,6 +291,7 @@ export function createChoreRuntime(options: {
 
   async function settle(done: HouseholdChore, nextDueDate: string | null, locale: BotLocale) {
     if (!done.posted?.messageId) return
+    await unpin(done.posted)
     try {
       await transport.edit({
         chatId: done.posted.chatId,
@@ -298,6 +331,7 @@ export function createChoreRuntime(options: {
     locale: BotLocale
   ) {
     if (!posted?.messageId) return
+    await unpin(posted)
     const copy = choreCopy[locale]
     try {
       await transport.edit({
@@ -339,12 +373,23 @@ export function createChoreRuntime(options: {
       ? localDate(Temporal.Instant.from(posted.at), timezone)
       : chore.dueDate
     const daysSince = (day: string) => -choreState(day > postedDay ? day : postedDay, today).days
+    // Before a deadline nobody is asked; on its last day both are, once the card has been
+    // up a day (a card that goes up that day already says so). Past it, or without one,
+    // the usual rules ask, in the usual words.
+    const deadline = chore.deadline
+    const usual = deadline === null || today > deadline
+    const lastDay = deadline !== null && today === deadline && today > postedDay
     if (!chore.taken) {
-      if (!chore.nudged.open && daysSince(chore.dueDate) >= OPEN_NUDGE_AFTER_DAYS)
-        text = copy.nudgeOpen(title)
+      if (!chore.nudged.open) {
+        if (usual && daysSince(chore.dueDate) >= OPEN_NUDGE_AFTER_DAYS) text = copy.nudgeOpen(title)
+        else if (lastDay) text = copy.nudgeOpenLastDay(title)
+      }
     } else if (!chore.nudged.taker) {
-      const days = daysSince(localDate(Temporal.Instant.from(chore.taken.at), timezone))
-      if (days >= TAKER_NUDGE_AFTER_DAYS) {
+      const takenDay = localDate(Temporal.Instant.from(chore.taken.at), timezone)
+      const days = daysSince(takenDay)
+      // Whoever takes it on the last day is not asked about it the same day.
+      const due = usual ? days >= TAKER_NUDGE_AFTER_DAYS : lastDay && takenDay < today
+      if (due) {
         const member = (await households.listHouseholdMembers(target.householdId)).find(
           (entry) => entry.id === chore.taken!.memberId
         )
@@ -352,7 +397,7 @@ export function createChoreRuntime(options: {
         const mention = member
           ? `<a href="tg://user?id=${member.telegramUserId}">${name}</a>`
           : name
-        text = copy.nudgeTaker(mention, title)
+        text = usual ? copy.nudgeTaker(mention, title) : copy.nudgeTakerLastDay(mention, title)
         kind = 'taker'
       }
     }
@@ -391,11 +436,17 @@ export function createChoreRuntime(options: {
     shownVersion: number,
     householdId: string,
     locale: BotLocale,
-    timezone: string
+    timezone: string,
+    /** The card just stored: pinned here, in the chore's queue, while it still stands. */
+    pinMessageId?: string
   ) {
     await serial(id, async () => {
       const now = (await repository.list(householdId)).find((entry) => entry.id === id)
       if (!now?.posted?.messageId) return
+      // Done, skipped or deleted since it was stored: it was never pinned, so never left so.
+      if (pinMessageId && now.posted.messageId === pinMessageId) {
+        await pin(now.posted.chatId, pinMessageId)
+      }
       if (now.version === shownVersion) return
       await redraw(now, locale, timezone)
     })
@@ -416,11 +467,91 @@ export function createChoreRuntime(options: {
     return service.complete({ ...input, today, at })
   }
 
+  type Target = Awaited<ReturnType<Households['listHouseholdTargets']>>[number]
+
+  /** One household's round: post what came due, then ask about cards left waiting. */
+  async function roundFor(target: Target) {
+    const at = now()
+    if ((retryAt.get(target.householdId) ?? 0) > at.epochMilliseconds) return
+    const local = at.toZonedDateTimeISO(target.timezone)
+    if (local.hour < SEND_FROM_HOUR || local.hour >= SEND_UNTIL_HOUR) return
+    try {
+      const due = await repository.listUnposted(target.householdId, local.toPlainDate().toString())
+      const today = local.toPlainDate().toString()
+      // The chores topic, or the main chat without one.
+      const threadId = await topicThreadFor(households, target.householdId, 'chores')
+      for (const listed of due) {
+        // From the row as it is now, so a take that landed since the list is drawn.
+        // Not in the chore's queue: a slow send must not hold its buttons up.
+        const chore = (await repository.list(target.householdId)).find(
+          (entry) => entry.id === listed.id
+        )
+        if (!chore || chore.posted || chore.dueDate > today) continue
+        await post({ ...target, threadId }, chore, target.locale, target.timezone)
+      }
+      for (const chore of await repository.list(target.householdId)) {
+        if (!chore.posted?.messageId) continue
+        await serial(chore.id, () =>
+          nudge(chore, { ...target, threadId }, target.locale, today, target.timezone)
+        ).catch((error: unknown) => {
+          logger?.warn(
+            { event: 'chore.nudge_failed', choreId: chore.id, error },
+            'Could not ask about a waiting chore'
+          )
+        })
+      }
+    } catch (error) {
+      logger?.warn(
+        { event: 'chore.post_failed', householdId: target.householdId, error },
+        'Could not post a due chore'
+      )
+    }
+  }
+
+  // Posts started by a save, not awaited by it: the answer does not wait for Telegram.
+  const inFlight = new Set<Promise<void>>()
+  /**
+   * Runs the household's round now, in the background. Its claim on each post keeps it
+   * from doubling one the minute's round is sending at the same time.
+   */
+  function postSoon(householdId: string) {
+    const run = (async () => {
+      const target = (await households.listHouseholdTargets()).find(
+        (entry) => entry.householdId === householdId
+      )
+      if (target) await roundFor(target)
+    })().catch((error: unknown) => {
+      logger?.warn({ event: 'chore.post_now_failed', householdId, error }, 'Could not post now')
+    })
+    inFlight.add(run)
+    void run.finally(() => inFlight.delete(run))
+  }
+
   /** What the mini app does, with the group's messages kept in step. */
   const actions = {
     async save(householdId: string, input: Parameters<typeof service.save>[1]) {
+      // A deadline already past would only re-ask about a card the group was asked about.
+      if (input.deadline) {
+        const today = localDate(now(), await timezoneOf(householdId))
+        const before = input.id
+          ? (await service.list(householdId)).find((chore) => chore.id === input.id)
+          : undefined
+        if (input.deadline < today && input.deadline !== before?.deadline) {
+          throw new ChoreError('invalid', 'The deadline is in the past')
+        }
+      }
       const saved = await service.save(householdId, input)
       await retire(saved.retired)
+      // Still the same card: draw it again with the new name or deadline.
+      if (saved.chore.posted?.messageId && !saved.retired) {
+        await redraw(
+          saved.chore,
+          await localeOfChat(saved.chore.posted.chatId),
+          await timezoneOf(householdId)
+        )
+      }
+      // Due today or earlier: its card goes up now, not on the next minute's round.
+      if (!saved.chore.posted) postSoon(householdId)
       return saved.chore
     },
     async remove(householdId: string, id: string) {
@@ -521,45 +652,13 @@ export function createChoreRuntime(options: {
       for (const target of targets) {
         if (seen.has(target.householdId)) continue
         seen.add(target.householdId)
-        const at = now()
-        if ((retryAt.get(target.householdId) ?? 0) > at.epochMilliseconds) continue
-        const local = at.toZonedDateTimeISO(target.timezone)
-        if (local.hour < SEND_FROM_HOUR || local.hour >= SEND_UNTIL_HOUR) continue
-        try {
-          const due = await repository.listUnposted(
-            target.householdId,
-            local.toPlainDate().toString()
-          )
-          const today = local.toPlainDate().toString()
-          // The chores topic, or the main chat without one.
-          const threadId = await topicThreadFor(households, target.householdId, 'chores')
-          for (const listed of due) {
-            // From the row as it is now, so a take that landed since the list is drawn.
-            // Not in the chore's queue: a slow send must not hold its buttons up.
-            const chore = (await repository.list(target.householdId)).find(
-              (entry) => entry.id === listed.id
-            )
-            if (!chore || chore.posted || chore.dueDate > today) continue
-            await post({ ...target, threadId }, chore, target.locale, target.timezone)
-          }
-          for (const chore of await repository.list(target.householdId)) {
-            if (!chore.posted?.messageId) continue
-            await serial(chore.id, () =>
-              nudge(chore, { ...target, threadId }, target.locale, today, target.timezone)
-            ).catch((error: unknown) => {
-              logger?.warn(
-                { event: 'chore.nudge_failed', choreId: chore.id, error },
-                'Could not ask about a waiting chore'
-              )
-            })
-          }
-        } catch (error) {
-          logger?.warn(
-            { event: 'chore.post_failed', householdId: target.householdId, error },
-            'Could not post a due chore'
-          )
-        }
+        await roundFor(target)
       }
+    },
+
+    /** Resolves once the posts started by saves have finished; for tests. */
+    async idle(): Promise<void> {
+      while (inFlight.size > 0) await Promise.allSettled(inFlight)
     },
 
     /** «Готово» under a posted chore. */
@@ -567,6 +666,32 @@ export function createChoreRuntime(options: {
       bot.callbackQuery(CHORE_CALLBACK, (ctx) =>
         serial((ctx.match as RegExpMatchArray)[2]!, () => press(ctx))
       )
+      // Telegram notes every pin in the topic. When it is the bot pinning one of its own
+      // chore cards, the note is noise: delete it. Matched by the pinned card, never guessed.
+      bot.on('message:pinned_message', async (ctx, next) => {
+        if (ctx.from?.id !== ctx.me.id) return next()
+        const chatId = String(ctx.chat.id)
+        const pinnedId = String(ctx.msg.pinned_message.message_id)
+        logger?.info(
+          { event: 'chore.pin_notice_seen', chatId, messageId: ctx.msg.message_id, pinnedId },
+          'Saw the note of a pin by the bot'
+        )
+        const chat = await households.getTelegramHouseholdChat(chatId)
+        const ours =
+          chat !== null &&
+          (await repository.list(chat.householdId)).some(
+            (chore) => chore.posted?.chatId === chatId && chore.posted.messageId === pinnedId
+          )
+        if (!ours) return next()
+        try {
+          await transport.remove({ chatId, messageId: String(ctx.msg.message_id) })
+        } catch (error) {
+          logger?.warn(
+            { event: 'chore.pin_notice_delete_failed', chatId, error },
+            'Could not delete the pin note'
+          )
+        }
+      })
 
       async function press(ctx: CallbackQueryContext<Context>) {
         const [, action, id, claimId] = ctx.match as RegExpMatchArray
@@ -725,17 +850,28 @@ export function createChoreRuntime(options: {
                 break
               case 'save': {
                 const intervalDays = fields.intervalDays
+                const deadline = fields.deadline
                 if (
                   (fields.id !== undefined && (!id || !Number.isInteger(fields.version))) ||
                   typeof fields.title !== 'string' ||
                   typeof fields.dueDate !== 'string' ||
-                  (intervalDays !== null && !Number.isInteger(intervalDays))
+                  (intervalDays !== null && !Number.isInteger(intervalDays)) ||
+                  (deadline !== undefined && deadline !== null && typeof deadline !== 'string')
                 )
                   return invalid()
+                // An app opened before deadlines existed sends none: an edit keeps the one set.
+                const kept =
+                  deadline === undefined && id
+                    ? ((await app.list(householdId, memberId)).chores.find(
+                        (chore) => chore.id === id
+                      )?.deadline ?? null)
+                    : null
                 const values = {
                   title: fields.title,
                   intervalDays: intervalDays as number | null,
-                  dueDate: fields.dueDate
+                  dueDate: fields.dueDate,
+                  deadline:
+                    deadline === undefined ? (intervalDays === null ? kept : null) : deadline
                 }
                 await app.save(
                   householdId,

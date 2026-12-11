@@ -3,7 +3,14 @@ import { Check, Loader2 } from 'lucide-react'
 import { useI18n } from '@/i18n/context'
 import { cn } from '@/lib/cn'
 import { haptics } from '@/telegram/webapp'
-import { daysUntil, dueLabel, everyLabel, lastDoneLabel, type Chore } from './chores-model'
+import {
+  choreDaysLeft,
+  choreDueLabel,
+  daysUntil,
+  everyLabel,
+  lastDoneLabel,
+  type Chore
+} from './chores-model'
 
 /**
  * One chore: a done button, then what it is and when it is due. Tapping the text opens
@@ -27,8 +34,8 @@ export function ChoreRow({
   showLast?: boolean
 }) {
   const { copy, locale } = useI18n()
-  const left = daysUntil(chore.dueDate, today)
-  const due = left <= 0
+  const left = choreDaysLeft(chore, today)
+  const due = daysUntil(chore.dueDate, today) <= 0
   const text = (
     <span className="min-w-0 flex-1">
       <span className="block truncate text-[15px] font-medium">{chore.title}</span>
@@ -39,7 +46,7 @@ export function ChoreRow({
             left < 0 ? 'text-danger-ink' : due ? 'text-chore-ink' : 'text-muted-foreground'
           )}
         >
-          {dueLabel(chore.dueDate, today, copy, locale)}
+          {choreDueLabel(chore, today, copy, locale)}
         </span>
         {' · '}
         {everyLabel(chore.intervalDays, copy, locale)}

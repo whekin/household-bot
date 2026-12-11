@@ -1289,6 +1289,8 @@ export const householdChores = pgTable(
     title: text('title').notNull(),
     intervalDays: integer('interval_days'),
     dueDate: date('due_date').notNull(),
+    // The last day a one-off chore may be done on, inclusive; null without one.
+    deadline: date('deadline_date'),
     lastDoneAt: timestamp('last_done_at', { withTimezone: true }),
     lastDoneByMemberId: uuid('last_done_by_member_id').references(() => members.id, {
       onDelete: 'set null'

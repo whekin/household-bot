@@ -1,0 +1,1 @@
+ALTER TABLE "household_chores" ADD COLUMN "deadline_date" date;

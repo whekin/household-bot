@@ -27,6 +27,8 @@ export interface HouseholdChore {
   title: string
   intervalDays: number | null
   dueDate: string
+  /** The last day a one-off chore may be done on, inclusive; null without one. */
+  deadline: string | null
   /** Bumped by every change a member can see. */
   version: number
   lastDoneAt: string | null

@@ -21,6 +21,10 @@ const ru = {
   skipped: (title: string) => `⏭ <b>${title}</b> — в этот раз пропустили`,
   nudgeOpen: (title: string) => `🔔 Всё ещё ждёт: <b>${title}</b>. Кто возьмётся?`,
   nudgeTaker: (mention: string, title: string) => `${mention}, как там «${title}»?`,
+  until: (date: string) => `до ${date}`,
+  nudgeOpenLastDay: (title: string) => `🔔 Сегодня последний день: <b>${title}</b>. Кто возьмётся?`,
+  nudgeTakerLastDay: (mention: string, title: string) =>
+    `${mention}, сегодня последний день для «${title}»`,
   // Assistant confirmation cards; each reads after «🤖 …?» and in «… — сохранено».
   every: (days: number | null) =>
     days === null
@@ -34,10 +38,22 @@ const ru = {
             : days === 30
               ? 'раз в месяц'
               : `раз в ${days} ${ruDays(days)}`,
-  agentCreate: (title: string, every: string | null, first: string) =>
+  agentCreate: (title: string, every: string | null, first: string, until: string | null) =>
     every === null
-      ? `добавить дело «${title}» на ${first}`
+      ? `добавить дело «${title}» на ${first}${until ? ` · до ${until}` : ''}`
       : `добавить дело «${title}» · ${every} · первый раз ${first}`,
+  agentDeadline: (date: string | null) => (date ? `сделать до ${date}` : 'без срока'),
+  // What the confirmed card says once it is done.
+  agentCreated: (title: string, every: string | null, first: string, until: string | null) =>
+    every === null
+      ? `Добавлено дело «${title}» на ${first}${until ? ` · до ${until}` : ''}`
+      : `Добавлено дело «${title}» · ${every} · первый раз ${first}`,
+  agentUpdated: (title: string, changes: string) => `Изменено дело «${title}»: ${changes}`,
+  agentDeleted: (title: string) => `Удалено дело «${title}»`,
+  agentTook: (title: string, name: string) => `${name} берёт «${title}»`,
+  agentReleased: (title: string) => `«${title}» снова общее`,
+  agentDid: (title: string, name: string) => `«${title}» сделано · ${name}`,
+  agentSkipped: (title: string) => `«${title}» пропущено в этот раз`,
   agentUpdate: (title: string, changes: string) => `изменить дело «${title}»: ${changes}`,
   agentRename: (title: string) => `название «${title}»`,
   agentEvery: (every: string) => every,
@@ -70,6 +86,9 @@ const en: typeof ru = {
   skipped: (title) => `⏭ <b>${title}</b> — skipped this time`,
   nudgeOpen: (title) => `🔔 Still waiting: <b>${title}</b>. Who takes it?`,
   nudgeTaker: (mention, title) => `${mention}, how is «${title}» going?`,
+  until: (date) => `by ${date}`,
+  nudgeOpenLastDay: (title) => `🔔 Last day today: <b>${title}</b>. Who takes it?`,
+  nudgeTakerLastDay: (mention, title) => `${mention}, today is the last day for «${title}»`,
   every: (days) =>
     days === null
       ? 'once'
@@ -82,10 +101,21 @@ const en: typeof ru = {
             : days === 30
               ? 'every month'
               : `every ${days} days`,
-  agentCreate: (title, every, first) =>
+  agentCreate: (title, every, first, until) =>
     every === null
-      ? `add the chore «${title}» for ${first}`
+      ? `add the chore «${title}» for ${first}${until ? ` · by ${until}` : ''}`
       : `add the chore «${title}» · ${every} · first on ${first}`,
+  agentDeadline: (date) => (date ? `done by ${date}` : 'no deadline'),
+  agentCreated: (title, every, first, until) =>
+    every === null
+      ? `Added the chore «${title}» for ${first}${until ? ` · by ${until}` : ''}`
+      : `Added the chore «${title}» · ${every} · first on ${first}`,
+  agentUpdated: (title, changes) => `Changed the chore «${title}»: ${changes}`,
+  agentDeleted: (title) => `Deleted the chore «${title}»`,
+  agentTook: (title, name) => `${name} takes «${title}»`,
+  agentReleased: (title) => `«${title}» is anyone's again`,
+  agentDid: (title, name) => `«${title}» done · ${name}`,
+  agentSkipped: (title) => `«${title}» skipped this time`,
   agentUpdate: (title, changes) => `change the chore «${title}»: ${changes}`,
   agentRename: (title) => `name «${title}»`,
   agentEvery: (every) => every,

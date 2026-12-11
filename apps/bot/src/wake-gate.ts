@@ -1,6 +1,6 @@
 import { extractOpenAiResponseText, parseJsonFromResponseText } from './openai-responses'
 
-export type WakeGateTopicRole = 'payments' | 'purchase' | 'feedback' | 'generic'
+export type WakeGateTopicRole = 'payments' | 'purchase' | 'feedback' | 'chores' | 'generic'
 
 export interface WakeGateDecision {
   wake: boolean

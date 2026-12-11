@@ -47,8 +47,7 @@ kittens left, and its machinery is removed.
 
 - In: chores table, domain rules, a tick that posts due chores, the «Готово» button,
   the mini app screen and Home card, removal of routines code, data and docs.
-- Out: private messages, per-member subscriptions, editing the posted message's text
-  after the chore itself is edited.
+- Out: private messages, per-member subscriptions.
 
 ## Domain Rules
 
@@ -58,6 +57,10 @@ kittens left, and its machinery is removed.
 - Done on day D: a repeating chore becomes due on D + N; a one-off chore is deleted.
   The member and the moment are kept as its last completion.
 - A chore is overdue once its due date has passed, due on its due date, upcoming before.
+- A one-off chore may have a deadline («до 12 декабря», inclusive): on or after its due
+  date, at most 366 days after it. It is due from its due date through the deadline and
+  overdue only after it; lateness counts from the deadline. A repeating chore has none,
+  and one that starts repeating loses it.
 - A household has at most 30 chores, checked under a household lock.
 - Any active member may add, edit, delete and complete chores.
 
@@ -68,6 +71,17 @@ kittens left, and its machinery is removed.
   to the `chores` topic (the main chat when none is bound).
 - The post date is claimed before sending. A send Telegram rejects releases the claim
   for the next tick; an ambiguous failure keeps it. A missed reminder beats a double one.
+- A chore saved (mini app or assistant) due today or earlier is posted right away, in
+  the background, within the same daytime hours; the claim keeps it from doubling with a
+  tick. Editing a posted chore's name or deadline redraws its card.
+- The card shows the deadline after the name: «🔔 Пора: <b>Купить корм</b> · до 12 декабря».
+- A posted card is pinned silently while it waits and unpinned once done, skipped,
+  moved or deleted. Without the right to pin, it just stays unpinned. Telegram's note of
+  the bot pinning its own card («… закрепил сообщение») is deleted when Telegram delivers
+  it to the bot, matched by the pinned card's message id, never by guessing ids.
+- With a deadline, the open / taker nudges are asked on the deadline day instead (once
+  the card has been up a day): «🔔 Сегодня последний день: X. Кто возьмётся?» /
+  «Имя, сегодня последний день для «X»». A new deadline asks again.
 - An overdue chore is not posted again. It stays overdue in the mini app.
 - «Готово» completes the chore under a row lock, only while what was pressed still
   stands: the post claim its button carries for a group tap (also while the send is still
@@ -111,6 +125,7 @@ kittens left, and its machinery is removed.
 
 - Drop `household_routines`. The paused kittens list and its 25 marks are deleted, by
   decision of the household on 2026-12-08.
+- `0063_chore_deadline`: nullable `household_chores.deadline_date`.
 
 ## Test plan
 
@@ -118,3 +133,12 @@ kittens left, and its machinery is removed.
 - Delivery: posts only in the window, once per due date, releases a rejected claim,
   keeps an ambiguous one, uses the chores topic or the main chat.
 - Completion: stale due date is refused, one-off chores are deleted, the message is edited.
+
+## Assistant
+
+- The chores topic is its own role for the assistant (`Topic role: chores`). There a
+  message said to the bot that names something to do («купить корм коту») is a
+  `propose_chore` card at once, a one-off unless a rhythm is named.
+- «до 12 декабря включительно» is the deadline, with the first day today.
+- A confirmed card reads as done in the past tense: «✅ Добавлено дело «X» на 11 декабря
+  · до 12 декабря», «Изменено дело …», «Удалено дело …», ««X» сделано · Имя».

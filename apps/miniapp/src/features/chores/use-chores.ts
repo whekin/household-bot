@@ -18,6 +18,8 @@ export type ChoreCommand =
       title: string
       intervalDays: number | null
       dueDate: string
+      /** One-off chores only: the last day, inclusive. */
+      deadline: string | null
     }
   | { operation: 'delete'; id: string }
   | { operation: 'done' | 'take' | 'release' | 'skip'; id: string; version: number }
@@ -41,6 +43,7 @@ function demoChores(): ChoresResponse {
           title: 'Поменять губку',
           intervalDays: 14,
           dueDate: today,
+          deadline: null,
           version: 0,
           lastDoneDate: addDays(today, -15),
           lastDoneByName: 'Алиса',
@@ -52,6 +55,7 @@ function demoChores(): ChoresResponse {
           title: 'Почистить фильтр кондиционера',
           intervalDays: 30,
           dueDate: addDays(today, 9),
+          deadline: null,
           version: 0,
           lastDoneDate: addDays(today, -21),
           lastDoneByName: 'Стас',
@@ -71,7 +75,8 @@ function runDemo(command: ChoreCommand, me: string): ChoresResponse {
     const values = {
       title: command.title.trim(),
       intervalDays: command.intervalDays,
-      dueDate: command.dueDate
+      dueDate: command.dueDate,
+      deadline: command.intervalDays === null ? command.deadline : null
     }
     chores = command.id
       ? chores.map((chore) =>

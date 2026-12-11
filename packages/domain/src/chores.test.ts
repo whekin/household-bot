@@ -21,7 +21,7 @@ describe('chores', () => {
   test('a chore keeps a trimmed one-line title and a sane interval', () => {
     expect(
       normalizeChore({ title: '  Поменять губку ', intervalDays: 14, dueDate: '2026-12-22' })
-    ).toEqual({ title: 'Поменять губку', intervalDays: 14, dueDate: '2026-12-22' })
+    ).toEqual({ title: 'Поменять губку', intervalDays: 14, dueDate: '2026-12-22', deadline: null })
     expect(() => normalizeChore({ title: ' ', intervalDays: 14, dueDate: '2026-12-22' })).toThrow()
     expect(() =>
       normalizeChore({ title: 'Две\nстроки', intervalDays: 14, dueDate: '2026-12-22' })
@@ -38,7 +38,30 @@ describe('chores', () => {
     expect(normalizeChore({ title: 'Снег', intervalDays: null, dueDate: '2026-12-09' })).toEqual({
       title: 'Снег',
       intervalDays: null,
-      dueDate: '2026-12-09'
+      dueDate: '2026-12-09',
+      deadline: null
+    })
+  })
+
+  test('a one-off chore may have a deadline on or after its day, within a year', () => {
+    const corm = { title: 'Корм', intervalDays: null, dueDate: '2026-12-11' }
+    expect(normalizeChore({ ...corm, deadline: '2026-12-12' }).deadline).toBe('2026-12-12')
+    expect(normalizeChore({ ...corm, deadline: '2026-12-11' }).deadline).toBe('2026-12-11')
+    expect(() => normalizeChore({ ...corm, deadline: '2026-12-10' })).toThrow()
+    expect(() => normalizeChore({ ...corm, deadline: '2027-12-13' })).toThrow()
+    expect(() => normalizeChore({ ...corm, intervalDays: 7, deadline: '2026-12-12' })).toThrow()
+  })
+
+  test('with a deadline a chore is due through its last day, then late from it', () => {
+    expect(choreState('2026-12-11', '2026-12-10', '2026-12-12')).toEqual({
+      state: 'upcoming',
+      days: 1
+    })
+    expect(choreState('2026-12-11', '2026-12-11', '2026-12-12')).toEqual({ state: 'due', days: 0 })
+    expect(choreState('2026-12-11', '2026-12-12', '2026-12-12')).toEqual({ state: 'due', days: 0 })
+    expect(choreState('2026-12-11', '2026-12-14', '2026-12-12')).toEqual({
+      state: 'overdue',
+      days: -2
     })
   })
 })

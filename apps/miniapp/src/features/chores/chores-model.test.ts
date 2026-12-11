@@ -1,12 +1,51 @@
 import { describe, expect, test } from 'bun:test'
 
 import { dictionary } from '@/i18n'
-import { addDays, daysUntil, dueLabel, everyLabel, intervalOption } from './chores-model'
+import {
+  addDays,
+  choreDaysLeft,
+  choreDueLabel,
+  daysUntil,
+  dueLabel,
+  everyLabel,
+  intervalOption,
+  type Chore
+} from './chores-model'
 
 const ru = dictionary.ru
 const en = dictionary.en
 
 describe('chores model', () => {
+  test('a chore with a deadline reads «До …» through its last day, then late from it', () => {
+    const corm: Chore = {
+      id: 'corm',
+      title: 'Купить корм',
+      intervalDays: null,
+      dueDate: '2026-12-11',
+      deadline: '2026-12-12',
+      version: 0,
+      lastDoneDate: null,
+      lastDoneByName: null,
+      takenByName: null,
+      takenByMe: false
+    }
+    const label = (today: string) => choreDueLabel(corm, today, ru, 'ru')
+    expect(label('2026-12-10')).toBe('Завтра')
+    expect(label('2026-12-11')).toMatch(/^До 12 дек/)
+    expect(label('2026-12-12')).toMatch(/^До 12 дек/)
+    expect(label('2026-12-13')).toBe('Со вчера')
+    expect(label('2026-12-15')).toBe('Просрочено на 3 дня')
+    expect(choreDueLabel({ ...corm, deadline: null }, '2026-12-13', ru, 'ru')).toBe(
+      'Просрочено на 2 дня'
+    )
+
+    expect(choreDaysLeft(corm, '2026-12-10')).toBe(1)
+    expect(choreDaysLeft(corm, '2026-12-11')).toBe(0)
+    expect(choreDaysLeft(corm, '2026-12-12')).toBe(0)
+    expect(choreDaysLeft(corm, '2026-12-14')).toBe(-2)
+    expect(choreDaysLeft({ ...corm, deadline: null }, '2026-12-14')).toBe(-3)
+  })
+
   test('counts days across months and years', () => {
     expect(addDays('2026-12-25', 14)).toBe('2027-01-08')
     expect(daysUntil('2027-01-08', '2026-12-25')).toBe(14)

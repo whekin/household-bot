@@ -279,6 +279,14 @@ export async function createBotRuntimeApp(): Promise<BotRuntimeApp> {
             },
             async remove(input) {
               await bot.api.deleteMessage(input.chatId, Number(input.messageId))
+            },
+            async pin(input) {
+              await bot.api.pinChatMessage(input.chatId, Number(input.messageId), {
+                disable_notification: true
+              })
+            },
+            async unpin(input) {
+              await bot.api.unpinChatMessage(input.chatId, Number(input.messageId))
             }
           },
           logger: getLogger('chores')

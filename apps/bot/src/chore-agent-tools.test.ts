@@ -36,6 +36,7 @@ const washer: ChoreView = {
   title: 'Почистить стиралку',
   intervalDays: 45,
   dueDate: '2026-12-08',
+  deadline: null,
   version: 4,
   lastDoneDate: '2026-10-24',
   lastDoneByName: 'Алиса',
@@ -86,8 +87,15 @@ describe('chore tools for the assistant', () => {
     ).toEqual({
       summary:
         'добавить дело «Почистить стиральную машину» · раз в 45 дней · первый раз 13 декабря',
+      resultText:
+        'Добавлено дело «Почистить стиральную машину» · раз в 45 дней · первый раз 13 декабря',
       actionType: 'create_chore',
-      params: { title: 'Почистить стиральную машину', intervalDays: 45, dueDate: '2026-12-13' }
+      params: {
+        title: 'Почистить стиральную машину',
+        intervalDays: 45,
+        dueDate: '2026-12-13',
+        deadline: null
+      }
     })
     expect(
       await propose('propose_chore', { title: '', interval_days: 7, first_date: '2026-12-13' })
@@ -97,13 +105,15 @@ describe('chore tools for the assistant', () => {
   test('a change names only what changes and keeps the version it was read at', async () => {
     expect(await propose('update_chore', { chore_id: 'washer', interval_days: 60 })).toEqual({
       summary: 'изменить дело «Почистить стиралку»: раз в 60 дней',
+      resultText: 'Изменено дело «Почистить стиралку»: раз в 60 дней',
       actionType: 'update_chore',
       params: {
         id: 'washer',
         version: 4,
         title: 'Почистить стиралку',
         intervalDays: 60,
-        dueDate: '2026-12-08'
+        dueDate: '2026-12-08',
+        deadline: null
       }
     })
     expect(await propose('update_chore', { chore_id: 'washer' })).toEqual({
@@ -116,6 +126,61 @@ describe('chore tools for the assistant', () => {
         { id: 'filter', title: 'Фильтр кондиционера' }
       ]
     })
+  })
+
+  test('a one-off chore with a last day: «до 12 декабря включительно»', async () => {
+    expect(
+      await propose('propose_chore', {
+        title: 'Купить корм для Маймуна',
+        interval_days: null,
+        first_date: '2026-12-10',
+        deadline: '2026-12-12'
+      })
+    ).toEqual({
+      summary: 'добавить дело «Купить корм для Маймуна» на 10 декабря · до 12 декабря',
+      resultText: 'Добавлено дело «Купить корм для Маймуна» на 10 декабря · до 12 декабря',
+      actionType: 'create_chore',
+      params: {
+        title: 'Купить корм для Маймуна',
+        intervalDays: null,
+        dueDate: '2026-12-10',
+        deadline: '2026-12-12'
+      }
+    })
+    // Before its first day, on a repeating chore, or in the past: refused.
+    expect(
+      await propose('propose_chore', {
+        title: 'Корм',
+        interval_days: null,
+        first_date: '2026-12-11',
+        deadline: '2026-12-10'
+      })
+    ).toEqual({ error: 'invalid_chore' })
+    expect(
+      await propose('propose_chore', {
+        title: 'Корм',
+        interval_days: 7,
+        first_date: '2026-12-10',
+        deadline: '2026-12-12'
+      })
+    ).toEqual({ error: 'invalid_chore' })
+
+    const once = access([{ ...washer, intervalDays: null, deadline: '2026-12-12' }]).chores
+    expect(
+      await propose('update_chore', { chore_id: 'washer', deadline: '2026-12-14' }, once)
+    ).toMatchObject({
+      summary: 'изменить дело «Почистить стиралку»: сделать до 14 декабря',
+      params: { deadline: '2026-12-14' }
+    })
+    expect(
+      await propose('update_chore', { chore_id: 'washer', deadline: null }, once)
+    ).toMatchObject({ summary: 'изменить дело «Почистить стиралку»: без срока' })
+    // Starting to repeat drops the deadline.
+    expect(
+      await propose('update_chore', { chore_id: 'washer', interval_days: 30 }, once)
+    ).toMatchObject({ params: { intervalDays: 30, deadline: null } })
+    const listed = await listChoresForAgent({ chores: once, householdId: HOUSE, memberId: 'm-2' })
+    expect(listed.chores[0]).toMatchObject({ deadline: '2026-12-12', state: 'due' })
   })
 
   test('taking, giving back and skipping follow the same rules as the buttons', async () => {
@@ -157,7 +222,10 @@ describe('chore tools for the assistant', () => {
       await run('chore_action', { id: 'washer', version: 4, action: 'explode', memberId: 'm-2' })
     ).toBe(false)
     expect(calls).toEqual([
-      { op: 'save', input: [HOUSE, { title: 'Губка', intervalDays: 14, dueDate: '2026-12-10' }] },
+      {
+        op: 'save',
+        input: [HOUSE, { title: 'Губка', intervalDays: 14, dueDate: '2026-12-10', deadline: null }]
+      },
       { op: 'done', input: { householdId: HOUSE, id: 'washer', version: 4, memberId: 'm-2' } }
     ])
   })

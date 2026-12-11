@@ -25,6 +25,7 @@ export function createDbChoreRepository(databaseUrl: string): {
     title: row.title,
     intervalDays: row.intervalDays,
     dueDate: row.dueDate,
+    deadline: row.deadline,
     version: row.version,
     lastDoneAt: row.lastDoneAt?.toISOString() ?? null,
     lastDoneByMemberId: row.lastDoneByMemberId,
@@ -106,7 +107,9 @@ export function createDbChoreRepository(databaseUrl: string): {
             .from(table)
             .where(eq(table.householdId, householdId))
           if ((kept?.n ?? 0) >= limit) return false
-          await tx.insert(table).values({ id, householdId, ...input })
+          await tx
+            .insert(table)
+            .values({ id, householdId, ...input, deadline: input.deadline ?? null })
           return true
         })
         return created ? get(householdId, id) : null
@@ -118,10 +121,16 @@ export function createDbChoreRepository(databaseUrl: string): {
           if (!row) return 'missing' as const
           if (row.version !== version) return 'stale' as const
           const moved = row.dueDate !== input.dueDate
+          const deadline = input.deadline ?? null
+          // A new deadline asks again on its own last day, even if it already asked.
+          // Clearing one asks nothing new.
+          const newDeadline = deadline !== null && row.deadline !== deadline
           await tx
             .update(table)
             .set({
               ...input,
+              deadline,
+              ...(newDeadline ? { nudgedOpenAt: null, nudgedTakerAt: null } : {}),
               ...(moved ? { ...notPosted, ...notTaken } : {}),
               version: row.version + 1,
               updatedAt: new Date()

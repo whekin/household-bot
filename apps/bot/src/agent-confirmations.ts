@@ -41,6 +41,8 @@ export interface AgentActionPayload {
   requesterTelegramUserId: string
   locale: BotLocale
   summaryText: string
+  /** What the card says once confirmed, when «Готово: <summary>» would not read well. */
+  resultText?: string
   params: Record<string, unknown>
 }
 
@@ -124,6 +126,9 @@ export function parseAgentActionPayload(
     requesterTelegramUserId: payload.requesterTelegramUserId,
     locale: payload.locale,
     summaryText: payload.summaryText,
+    ...(typeof payload.resultText === 'string' && payload.resultText.trim()
+      ? { resultText: payload.resultText }
+      : {}),
     params: payload.params as Record<string, unknown>
   }
 }
@@ -454,8 +459,16 @@ export function registerAgentActionCallbacks(
       options.onHouseholdFactsChanged?.(payload.householdId)
     }
 
-    const resultText = succeeded ? t.actionConfirmed(payload.summaryText) : t.actionFailed
-    await ctx.answerCallbackQuery({ text: resultText })
+    const resultText = succeeded
+      ? payload.resultText
+        ? `✅ ${payload.resultText}`
+        : t.actionConfirmed(payload.summaryText)
+      : t.actionFailed
+    // A popup takes at most 200 characters; the card below carries the whole text.
+    const popup = Array.from(resultText)
+    await ctx.answerCallbackQuery({
+      text: popup.length > 200 ? `${popup.slice(0, 199).join('')}…` : resultText
+    })
     await ctx.editMessageText(resultText, {
       reply_markup: { inline_keyboard: [] }
     })

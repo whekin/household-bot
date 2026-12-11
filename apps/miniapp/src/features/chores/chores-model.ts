@@ -7,6 +7,8 @@ export interface Chore {
   /** Every N days; null for a one-off chore. */
   intervalDays: number | null
   dueDate: string
+  /** The last day a one-off chore may be done on, inclusive; null without one. */
+  deadline: string | null
   /** What the server checks a «Готово» against, so a stale row is not done twice. */
   version: number
   /** The household's local date of the last completion. */
@@ -79,6 +81,26 @@ export function dueLabel(dueDate: string, today: string, copy: Copy, locale: Loc
   return left > 0
     ? copy.choresInDays.replace('{count}', days(left, locale))
     : copy.choresOverdueDays.replace('{count}', days(-left, locale))
+}
+
+/**
+ * When a chore is due, as the list says it: a chore with a deadline reads «До 12 дек.»
+ * from its day through the deadline, and is late counted from the deadline.
+ */
+export function choreDueLabel(chore: Chore, today: string, copy: Copy, locale: Locale): string {
+  if (chore.deadline && daysUntil(chore.dueDate, today) <= 0) {
+    return daysUntil(chore.deadline, today) >= 0
+      ? copy.choresUntil.replace('{date}', formatFriendlyDate(chore.deadline, locale))
+      : dueLabel(chore.deadline, today, copy, locale)
+  }
+  return dueLabel(chore.dueDate, today, copy, locale)
+}
+
+/** Days until it is late: from the deadline when there is one. Negative once late. */
+export function choreDaysLeft(chore: Chore, today: string): number {
+  const left = daysUntil(chore.dueDate, today)
+  if (!chore.deadline || left > 0) return left
+  return Math.min(0, daysUntil(chore.deadline, today))
 }
 
 export function everyLabel(intervalDays: number | null, copy: Copy, locale: Locale): string {

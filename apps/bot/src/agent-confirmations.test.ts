@@ -78,6 +78,17 @@ describe('executeAgentAction for chores', () => {
     ])
   })
 
+  test('the text a confirmed card shows survives the round trip; older cards have none', () => {
+    const withResult = parseAgentActionPayload({
+      ...payload,
+      resultText: '«Губка» сделано · Стас'
+    } as Record<string, unknown>)
+    expect(withResult?.resultText).toBe('«Губка» сделано · Стас')
+    expect(parseAgentActionPayload({ ...payload } as Record<string, unknown>)).not.toHaveProperty(
+      'resultText'
+    )
+  })
+
   test('without chores the card does nothing', async () => {
     expect(await executeAgentAction({} as never, payload)).toBe(false)
   })
