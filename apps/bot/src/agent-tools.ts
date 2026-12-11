@@ -1556,7 +1556,11 @@ export function agentToolDefinitions(input: {
         parameters: {
           type: 'object',
           properties: {
-            description: { type: 'string' },
+            description: {
+              type: 'string',
+              description:
+                "What was bought, in the member's own words, language and spelling: the message without the amount, the currency and words like «купил». Never translate, rephrase or correct it (a word may be a pet's or a person's name). From a receipt photo, the item names as printed."
+            },
             amount_major: { type: 'string' },
             currency: { type: 'string', enum: ['GEL', 'USD'] },
             payer_member_id: { type: 'string' },
