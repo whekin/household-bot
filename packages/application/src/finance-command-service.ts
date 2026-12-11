@@ -3833,6 +3833,7 @@ async function buildFinanceDashboardOnce(
         recordedAt: Temporal.Instant.from(`${record.occurredOn}T00:00:00Z`),
         billingPeriod: record.occurredOn.slice(0, 7),
         billingPeriodOverride: null,
+        coreVersion: 1,
         splitMode: 'custom_amounts' as const,
         participants: [{ memberId: record.toMemberId, shareAmountMinor: record.amountMinor }]
       }))

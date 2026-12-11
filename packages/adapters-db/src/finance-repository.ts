@@ -28,7 +28,11 @@ import { createContributionRepository, storedShares } from './contribution-repos
 import { createRepaymentRepository } from './repayment-repository'
 import { createUtilityBillImportRepository } from './utility-bill-import-repository'
 import { randomUUID } from 'node:crypto'
-import { billingPeriodForPurchaseConfirmedAt } from './purchase-billing-period'
+import {
+  billingPeriodForPurchaseConfirmedAt,
+  purchaseEffectiveBillingPeriod,
+  shareLockPurchaseReviewBills
+} from './purchase-billing-period'
 import { nextPaymentFundingPhase } from './payment-funding-phase'
 
 type FinanceTransaction = Parameters<
@@ -267,6 +271,7 @@ export function createDbFinanceRepository(
         recordedAt: schema.purchaseMessages.ingestedAt,
         billingPeriod: schema.purchaseMessages.billingPeriod,
         billingPeriodOverride: schema.purchaseMessages.billingPeriodOverride,
+        coreVersion: schema.purchaseMessages.coreVersion,
         splitMode: schema.purchaseMessages.participantSplitMode
       })
       .from(schema.purchaseMessages)
@@ -305,6 +310,7 @@ export function createDbFinanceRepository(
       recordedAt: instantFromDatabaseValue(row.recordedAt)!,
       billingPeriod: row.billingPeriod,
       billingPeriodOverride: row.billingPeriodOverride,
+      coreVersion: row.coreVersion,
       splitMode: row.splitMode === 'custom_amounts' ? 'custom_amounts' : 'equal',
       participants: participantsByPurchaseId.get(row.id) ?? []
     }
@@ -468,6 +474,58 @@ export function createDbFinanceRepository(
       ...paymentFundingFields(row),
       recordedAt: instantFromDatabaseValue(row.recordedAt)!
     }))
+  }
+
+  /**
+   * Lock order for every write that takes more than one (HOUSEBOT-100 §Consistency,
+   * HOUSEBOT-101): the purchase rows first, then the purchase review bill rows, then
+   * `billing_cycles`. A purchase that is changed is taken `FOR NO KEY UPDATE` (the lock
+   * its own `UPDATE` takes); one that is only referenced, `FOR KEY SHARE` (the lock a
+   * foreign key takes).
+   */
+  async function lockPurchases(
+    tx: FinanceTransaction,
+    purchaseIds: readonly string[],
+    strength: 'no key update' | 'update' | 'key share'
+  ) {
+    const ids = [...new Set(purchaseIds)].sort()
+    if (ids.length === 0) return []
+    return tx
+      .select({
+        id: schema.purchaseMessages.id,
+        billingPeriod: schema.purchaseMessages.billingPeriod,
+        billingPeriodOverride: schema.purchaseMessages.billingPeriodOverride,
+        recordedAt: schema.purchaseMessages.ingestedAt
+      })
+      .from(schema.purchaseMessages)
+      .where(
+        and(
+          eq(schema.purchaseMessages.householdId, householdId),
+          inArray(schema.purchaseMessages.id, ids)
+        )
+      )
+      .orderBy(schema.purchaseMessages.id)
+      .for(strength)
+  }
+
+  /**
+   * Holds back a release of the bills these locked purchases are in (and `alsoPeriods`)
+   * until this write commits: see `shareLockPurchaseReviewBills`.
+   */
+  async function lockItemBills(
+    tx: FinanceTransaction,
+    lockedPurchases: readonly {
+      billingPeriod: string | null
+      billingPeriodOverride: string | null
+      recordedAt: Date
+    }[],
+    alsoPeriods: readonly (string | null)[] = [],
+    options: { ensure?: boolean } = {}
+  ) {
+    const periods = await Promise.all(
+      lockedPurchases.map((purchase) => purchaseEffectiveBillingPeriod(tx, householdId, purchase))
+    )
+    await shareLockPurchaseReviewBills(tx, householdId, [...periods, ...alsoPeriods], options)
   }
 
   async function markOpenPaymentBalancesPending(tx: FinanceTransaction) {
@@ -979,42 +1037,51 @@ export function createDbFinanceRepository(
 
       const member = memberRows[0]
 
-      await db.insert(schema.purchaseMessages).values({
-        id: purchaseId,
-        householdId,
-        cycleId: input.cycleId,
-        senderMemberId: input.createdByMemberId,
-        payerMemberId: input.payerMemberId,
-        senderTelegramUserId: 'miniapp',
-        senderDisplayName: member?.displayName ?? 'Mini App',
-        telegramChatId: 'miniapp',
-        telegramMessageId: purchaseId,
-        telegramThreadId: 'miniapp',
-        telegramUpdateId: purchaseId,
-        rawText: input.description ?? '',
-        messageSentAt: instantToDate(input.occurredAt),
-        parsedItemDescription: input.description,
-        parsedAmountMinor: input.amountMinor,
-        parsedCurrency: input.currency,
-        participantSplitMode: input.splitMode ?? 'equal',
-        processingStatus: 'confirmed',
-        billingPeriod: await billingPeriodForPurchaseConfirmedAt(db, householdId, nowInstant()),
-        parserError: null,
-        needsReview: 0
-      })
-
-      if (input.participants && input.participants.length > 0) {
-        await db.insert(schema.purchaseMessageParticipants).values(
-          input.participants.map(
-            (p: { memberId: string; included?: boolean; shareAmountMinor: bigint | null }) => ({
-              purchaseMessageId: purchaseId,
-              memberId: p.memberId,
-              included: (p.included ?? true) ? 1 : 0,
-              shareAmountMinor: p.shareAmountMinor
-            })
-          )
+      // A new item of its bill: a release deciding on that bill sees it or waits for it.
+      await db.transaction(async (tx) => {
+        const billingPeriod = await billingPeriodForPurchaseConfirmedAt(
+          tx,
+          householdId,
+          nowInstant()
         )
-      }
+        await shareLockPurchaseReviewBills(tx, householdId, [billingPeriod])
+        await tx.insert(schema.purchaseMessages).values({
+          id: purchaseId,
+          householdId,
+          cycleId: input.cycleId,
+          senderMemberId: input.createdByMemberId,
+          payerMemberId: input.payerMemberId,
+          senderTelegramUserId: 'miniapp',
+          senderDisplayName: member?.displayName ?? 'Mini App',
+          telegramChatId: 'miniapp',
+          telegramMessageId: purchaseId,
+          telegramThreadId: 'miniapp',
+          telegramUpdateId: purchaseId,
+          rawText: input.description ?? '',
+          messageSentAt: instantToDate(input.occurredAt),
+          parsedItemDescription: input.description,
+          parsedAmountMinor: input.amountMinor,
+          parsedCurrency: input.currency,
+          participantSplitMode: input.splitMode ?? 'equal',
+          processingStatus: 'confirmed',
+          billingPeriod,
+          parserError: null,
+          needsReview: 0
+        })
+
+        if (input.participants && input.participants.length > 0) {
+          await tx.insert(schema.purchaseMessageParticipants).values(
+            input.participants.map(
+              (p: { memberId: string; included?: boolean; shareAmountMinor: bigint | null }) => ({
+                purchaseMessageId: purchaseId,
+                memberId: p.memberId,
+                included: (p.included ?? true) ? 1 : 0,
+                shareAmountMinor: p.shareAmountMinor
+              })
+            )
+          )
+        }
+      })
 
       const rows = await db
         .select({
@@ -1027,6 +1094,7 @@ export function createDbFinanceRepository(
           recordedAt: schema.purchaseMessages.ingestedAt,
           billingPeriod: schema.purchaseMessages.billingPeriod,
           billingPeriodOverride: schema.purchaseMessages.billingPeriodOverride,
+          coreVersion: schema.purchaseMessages.coreVersion,
           splitMode: schema.purchaseMessages.participantSplitMode
         })
         .from(schema.purchaseMessages)
@@ -1058,6 +1126,7 @@ export function createDbFinanceRepository(
         recordedAt: instantFromDatabaseValue(row.recordedAt)!,
         billingPeriod: row.billingPeriod,
         billingPeriodOverride: row.billingPeriodOverride,
+        coreVersion: row.coreVersion,
         cyclePeriod: null,
         splitMode: row.splitMode as 'equal' | 'custom_amounts',
         participants: participantRows.map((p) => ({
@@ -1070,6 +1139,15 @@ export function createDbFinanceRepository(
 
     async setPurchaseBillingPeriodOverride(input) {
       return await db.transaction(async (tx) => {
+        const [locked] = await lockPurchases(tx, [input.purchaseId], 'no key update')
+        if (!locked) return false
+        // The bill it leaves and the bill it goes to.
+        const leaving = await purchaseEffectiveBillingPeriod(tx, householdId, locked)
+        const entering = await purchaseEffectiveBillingPeriod(tx, householdId, {
+          ...locked,
+          billingPeriodOverride: input.billingPeriodOverride
+        })
+        await shareLockPurchaseReviewBills(tx, householdId, [leaving, entering])
         // Locks the open cycles, so the month cannot close under this write.
         const open = await tx
           .select({ id: schema.billingCycles.id })
@@ -1085,7 +1163,13 @@ export function createDbFinanceRepository(
         if (open.length === 0) return false
         const rows = await tx
           .update(schema.purchaseMessages)
-          .set({ billingPeriodOverride: input.billingPeriodOverride })
+          .set({
+            billingPeriodOverride: input.billingPeriodOverride,
+            // Another bill is another purchase to review (HOUSEBOT-101). A retry, or an
+            // override naming the bill the purchase is in anyway, is not. Compared as
+            // the service reads the bill; the row is locked, so it cannot move meanwhile.
+            coreVersion: sql`${schema.purchaseMessages.coreVersion} + ${leaving === entering ? 0 : 1}`
+          })
           .where(
             and(
               eq(schema.purchaseMessages.householdId, householdId),
@@ -1100,10 +1184,21 @@ export function createDbFinanceRepository(
 
     async updateParsedPurchase(input) {
       return await db.transaction(async (tx) => {
+        await lockItemBills(tx, await lockPurchases(tx, [input.purchaseId], 'no key update'), [], {
+          ensure: input.ensureReviewBill === true
+        })
         await markOpenPaymentBalancesPending(tx)
         const rows = await tx
           .update(schema.purchaseMessages)
           .set({
+            // What the purchase is (amount, currency, payer) changed: its reviews need doing
+            // again (HOUSEBOT-101). Compared with the row as stored, so a retry, a new
+            // description, date or split keeps them.
+            coreVersion: sql`${schema.purchaseMessages.coreVersion} + case when ${schema.purchaseMessages.parsedAmountMinor} is distinct from ${input.amountMinor.toString()}::bigint or ${schema.purchaseMessages.parsedCurrency} is distinct from ${input.currency}::text${
+              input.payerMemberId
+                ? sql` or ${schema.purchaseMessages.payerMemberId} is distinct from ${input.payerMemberId}::uuid`
+                : sql``
+            } then 1 else 0 end`,
             parsedAmountMinor: input.amountMinor,
             parsedCurrency: input.currency,
             parsedItemDescription: input.description,
@@ -1143,6 +1238,7 @@ export function createDbFinanceRepository(
             recordedAt: schema.purchaseMessages.ingestedAt,
             billingPeriod: schema.purchaseMessages.billingPeriod,
             billingPeriodOverride: schema.purchaseMessages.billingPeriodOverride,
+            coreVersion: schema.purchaseMessages.coreVersion,
             splitMode: schema.purchaseMessages.participantSplitMode
           })
 
@@ -1190,6 +1286,7 @@ export function createDbFinanceRepository(
           recordedAt: instantFromDatabaseValue(row.recordedAt)!,
           billingPeriod: row.billingPeriod,
           billingPeriodOverride: row.billingPeriodOverride,
+          coreVersion: row.coreVersion,
           cyclePeriod: null,
           splitMode: row.splitMode === 'custom_amounts' ? 'custom_amounts' : 'equal',
           participants: participants.map((participant) => ({
@@ -1204,6 +1301,7 @@ export function createDbFinanceRepository(
 
     async deleteParsedPurchase(purchaseId) {
       return db.transaction(async (tx) => {
+        await lockItemBills(tx, await lockPurchases(tx, [purchaseId], 'update'))
         await markOpenPaymentBalancesPending(tx)
         const rows = await tx
           .delete(schema.purchaseMessages)
@@ -1287,7 +1385,10 @@ export function createDbFinanceRepository(
           const [purchase] = await tx
             .select({
               splitMode: schema.purchaseMessages.participantSplitMode,
-              processingStatus: schema.purchaseMessages.processingStatus
+              processingStatus: schema.purchaseMessages.processingStatus,
+              billingPeriod: schema.purchaseMessages.billingPeriod,
+              billingPeriodOverride: schema.purchaseMessages.billingPeriodOverride,
+              recordedAt: schema.purchaseMessages.ingestedAt
             })
             .from(schema.purchaseMessages)
             .where(
@@ -1344,6 +1445,7 @@ export function createDbFinanceRepository(
             return { status: 'at_least_one_required' as const }
           }
 
+          await lockItemBills(tx, [purchase], [], { ensure: input.ensureReviewBill === true })
           await markOpenPaymentBalancesPending(tx)
           await tx
             .update(schema.purchaseMessageParticipants)
@@ -1716,6 +1818,13 @@ export function createDbFinanceRepository(
 
     async replacePaymentPurchaseAllocations(input) {
       await db.transaction(async (tx) => {
+        await lockPurchases(
+          tx,
+          input.allocations.flatMap((allocation) =>
+            allocation.sourceKind === 'transfer' ? [] : [allocation.purchaseId]
+          ),
+          'key share'
+        )
         const [locked] = await tx
           .select()
           .from(schema.billingCycles)
@@ -3070,6 +3179,7 @@ export function createDbFinanceRepository(
           recordedAt: schema.purchaseMessages.ingestedAt,
           billingPeriod: schema.purchaseMessages.billingPeriod,
           billingPeriodOverride: schema.purchaseMessages.billingPeriodOverride,
+          coreVersion: schema.purchaseMessages.coreVersion,
           splitMode: schema.purchaseMessages.participantSplitMode
         })
         .from(schema.purchaseMessages)
@@ -3107,6 +3217,7 @@ export function createDbFinanceRepository(
         recordedAt: instantFromDatabaseValue(row.recordedAt)!,
         billingPeriod: row.billingPeriod,
         billingPeriodOverride: row.billingPeriodOverride,
+        coreVersion: row.coreVersion,
         splitMode: row.splitMode === 'custom_amounts' ? 'custom_amounts' : 'equal',
         participants: participantsByPurchaseId.get(row.id) ?? []
       }))
@@ -3127,6 +3238,7 @@ export function createDbFinanceRepository(
           recordedAt: schema.purchaseMessages.ingestedAt,
           billingPeriod: schema.purchaseMessages.billingPeriod,
           billingPeriodOverride: schema.purchaseMessages.billingPeriodOverride,
+          coreVersion: schema.purchaseMessages.coreVersion,
           splitMode: schema.purchaseMessages.participantSplitMode
         })
         .from(schema.purchaseMessages)
@@ -3163,6 +3275,7 @@ export function createDbFinanceRepository(
         recordedAt: instantFromDatabaseValue(row.recordedAt)!,
         billingPeriod: row.billingPeriod,
         billingPeriodOverride: row.billingPeriodOverride,
+        coreVersion: row.coreVersion,
         splitMode: row.splitMode === 'custom_amounts' ? 'custom_amounts' : 'equal',
         participants: participantsByPurchaseId.get(row.id) ?? []
       }))
@@ -3209,6 +3322,7 @@ export function createDbFinanceRepository(
       }
 
       await db.transaction(async (tx) => {
+        await lockPurchases(tx, [input.purchaseId], 'key share')
         await markOpenPaymentBalancesPending(tx)
         const [cycle] = await tx
           .select()

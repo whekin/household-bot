@@ -88,6 +88,8 @@ export interface HouseholdBillingSettingsRecord {
   preferredUtilityPayerMemberId: string | null
   timezone: string
   rentPaymentDestinations: readonly HouseholdRentPaymentDestination[] | null
+  /** Each member checks the bill's purchases before it goes out (HOUSEBOT-101); off when absent. */
+  purchaseReviewEnabled?: boolean
 }
 
 export interface HouseholdAssistantConfigRecord {
@@ -221,6 +223,7 @@ export interface HouseholdConfigurationRepository {
     preferredUtilityPayerMemberId?: string | null
     timezone?: string
     rentPaymentDestinations?: readonly HouseholdRentPaymentDestination[] | null
+    purchaseReviewEnabled?: boolean
   }): Promise<HouseholdBillingSettingsRecord>
   updateHouseholdAssistantConfig?(input: {
     householdId: string

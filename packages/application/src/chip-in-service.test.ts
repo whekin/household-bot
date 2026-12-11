@@ -58,6 +58,7 @@ function setup(
     recordedAt: instantFromIso('2026-12-07T10:00:00Z'),
     billingPeriod: input.billingPeriod ?? '2027-01',
     billingPeriodOverride: null,
+    coreVersion: 1,
     splitMode: 'equal',
     participants: []
   }

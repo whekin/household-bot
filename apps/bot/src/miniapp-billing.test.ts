@@ -323,6 +323,7 @@ function purchaseRecord(
     recordedAt: input.recordedAt ?? instantFromIso('2026-03-12T12:00:00.000Z'),
     billingPeriod: input.billingPeriod ?? '2026-03',
     billingPeriodOverride: input.billingPeriodOverride ?? null,
+    coreVersion: input.coreVersion ?? 1,
     splitMode: input.splitMode ?? 'equal',
     participants: input.participants ?? []
   }

@@ -1,5 +1,9 @@
 import { instantToDate, nowInstant, type Instant } from '@household/domain'
-import { billingPeriodForPurchaseConfirmedAt, chipInAskColumns } from '@household/adapters-db'
+import {
+  billingPeriodForPurchaseConfirmedAt,
+  chipInAskColumns,
+  shareLockPurchaseReviewBills
+} from '@household/adapters-db'
 import { createDbClient, schema } from '@household/db'
 import { and, asc, desc, eq, gt, inArray, lt } from 'drizzle-orm'
 
@@ -464,47 +468,57 @@ export function createPurchaseMessageRepository(databaseUrl: string): {
       }
     }
 
-    const rows = await db
-      .update(schema.purchaseMessages)
-      .set({
-        processingStatus: targetStatus,
-        ...(targetStatus === 'confirmed'
-          ? {
-              needsReview: 0,
-              // The bill still open now, not when the message came in: a purchase
-              // confirmed after its month's bill closed waits for the next one.
-              billingPeriod: await billingPeriodForPurchaseConfirmedAt(
-                db,
-                existing.householdId,
-                nowInstant()
-              )
-            }
-          : {})
-      })
-      .where(
-        and(
-          eq(schema.purchaseMessages.id, purchaseMessageId),
-          targetStatus === 'cancelled'
-            ? inArray(schema.purchaseMessages.processingStatus, [
-                'pending_confirmation',
-                'clarification_needed'
-              ])
-            : eq(schema.purchaseMessages.processingStatus, 'pending_confirmation')
+    const rows = await db.transaction(async (tx) => {
+      // The bill still open now, not when the message came in: a purchase confirmed
+      // after its month's bill closed waits for the next one. That bill's close day has
+      // not passed, so its review cannot be released yet; its review row is locked
+      // anyway (purchase first, HOUSEBOT-101), so a release racing the close moment
+      // sees this purchase or waits for it.
+      let billingPeriod: string | null = null
+      if (targetStatus === 'confirmed') {
+        await tx
+          .select({ id: schema.purchaseMessages.id })
+          .from(schema.purchaseMessages)
+          .where(eq(schema.purchaseMessages.id, purchaseMessageId))
+          .for('no key update')
+        billingPeriod = await billingPeriodForPurchaseConfirmedAt(
+          tx,
+          existing.householdId,
+          nowInstant()
         )
-      )
-      .returning({
-        id: schema.purchaseMessages.id,
-        householdId: schema.purchaseMessages.householdId,
-        senderMemberId: schema.purchaseMessages.senderMemberId,
-        payerMemberId: schema.purchaseMessages.payerMemberId,
-        senderTelegramUserId: schema.purchaseMessages.senderTelegramUserId,
-        parsedAmountMinor: schema.purchaseMessages.parsedAmountMinor,
-        parsedCurrency: schema.purchaseMessages.parsedCurrency,
-        parsedItemDescription: schema.purchaseMessages.parsedItemDescription,
-        parserConfidence: schema.purchaseMessages.parserConfidence,
-        parserMode: schema.purchaseMessages.parserMode,
-        processingStatus: schema.purchaseMessages.processingStatus
-      })
+        await shareLockPurchaseReviewBills(tx, existing.householdId, [billingPeriod])
+      }
+      return tx
+        .update(schema.purchaseMessages)
+        .set({
+          processingStatus: targetStatus,
+          ...(targetStatus === 'confirmed' ? { needsReview: 0, billingPeriod } : {})
+        })
+        .where(
+          and(
+            eq(schema.purchaseMessages.id, purchaseMessageId),
+            targetStatus === 'cancelled'
+              ? inArray(schema.purchaseMessages.processingStatus, [
+                  'pending_confirmation',
+                  'clarification_needed'
+                ])
+              : eq(schema.purchaseMessages.processingStatus, 'pending_confirmation')
+          )
+        )
+        .returning({
+          id: schema.purchaseMessages.id,
+          householdId: schema.purchaseMessages.householdId,
+          senderMemberId: schema.purchaseMessages.senderMemberId,
+          payerMemberId: schema.purchaseMessages.payerMemberId,
+          senderTelegramUserId: schema.purchaseMessages.senderTelegramUserId,
+          parsedAmountMinor: schema.purchaseMessages.parsedAmountMinor,
+          parsedCurrency: schema.purchaseMessages.parsedCurrency,
+          parsedItemDescription: schema.purchaseMessages.parsedItemDescription,
+          parserConfidence: schema.purchaseMessages.parserConfidence,
+          parserMode: schema.purchaseMessages.parserMode,
+          processingStatus: schema.purchaseMessages.processingStatus
+        })
+    })
 
     const updated = rows[0]
     if (!updated) {
@@ -823,6 +837,8 @@ export function createPurchaseMessageRepository(databaseUrl: string): {
         )
         if (!openPeriod || billingPeriod === null || billingPeriod.localeCompare(openPeriod) < 0)
           return { status: 'closed' as const }
+        // Its review row next, before the months (HOUSEBOT-101 lock order).
+        await shareLockPurchaseReviewBills(tx, existing.householdId, [billingPeriod])
         // The open bill and the one the purchase goes into, shared and oldest first: closing
         // either waits until this is saved. The open bill was looked up before the
         // transaction, so it is checked again here. A later bill may not exist yet.

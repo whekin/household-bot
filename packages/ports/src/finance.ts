@@ -61,6 +61,11 @@ export interface FinanceParsedPurchaseRecord {
   billingPeriod: string | null
   /** An admin's choice of a different bill (YYYY-MM). */
   billingPeriodOverride: string | null
+  /**
+   * Bumped when what the purchase is changes (amount, currency, payer, bill), so its
+   * reviews need doing again (HOUSEBOT-101). A re-split or new description keeps it.
+   */
+  coreVersion: number
   splitMode?: 'equal' | 'custom_amounts'
   participants?: readonly {
     id?: string
@@ -394,6 +399,12 @@ export interface FinanceRepository
       included?: boolean
       shareAmountMinor: bigint | null
     }[]
+    /**
+     * Set when this write also records the editor's own purchase review (HOUSEBOT-101):
+     * the bill's review row is created and locked right after the purchase row, before
+     * the months, as `writePurchaseReview` with `purchaseLock: 'update'` requires.
+     */
+    ensureReviewBill?: boolean
   }): Promise<FinanceParsedPurchaseRecord | null>
   deleteParsedPurchase(purchaseId: string): Promise<boolean>
   getParsedPurchase(purchaseId: string): Promise<FinanceParsedPurchaseRecord | null>
@@ -403,6 +414,12 @@ export interface FinanceRepository
     purchaseId: string
     actorTelegramUserId: string
     included: boolean
+    /**
+     * Set when this write also records the editor's own purchase review (HOUSEBOT-101):
+     * the bill's review row is created and locked right after the purchase row, before
+     * the months, as `writePurchaseReview` with `purchaseLock: 'update'` requires.
+     */
+    ensureReviewBill?: boolean
   }): Promise<FinanceSavedPurchaseParticipationResult>
   getPurchaseTopicMessage(purchaseId: string): Promise<FinancePurchaseTopicMessageRecord | null>
   upsertPurchaseTopicMessage(input: {

@@ -87,6 +87,7 @@ function repository(
       recordedAt: input.occurredAt,
       billingPeriod: null,
       billingPeriodOverride: null,
+      coreVersion: 1,
       splitMode: input.splitMode ?? 'equal',
       participants:
         input.participants?.map((p) => ({
@@ -221,7 +222,8 @@ function repository(
         occurredAt: instantFromIso('2026-03-12T11:00:00.000Z'),
         recordedAt: instantFromIso('2026-03-12T11:00:00.000Z'),
         billingPeriod: cycle.period,
-        billingPeriodOverride: null
+        billingPeriodOverride: null,
+        coreVersion: 1
       }
     ],
     listParsedPurchases: async () => [
@@ -237,7 +239,8 @@ function repository(
         occurredAt: instantFromIso('2026-03-12T11:00:00.000Z'),
         recordedAt: instantFromIso('2026-03-12T11:00:00.000Z'),
         billingPeriod: cycle.period,
-        billingPeriodOverride: null
+        billingPeriodOverride: null,
+        coreVersion: 1
       }
     ],
     listPaymentPurchaseAllocations: async () => [],
@@ -923,6 +926,7 @@ describe('createMiniAppDashboardHandler', () => {
         recordedAt: instantFromIso('2026-03-12T11:00:00.000Z'),
         billingPeriod: '2026-03',
         billingPeriodOverride: null,
+        coreVersion: 1,
         splitMode: 'custom_amounts',
         participants: [
           {

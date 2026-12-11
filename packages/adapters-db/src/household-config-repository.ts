@@ -277,6 +277,7 @@ function toHouseholdBillingSettingsRecord(row: {
   preferredUtilityPayerMemberId: string | null
   timezone: string
   rentPaymentDestinations: unknown
+  purchaseReviewEnabled: boolean
 }): HouseholdBillingSettingsRecord {
   return {
     householdId: row.householdId,
@@ -292,7 +293,8 @@ function toHouseholdBillingSettingsRecord(row: {
     utilitiesReminderDay: row.utilitiesReminderDay,
     preferredUtilityPayerMemberId: row.preferredUtilityPayerMemberId,
     timezone: row.timezone,
-    rentPaymentDestinations: parseRentPaymentDestinations(row.rentPaymentDestinations)
+    rentPaymentDestinations: parseRentPaymentDestinations(row.rentPaymentDestinations),
+    purchaseReviewEnabled: row.purchaseReviewEnabled
   }
 }
 
@@ -1046,7 +1048,8 @@ export function createDbHouseholdConfigurationRepository(databaseUrl: string): {
           preferredUtilityPayerMemberId:
             schema.householdBillingSettings.preferredUtilityPayerMemberId,
           timezone: schema.householdBillingSettings.timezone,
-          rentPaymentDestinations: schema.householdBillingSettings.rentPaymentDestinations
+          rentPaymentDestinations: schema.householdBillingSettings.rentPaymentDestinations,
+          purchaseReviewEnabled: schema.householdBillingSettings.purchaseReviewEnabled
         })
         .from(schema.householdBillingSettings)
         .where(eq(schema.householdBillingSettings.householdId, householdId))
@@ -1140,6 +1143,9 @@ export function createDbHouseholdConfigurationRepository(databaseUrl: string): {
                 rentPaymentDestinations: input.rentPaymentDestinations
               }
             : {}),
+          ...(input.purchaseReviewEnabled !== undefined
+            ? { purchaseReviewEnabled: input.purchaseReviewEnabled }
+            : {}),
           updatedAt: instantToDate(nowInstant())
         })
         .where(eq(schema.householdBillingSettings.householdId, input.householdId))
@@ -1157,7 +1163,8 @@ export function createDbHouseholdConfigurationRepository(databaseUrl: string): {
           preferredUtilityPayerMemberId:
             schema.householdBillingSettings.preferredUtilityPayerMemberId,
           timezone: schema.householdBillingSettings.timezone,
-          rentPaymentDestinations: schema.householdBillingSettings.rentPaymentDestinations
+          rentPaymentDestinations: schema.householdBillingSettings.rentPaymentDestinations,
+          purchaseReviewEnabled: schema.householdBillingSettings.purchaseReviewEnabled
         })
 
       const row = rows[0]

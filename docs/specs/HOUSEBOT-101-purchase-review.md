@@ -5,9 +5,11 @@
 Before a bill that carries the purchase balance goes out, every member checks each
 purchase in it in the mini app. Each member either confirms it or changes their own share:
 «Не участвую», an amount, a percentage, or joins a purchase they were left off. They can
-also object. Members review purchases during the month as they come in. After the close
-day each member signs off the whole list once more. Only then is the plan drawn and
-posted. Until then the bill waits, past its due day if it has to.
+also object. Purchases come one card at a time, swiped right for «верно» or left to change
+one's share; the whole list then comes back for a final approval. Members can do this
+during the month as purchases come in. Once the close day has passed and everyone has
+approved the final list, the plan is drawn and posted. Until then the bill waits, past its
+due day if it has to.
 
 A household setting turns this on: «Проверка покупок перед счётом».
 
@@ -32,8 +34,8 @@ A household setting turns this on: «Проверка покупок перед 
 ## Decisions (owner, 2026-12-11)
 
 - Each purchase is reviewed on its own; there is no "accept all" button.
-- Members review purchases as soon as they are saved, and sign off the whole list after
-  the close day.
+- Members review purchases as soon as they are saved, one card at a time, and approve the
+  whole list at the end. The bill waits for the close day and everyone's approval.
 - Every active member reviews every purchase, including purchases they are not on.
 - When a member lowers or drops their share of an equal purchase, the rest is split
   evenly between everyone still ticked (the payer when ticked). Anyone whose share rises
@@ -43,7 +45,9 @@ A household setting turns this on: «Проверка покупок перед 
   accepts nothing without a review. Today «перенести в другой счёт» (`setPurchaseBill`)
   only pulls a purchase from a later bill into the open one and back, so phase 4 adds
   "postpone to the next bill" for a purchase that belongs to the waiting bill.
-- A list, not swipe cards (see Mini App).
+- Cards, not a list, for reviewing (2026-12-12): one purchase per screen, so each gets
+  attention; moving on always takes a decision. The whole list follows for the final
+  approval (see Mini App).
 
 ## Which bill is reviewed
 
@@ -104,11 +108,26 @@ A household setting turns this on: «Проверка покупок перед 
 
 ### What a review is tied to
 
-- `purchase_messages.core_version` is bumped in the same transaction as any of these
-  changes:
-  - amount, currency, payer, or bill (`setPurchaseBill`);
-  - an admin or payer re-split.
+- `purchase_messages.core_version` is bumped in the same transaction as a change of
+  amount, currency, payer, or bill (`setPurchaseBill`): what the purchase is. Each is
+  compared with the stored row, so a retry bumps nothing. A bill change compares the
+  purchase's bill as the service reads it (override, stored, assigned), so an override
+  naming the bill it is in anyway bumps nothing either. A re-split,
+  by the payer, an admin or a chip-in answer, does not bump it: the share rule below
+  already sends back exactly the members whose share rose. Neither does a new
+  description, so fixing a typo asks nobody again.
 - A review stores the `core_version` and the member's share at that moment (`seen_share`).
+  The share is computed under the purchase's lock, the way the settlement reads it, in
+  the purchase's currency: the ticked members' fixed amounts when any is set, else an
+  even split between the ticked (remainder by ascending member id), and for a purchase
+  with nobody ticked an even split between the active members. The client's value is
+  only compared with it.
+- A review item is a confirmed purchase of the bill it is in: its `billing_period_override`,
+  else its stored `billing_period`, else the bill its recording time falls into under the
+  household's close day (as the finance service reads it). Phase 3 may stamp a purchase
+  without a stored bill; production had none (2026-12-11).
+- A stored share below zero makes a purchase uncheckable (`invalid`) until its split is
+  fixed; the settlement reads past it.
 - A review stays valid while `core_version` is unchanged and the member's current share is
   no higher than `seen_share`. A share that drops keeps every review. A share that rises
   sends that member, often the payer, back to the purchase («Доля изменилась»).
@@ -128,10 +147,12 @@ A household setting turns this on: «Проверка покупок перед 
 
 ### Sign-off
 
-- Sign-off opens once the bill's purchases are fixed: after the close day, when no new
-  purchase can enter the bill except by an admin move.
-- It opens only when every item has a valid confirmed review from that member.
-- Each member signs off once: «Итог: 18 покупок, ваша доля 245,00 ₾ — Всё верно».
+- The final approval is the list shown at the end of the cards. It is open whenever
+  every item has a valid confirmed review from that member, also before the close day.
+- It covers the list as it stands: «Итог: 18 покупок, ваша доля 245,00 ₾ — Всё верно».
+  A purchase added later voids it, so the member reviews that card and approves again.
+- The bill needs the close day to have passed as well; from then the list can change
+  only by an edit or an admin move.
 - A sign-off stores the item set's fingerprint (sorted `purchase id:core_version`) and the
   member's total share.
 - It becomes invalid when the fingerprint changes or the member's total share rises.
@@ -144,7 +165,7 @@ A household setting turns this on: «Проверка покупок перед 
   - no objection is open;
   - every required member has a valid sign-off.
 - A bill with no items is released on the close day without sign-off.
-- Release is recorded once, under the household's bill lock. It is never taken back: a
+- Release is recorded once, under the bill's review row lock (`withBillReview`). It is never taken back: a
   later purchase change goes through the existing correction path (HOUSEBOT-096).
 - Turning the setting on applies from the first bill not yet issued. A plan that is
   already issued or locked by payments is never held back.
@@ -177,54 +198,110 @@ A household setting turns this on: «Проверка покупок перед 
 - `purchase_messages.core_version integer not null default 1`.
 - `purchase_reviews`:
   - columns: `purchase_message_id` (FK, cascade), `member_id` (FK), `household_id`,
-    `core_version`, `seen_share_minor bigint`, `status` (`confirmed` | `disputed`),
+    `core_version`, `seen_share_minor bigint >= 0`, `status` (`confirmed` | `disputed`),
     `note text null`, `updated_at`;
-  - primary key `(purchase_message_id, member_id)`, plus an index on `household_id`.
+  - primary key `(purchase_message_id, member_id)`, plus indexes on `household_id` and
+    `member_id`.
 - `purchase_review_signoffs`:
   - columns: `household_id`, `billing_period`, `member_id`, `fingerprint`,
-    `total_share_minor bigint`, `signed_at`;
-  - primary key `(household_id, billing_period, member_id)`.
+    `total_share_minor bigint >= 0`, `signed_at`;
+  - primary key `(household_id, billing_period, member_id)`, plus an index on `member_id`.
 - `purchase_review_bills`:
   - columns: `household_id`, `billing_period`, `status` (`pending` | `released`),
     `released_at`, `publish_pending boolean`, and the live card reference (`chat_id`,
     `thread_id`, `message_id`);
   - primary key `(household_id, billing_period)`.
-- Every write carries the client's `core_version` and `seen_share`. The purchase row is
-  locked first, then the bill rows (HOUSEBOT-100 §Consistency). A mismatch returns
-  `stale`, and the client reloads.
+- The repository checks that a review's or sign-off's member belongs to the household.
+- A review write carries the bill, `core_version` and share the client showed. Under the
+  purchase's lock they are compared with the stored purchase and the share computed
+  there, before the bill is touched; any mismatch returns `stale` with the current
+  values (a moved purchase creates no bill row), and the client reloads.
+- Review and sign-off writes, and taking them back, then take the bill's review row
+  shared (creating it pending) and its `billing_cycles` row shared. They are refused with
+  `released` once the bill went out, and with `closed` once its month closed.
+- The release runs in `withBillReview`: one transaction holding the bill's review row
+  exclusively (creating it first), which reads the bill's purchases with each member's
+  current share, the reviews and the sign-offs after taking it, and releases there once
+  the caller's `purchaseReviewGate` on those reads is ready. While it is held, these wait:
+  - checks, objections and sign-offs of the bill, and taking them back;
+  - every purchase write that changes the bill's items, each share-locking the review row
+    of the bill it changes right after the purchase row: `updateParsedPurchase`
+    (amount, currency, payer, split, description, date, and so the chip-in split),
+    `setSavedPurchaseParticipation`, `setPurchaseBillingPeriodOverride` (the bill left and
+    the bill entered, in period order), `deleteParsedPurchase`, `addParsedPurchase`, and
+    the bot's confirm and chip-in confirm of a proposal.
+
+  A write that waited commits after the release, as a change to a released bill (the
+  correction path); one that committed before is in the release's reads. Only an
+  existing row is locked: a bill with no row yet has no release in progress, and the
+  release creates and locks its row before reading, so a write that found none is
+  likewise either read or after.
+
+- A proposal is confirmed into the bill still open for purchases at that moment, whose
+  close day has not passed, so its review is not ready for release yet; the bot locks the
+  bill's review row anyway, so a release racing the close moment cannot miss it.
+- Lock order, for every write that takes more than one (HOUSEBOT-100 §Consistency):
+  1. the purchase rows, by id;
+  2. the bill's review row;
+  3. `billing_cycles`.
+
+  A plain confirm or objection share-locks the purchase. A write that changes the
+  purchase or its split takes it `FOR NO KEY UPDATE` up front (`purchaseLock: 'update'`),
+  so two of them queue instead of deadlocking on a lock upgrade; that is the lock an
+  `UPDATE` takes, so rows that only reference the purchase can still be inserted.
+  Payment allocation writes, which reference purchases, take them `FOR KEY SHARE` before
+  `billing_cycles`.
+
 - A share change goes through the finance service's purchase mutation path
   (`normalizePurchaseMutationSplit`, plan invalidation, reconcile), so financial
-  consistency keeps one path.
+  consistency keeps one path. Its own review is written in that transaction with
+  `writePurchaseReview(tx, …, { purchaseLock: 'update' })`. That write has locked
+  `billing_cycles` by then, so it must create the bill's review row right after the
+  purchase row (`ensureReviewBill` on `updateParsedPurchase` and
+  `setSavedPurchaseParticipation`); creating it later could wait on a concurrent check's
+  uncommitted insert of the row while that check waits on the cycles. In that mode
+  `writePurchaseReview` never inserts the row and fails when it is missing.
 
 ## Mini App
 
-- **A list, not swipe cards.**
-  - The work is mostly editing, not yes or no.
-  - 8–18 purchases fit on one screen and can be compared.
-  - A second pass touches one or two flagged items.
-  - A horizontal swipe fights the iOS back gesture and Telegram's swipe-to-close.
+- **Cards first, then the list.** The point is that each member looks at every purchase,
+  its split and their own share, quickly and with a little fun. A list puts too much on
+  one screen; reels-style scrolling lets a purchase go by unseen. So:
+  - Opening the review shows a stack of the purchases the viewer still has to check:
+    new ones, and ones that changed since («Доля изменилась», an edit, an objection
+    resolved).
+  - One purchase fills the screen: title, price, payer and date, the receipt photo if any,
+    every member's share, and in large type what it means for the viewer: «Вы должны Диме
+    3,25 ₾» or, on the viewer's own purchase, «Вам вернут 13,80 ₾».
+  - A segmented progress bar at the top, like stories, shows how many there are and which
+    one this is, so the stack never feels endless.
+  - Moving on always takes a decision. Swipe right, or «✓», confirms; the card leaves
+    with a «ВЕРНО» stamp. Swipe left, or «✎», opens the share sheet at once. The sheet's
+    «Позже» puts the card at the end of the stack; «Не согласен…» objects with a note.
+    «↶» brings the last card back.
+  - The first card ever wobbles left and right once with «← изменить · верно →»; the
+    buttons work without the gesture.
+  - Telegram's vertical swipe-to-close is turned off while the stack is open
+    (`disableVerticalSwipes`).
+- **The final list:** after the last card, the whole list for the bill:
+  - a summary that builds the purchase balance: «Вы оплатили 180,00 ₾ · ваша доля 245,00 ₾
+    · итог −65,00 ₾ в счёт». The same figure appears as the purchase line of the bill, so
+    the two always agree;
+  - every purchase as a row with the viewer's share, opening to the full split; any row
+    can still be changed;
+  - progress for the house: «Проверили 2 из 3 · ждём: Аня», and open objections;
+  - «Всё верно» approves the list (see Sign-off).
+  - The list is also where a member looks things up or compares purchases at any time.
 - **Entry points:**
   - a banner on Home while something waits for the viewer;
   - the Month tab;
   - the bot button `startapp=review_<period>`.
-- **Screen «Покупки в счёт за декабрь»:**
-  - header «Проверили 2 из 3 · ждём: Аня»;
-  - sections «Нужно проверить», «Доля изменилась», «Есть возражение», «Проверено»;
-  - each row shows the title, payer, date, price and «Ваша доля: 12,50 ₾», with
-    «✓» and «Изменить»;
-  - a row opens to show every member's share and its effect on the viewer's balance:
-    «Вы должны Ане 12,50 ₾» or, on the viewer's own purchase, «Вам вернут 25,00 ₾»;
-  - a summary at the top builds the purchase balance: «Вы оплатили 180,00 ₾ · ваша доля
-    245,00 ₾ · итог −65,00 ₾ в счёт». The same figure appears as the purchase line of the
-    bill, so the two always agree.
 - **Share sheet:**
   - modes «Поровну / Сумма / % / Не участвую», reusing `Segmented`, `AmountInput` and
     `Slider` from the chip-in sheet;
   - a live line «Остальным: Аня +2,50 ₾, Боб (оплатил) +2,50 ₾»;
   - «Сохранить» saves and confirms.
   - The payer's own purchase shows «✓» and «Не согласен» only.
-- **Sign-off:** after the close day, once the viewer's items are done:
-  «Итог за декабрь: 18 покупок, ваша доля 245,00 ₾» → «Всё верно».
 - **Settings:** «Проверка покупок перед счётом» (admin), disabled under `separate`.
 - Copy: impersonal «вы», gender-neutral, terse.
 

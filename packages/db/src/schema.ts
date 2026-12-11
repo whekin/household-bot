@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm'
 import {
   bigint,
+  boolean,
   check,
   date,
   index,
@@ -43,6 +44,8 @@ export const householdBillingSettings = pgTable(
     preferredUtilityPayerMemberId: uuid('preferred_utility_payer_member_id'),
     timezone: text('timezone').default('Asia/Tbilisi').notNull(),
     rentPaymentDestinations: jsonb('rent_payment_destinations'),
+    // Each member checks the bill's purchases before it goes out (HOUSEBOT-101).
+    purchaseReviewEnabled: boolean('purchase_review_enabled').default(false).notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull()
   },
@@ -443,6 +446,9 @@ export const purchaseMessages = pgTable(
     billingPeriod: text('billing_period'),
     // An admin's choice of a different bill, overriding `billingPeriod`.
     billingPeriodOverride: text('billing_period_override'),
+    // Bumped when what the purchase is changes (amount, currency, payer, bill): every
+    // review of it then needs doing again. A re-split or a new description does not.
+    coreVersion: integer('core_version').default(1).notNull(),
     ingestedAt: timestamp('ingested_at', { withTimezone: true }).defaultNow().notNull()
   },
   (table) => ({
@@ -1356,6 +1362,101 @@ export const householdChoreEvents = pgTable(
     kindCheck: check(
       'household_chore_events_kind_check',
       sql`${table.kind} in ('taken', 'released', 'done', 'skipped')`
+    )
+  })
+)
+
+/**
+ * A member's check of one purchase before the bill (HOUSEBOT-101): confirmed or
+ * disputed, for the purchase as it was (`core_version`) and the share they saw.
+ */
+export const purchaseReviews = pgTable(
+  'purchase_reviews',
+  {
+    purchaseMessageId: uuid('purchase_message_id')
+      .notNull()
+      .references(() => purchaseMessages.id, { onDelete: 'cascade' }),
+    memberId: uuid('member_id')
+      .notNull()
+      .references(() => members.id, { onDelete: 'cascade' }),
+    householdId: uuid('household_id')
+      .notNull()
+      .references(() => households.id, { onDelete: 'cascade' }),
+    coreVersion: integer('core_version').notNull(),
+    seenShareMinor: bigint('seen_share_minor', { mode: 'bigint' }).notNull(),
+    status: text('status').notNull(),
+    note: text('note'),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull()
+  },
+  (table) => ({
+    pk: primaryKey({ columns: [table.purchaseMessageId, table.memberId] }),
+    householdIdx: index('purchase_reviews_household_idx').on(table.householdId),
+    memberIdx: index('purchase_reviews_member_idx').on(table.memberId),
+    statusCheck: check(
+      'purchase_reviews_status',
+      sql`${table.status} in ('confirmed', 'disputed')`
+    ),
+    shareCheck: check('purchase_reviews_share', sql`${table.seenShareMinor} >= 0`)
+  })
+)
+
+/** A member's approval of a bill's whole purchase list, as it stood (its fingerprint). */
+export const purchaseReviewSignoffs = pgTable(
+  'purchase_review_signoffs',
+  {
+    householdId: uuid('household_id')
+      .notNull()
+      .references(() => households.id, { onDelete: 'cascade' }),
+    billingPeriod: text('billing_period').notNull(),
+    memberId: uuid('member_id')
+      .notNull()
+      .references(() => members.id, { onDelete: 'cascade' }),
+    fingerprint: text('fingerprint').notNull(),
+    totalShareMinor: bigint('total_share_minor', { mode: 'bigint' }).notNull(),
+    signedAt: timestamp('signed_at', { withTimezone: true }).defaultNow().notNull()
+  },
+  (table) => ({
+    pk: primaryKey({ columns: [table.householdId, table.billingPeriod, table.memberId] }),
+    memberIdx: index('purchase_review_signoffs_member_idx').on(table.memberId),
+    shareCheck: check('purchase_review_signoffs_share', sql`${table.totalShareMinor} >= 0`),
+    periodCheck: check(
+      'purchase_review_signoffs_period',
+      sql`${table.billingPeriod} ~ '^[0-9]{4}-[0-9]{2}$'`
+    )
+  })
+)
+
+/**
+ * A bill waiting for its purchase review, released once. `publish_pending` keeps the
+ * intent to post the plan, so a reminder that ran while it waited cannot swallow it.
+ */
+export const purchaseReviewBills = pgTable(
+  'purchase_review_bills',
+  {
+    householdId: uuid('household_id')
+      .notNull()
+      .references(() => households.id, { onDelete: 'cascade' }),
+    billingPeriod: text('billing_period').notNull(),
+    status: text('status').default('pending').notNull(),
+    releasedAt: timestamp('released_at', { withTimezone: true }),
+    publishPending: boolean('publish_pending').default(false).notNull(),
+    // The live status card in the payments topic.
+    cardChatId: text('card_chat_id'),
+    cardThreadId: text('card_thread_id'),
+    cardMessageId: text('card_message_id'),
+    createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull()
+  },
+  (table) => ({
+    pk: primaryKey({ columns: [table.householdId, table.billingPeriod] }),
+    statusCheck: check(
+      'purchase_review_bills_status',
+      sql`(${table.status} = 'pending' and ${table.releasedAt} is null)
+        or (${table.status} = 'released' and ${table.releasedAt} is not null)`
+    ),
+    periodCheck: check(
+      'purchase_review_bills_period',
+      sql`${table.billingPeriod} ~ '^[0-9]{4}-[0-9]{2}$'`
     )
   })
 )

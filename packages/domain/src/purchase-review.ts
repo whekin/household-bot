@@ -182,7 +182,7 @@ export interface PurchaseReviewGateInput {
     purchaseId: string
     states: ReadonlyMap<string, PurchaseReviewState>
   }[]
-  /** Whether the close day has passed, so the list is final and can be signed off. */
+  /** Whether the close day has passed: the list is final, and a missing approval is owed. */
   signOffOpen: boolean
   /** Members whose sign-off holds for the list as it is now. */
   signedOffIds: ReadonlySet<string>

@@ -43,12 +43,13 @@ function expectedCurrentCyclePeriod(timezone: string): string {
 
 type FinanceParsedPurchaseFixture = Omit<
   FinanceParsedPurchaseRecord,
-  'createdByMemberId' | 'recordedAt' | 'billingPeriod' | 'billingPeriodOverride'
+  'createdByMemberId' | 'recordedAt' | 'billingPeriod' | 'billingPeriodOverride' | 'coreVersion'
 > & {
   createdByMemberId?: string | null
   recordedAt?: Instant
   billingPeriod?: string | null
   billingPeriodOverride?: string | null
+  coreVersion?: number
 }
 
 // Unless a fixture says otherwise, a purchase goes into the bill of its own month,
@@ -64,7 +65,8 @@ function purchaseRecord(fixture: FinanceParsedPurchaseFixture): FinanceParsedPur
     recordedAt:
       fixture.recordedAt ?? fixture.occurredAt ?? instantFromIso('2026-03-12T11:00:00.000Z'),
     billingPeriod: fixture.billingPeriod === undefined ? ownMonth : fixture.billingPeriod,
-    billingPeriodOverride: fixture.billingPeriodOverride ?? null
+    billingPeriodOverride: fixture.billingPeriodOverride ?? null,
+    coreVersion: fixture.coreVersion ?? 1
   }
 }
 
