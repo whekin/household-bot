@@ -151,7 +151,7 @@ export function EntrySheet({
             <Row label={copy.entryDate}>{formatFriendlyDate(entry.occurredAt, locale)}</Row>
           ) : null}
           {billingPeriod ? (
-            <Row label={copy.entryBill}>
+            <Row label={copy.purchaseBillMonthLabel}>
               <span className="inline-block first-letter:uppercase">
                 {formatCyclePeriod(billingPeriod, locale)}
               </span>

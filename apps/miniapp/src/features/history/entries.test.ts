@@ -2,7 +2,8 @@ import { describe, expect, test } from 'bun:test'
 
 import type { MiniAppDashboard } from '../../api'
 import { purchaseDraftForEntry } from '../../lib/ledger-helpers'
-import { purchaseShareForMember } from './entries'
+import { dictionary } from '../../i18n'
+import { entryTitle, purchaseShareForMember } from './entries'
 
 // $10.01 bought in dollars, counted as ₾27.03 in the bill; Bob chipped in $5.00.
 const dollarPurchase: MiniAppDashboard['ledger'][number] = {
@@ -49,4 +50,11 @@ describe('a purchase in another currency', () => {
       '5.00'
     ])
   })
+})
+
+test('utility names survive the merged dictionary alongside the purchase month label', () => {
+  const bill = { ...dollarPurchase, kind: 'utility' as const, title: 'GWP' }
+  expect(entryTitle(bill, dictionary.en)).toBe('GWP bill')
+  expect(entryTitle(bill, dictionary.ru)).toBe('Счёт: GWP')
+  expect(dictionary.ru.purchaseBillMonthLabel).toBe('В счёте за')
 })
