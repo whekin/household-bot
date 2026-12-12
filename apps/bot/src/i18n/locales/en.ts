@@ -17,6 +17,7 @@ const plural = (count: number, one: string, many: string) => (count === 1 ? one 
 export const enBotTranslations: BotTranslationCatalog = {
   localeName: 'English',
   commands: {
+    notifications: 'Upcoming reminders',
     start: 'Start',
     help: 'What the bot can do',
     home: 'Household menu',
@@ -30,6 +31,8 @@ export const enBotTranslations: BotTranslationCatalog = {
   },
   help: {
     intro: '🏠 What the bot can do',
+    chores: '🧹 Chores — “Kojori, change the sponge every two weeks”.',
+    reminders: '⏰ Reminders — “Kojori, remind me tomorrow at 10”. See /notifications.',
     purchases: '🛒 Purchase — write in the purchases topic what you bought and for how much.',
     payments: '✅ Payment — write in the payments topic, for example "rent paid".',
     bill: '💸 What to pay — /bill',
@@ -46,6 +49,7 @@ export const enBotTranslations: BotTranslationCatalog = {
     balancesButton: '🛒 Purchases',
     fullBillButton: '🔎 Details',
     menuButton: '‹ Menu',
+    choresButton: '🧹 Chores',
     miniAppButton: '📱 App',
     setupButton: '⚙️ Setup',
     feedbackButton: '🕶 Anonymous',

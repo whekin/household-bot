@@ -1,3 +1,4 @@
+import { FinanceWriteRefusedError } from '@household/ports'
 import type {
   FinanceCommandService,
   FinanceDashboard,
@@ -30,7 +31,7 @@ import type { OverdueDigestService } from './overdue-digest'
 
 // An optional member id names the payer: receipt replies record the sender's payment.
 const PAYMENT_REMINDER_PAID_PATTERN = new RegExp(
-  `^${PAYMENT_REMINDER_PAID_CALLBACK_PREFIX}(rent|utilities):(\\d{4}-\\d{2})(?::([0-9a-f-]{36}))?$`
+  `^${PAYMENT_REMINDER_PAID_CALLBACK_PREFIX}(rent|utilities):(\\d{4}-\\d{2})(?::([0-9a-f-]{36}|[0-9a-f]{32}))?(?::([A-Za-z0-9_-]{8}))?$`
 )
 const PAYMENT_REMINDER_DETAILS_PATTERN = new RegExp(
   `^${PAYMENT_REMINDER_DETAILS_CALLBACK_PREFIX}(rent|utilities):(\\d{4}-\\d{2}):(compact|details)$`
@@ -290,7 +291,9 @@ export function registerPaymentReminderActions(options: {
     }
 
     const actor = action.actorContext.member
-    const payerMemberId = (ctx.match as RegExpMatchArray)[3] ?? null
+    const [, , , rawPayer, revision] = ctx.match as RegExpMatchArray
+    const payerMemberId =
+      rawPayer?.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5') ?? null
     let payer: Pick<typeof actor, 'id' | 'displayName'> = actor
     if (payerMemberId && payerMemberId !== actor.id) {
       const named = (await action.service.listMembers()).find(
@@ -331,12 +334,21 @@ export function registerPaymentReminderActions(options: {
     let result: Awaited<ReturnType<FinanceCommandService['closePaymentPeriod']>>
     try {
       result = await action.service.closePaymentPeriod({
+        expectedRevision: revision ?? '',
         kind: action.kind,
         memberIds: [payer.id],
         actorMemberId: actor.id,
         periodArg: action.period
       })
     } catch (error) {
+      if (error instanceof FinanceWriteRefusedError && error.reason === 'state_changed') {
+        await safeAnswerCallback(
+          ctx,
+          { text: paymentCardCopy[action.actorContext.locale].billChanged, show_alert: true },
+          options.logger
+        )
+        return
+      }
       // Without an answer the button just spins and the member assumes it worked.
       options.logger?.error(
         { event: 'payment_reminder.mark_paid_failed', ...context, error },

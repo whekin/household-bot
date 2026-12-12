@@ -31,7 +31,7 @@ import {
   readTelegramMessageText
 } from './topic-ingestion/topic-message-primitives'
 import { buildMiniAppDirectLink } from './telegram-deep-links'
-import { PAYMENT_REMINDER_PAID_CALLBACK_PREFIX } from './payment-reminder-content'
+import { paidCallback } from './payment-reminder-content'
 
 export const UTILITY_SCREENSHOT_ACTION = 'utility_screenshot'
 const TTL_MS = 30 * 60_000
@@ -804,12 +804,24 @@ export function registerUtilityScreenshotEntry(options: {
       if (recognition.kind === 'payment_receipt' && cardPeriod) {
         // A receipt under the utilities card is a payment for that month; the card's own
         // button records it for whoever presses it, instead of a dead end.
+        const source = explicitReplyTarget(ctx.message)?.reply_markup?.inline_keyboard.flat()
+        const revision = source
+          ?.flatMap((button) =>
+            'callback_data' in button
+              ? [/^pr:p:utilities:\d{4}-\d{2}:([A-Za-z0-9_-]{8})$/.exec(button.callback_data)?.[1]]
+              : []
+          )
+          .find(Boolean)
+        if (!revision) {
+          await reply(ctx, copy.receiptNeedsCurrentBill)
+          return
+        }
         await reply(ctx, copy.receiptForCard(cardPeriod), {
           inline_keyboard: [
             [
               {
                 text: copy.receiptMarkPaidButton,
-                callback_data: `${PAYMENT_REMINDER_PAID_CALLBACK_PREFIX}utilities:${cardPeriod}`
+                callback_data: paidCallback('utilities', cardPeriod, revision)
               }
             ]
           ]

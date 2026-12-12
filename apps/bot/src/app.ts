@@ -146,6 +146,11 @@ export async function createBotRuntimeApp(): Promise<BotRuntimeApp> {
     overduePaymentDigests: overduePaymentDigestRepositoryClient
   } = repositoryClients
   const commandOptions = {
+    reminderCommandsAvailable: Boolean(
+      householdConfigurationRepositoryClient &&
+      telegramPendingActionRepositoryClient &&
+      adHocNotificationRepositoryClient
+    ),
     homeMenuAvailable: Boolean(householdConfigurationRepositoryClient),
     miniAppAvailable: Boolean(runtime.miniAppUrl),
     anonymousFeedbackAvailable: runtime.anonymousFeedbackEnabled,

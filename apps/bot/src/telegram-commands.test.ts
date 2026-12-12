@@ -17,7 +17,16 @@ describe('telegram command catalog', () => {
       isAdmin: false
     }).map((entry) => entry.command)
 
-    expect(commands).toEqual(['start', 'home', 'bill', 'app', 'anon', 'cancel', 'help'])
+    expect(commands).toEqual([
+      'start',
+      'home',
+      'bill',
+      'app',
+      'notifications',
+      'anon',
+      'cancel',
+      'help'
+    ])
   })
 
   test('filters private admin commands without group-only setup entries', () => {
@@ -27,7 +36,16 @@ describe('telegram command catalog', () => {
       isAdmin: true
     }).map((entry) => entry.command)
 
-    expect(commands).toEqual(['start', 'home', 'bill', 'app', 'anon', 'cancel', 'help'])
+    expect(commands).toEqual([
+      'start',
+      'home',
+      'bill',
+      'app',
+      'notifications',
+      'anon',
+      'cancel',
+      'help'
+    ])
     expect(commands).not.toContain('setup')
     expect(commands).not.toContain('invite')
   })
@@ -44,8 +62,17 @@ describe('telegram command catalog', () => {
       isAdmin: true
     }).map((entry) => entry.command)
 
-    expect(memberCommands).toEqual(['home', 'bill', 'help'])
-    expect(adminCommands).toEqual(['home', 'bill', 'help', 'setup', 'bind', 'invite'])
+    expect(memberCommands).toEqual(['home', 'bill', 'app', 'notifications', 'help'])
+    expect(adminCommands).toEqual([
+      'home',
+      'bill',
+      'app',
+      'notifications',
+      'help',
+      'setup',
+      'bind',
+      'invite'
+    ])
   })
 
   test('filters non-member commands to public entries only', () => {
@@ -82,7 +109,15 @@ describe('telegram command catalog', () => {
       .commands.map((command) => command.command)
 
     expect(defaultCommands).toEqual(['home', 'help'])
-    expect(privateCommands).toEqual(['home', 'bill', 'app', 'anon', 'cancel', 'help'])
+    expect(privateCommands).toEqual([
+      'home',
+      'bill',
+      'app',
+      'notifications',
+      'anon',
+      'cancel',
+      'help'
+    ])
     expect(groupCommands).toEqual(['home', 'bill', 'help'])
     expect(adminCommands).toEqual(['home', 'bill', 'help', 'setup', 'bind', 'invite'])
 
@@ -148,6 +183,7 @@ describe('telegram command catalog', () => {
     expect(text.split('\n').map((line) => line.split(' - ')[0])).toEqual([
       '/home',
       '/bill',
+      '/app',
       '/help'
     ])
     expect(text).toContain(
@@ -212,6 +248,8 @@ describe('telegram command catalog', () => {
         '',
         '🛒 Purchase — write in the purchases topic what you bought and for how much.',
         '✅ Payment — write in the payments topic, for example "rent paid".',
+        '🧹 Chores — “Kojori, change the sponge every two weeks”.',
+        '⏰ Reminders — “Kojori, remind me tomorrow at 10”. See /notifications.',
         '💸 What to pay — /bill',
         '📱 Everything in detail — in the app: /app',
         '',
@@ -242,6 +280,7 @@ describe('telegram command catalog', () => {
       'home',
       'bill',
       'app',
+      'notifications',
       'anon',
       'cancel',
       'help',

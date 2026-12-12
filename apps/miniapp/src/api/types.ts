@@ -216,6 +216,7 @@ export interface MiniAppDashboard {
     hasOverdueBalance: boolean
     isCurrentPeriod: boolean
     kinds: {
+      revision?: string
       kind: 'rent' | 'utilities'
       totalDueMajor: string
       totalPaidMajor: string

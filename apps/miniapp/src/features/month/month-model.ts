@@ -27,6 +27,7 @@ export type MemberPayment = {
 }
 
 export type KindStatus = {
+  revision: string
   kind: MoneyKind
   window: PaymentWindow
   /** The window has started, so amounts are payable now. */
@@ -62,6 +63,7 @@ export type MonthBill = {
 }
 
 export type EarlierDebt = {
+  revision: string
   key: string
   period: string
   kind: MoneyKind
@@ -117,7 +119,8 @@ function kindStatus(input: {
   const current = (dashboard.paymentPeriods ?? []).find(
     (summary) => summary.period === dashboard.period
   )
-  const rows = current?.kinds.find((entry) => entry.kind === kind)?.unresolvedMembers ?? []
+  const summary = current?.kinds.find((entry) => entry.kind === kind)
+  const rows = summary?.unresolvedMembers ?? []
   const plan = dashboard.utilityBillingPlan
 
   const members = dashboard.members
@@ -126,7 +129,7 @@ function kindStatus(input: {
       const row = rows.find(
         (entry) => entry.memberId === member.memberId && !entry.effectivelySettled
       )
-      const remainingMinor = row ? majorStringToMinor(row.remainingMajor) : 0n
+      const remainingMinor = row ? majorStringToMinor(row.suggestedAmountMajor) : 0n
 
       let paidMinor: bigint
       if (row) {
@@ -171,7 +174,9 @@ function kindStatus(input: {
         memberId: member.memberId,
         displayName: member.displayName,
         isMe: member.memberId === memberId,
-        dueMajor: minorToMajorString(paidMinor + remaining),
+        dueMajor: minorToMajorString(
+          paidMinor + (row ? majorStringToMinor(row.remainingMajor) : remaining)
+        ),
         paidMajor: minorToMajorString(paidMinor),
         remainingMajor: minorToMajorString(remaining),
         settled: remaining === 0n
@@ -184,6 +189,7 @@ function kindStatus(input: {
 
   return {
     kind,
+    revision: summary?.revision ?? '',
     window,
     // The server lists utilities as soon as bills exist, before the window starts; those
     // rows are payable, so they count as open. Rent rows only appear once rent opens.
@@ -245,7 +251,9 @@ export function buildMonthModel(input: {
     .flatMap((summary) =>
       summary.kinds.flatMap((kind) =>
         kind.unresolvedMembers
-          .filter((row) => !row.effectivelySettled && majorStringToMinor(row.remainingMajor) > 0n)
+          .filter(
+            (row) => !row.effectivelySettled && majorStringToMinor(row.suggestedAmountMajor) > 0n
+          )
           .map((row) => ({
             key: `${summary.period}:${kind.kind}:${row.memberId}`,
             period: summary.period,
@@ -253,7 +261,8 @@ export function buildMonthModel(input: {
             memberId: row.memberId,
             displayName: row.displayName,
             isMe: row.memberId === memberId,
-            amountMajor: row.remainingMajor,
+            amountMajor: row.suggestedAmountMajor,
+            revision: kind.revision ?? '',
             dueMajor: minorToMajorString(
               majorStringToMinor(row.paidMajor) + majorStringToMinor(row.remainingMajor)
             ),

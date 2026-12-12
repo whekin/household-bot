@@ -1,3 +1,4 @@
+import type { HouseholdConfigurationRepository } from './household-config'
 import type { ChipInRepository, ChipInWrite } from './chip-ins'
 import type { ContributionRepository, UtilityContribution } from './contributions'
 import type { RepaymentRepository } from './repayments'
@@ -326,6 +327,12 @@ export interface SettlementSnapshotRecord {
 
 export interface FinanceRepository
   extends RepaymentRepository, ContributionRepository, ChipInRepository {
+  /** The callback reads and records the whole bill on one locked connection.
+   * Only root database repositories supply the transaction boundary. */
+  withPaymentClose?<T>(
+    period: string,
+    run: (repository: FinanceRepository, households: HouseholdConfigurationRepository) => Promise<T>
+  ): Promise<T>
   getMemberByTelegramUserId(telegramUserId: string): Promise<FinanceMemberRecord | null>
   listMembers(): Promise<readonly FinanceMemberRecord[]>
   listCycles(): Promise<readonly FinanceCycleRecord[]>

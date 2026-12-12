@@ -9,7 +9,7 @@ import { resolveReplyLocale } from './bot-locale'
 import { escapeHtml } from './html'
 import type { BotLocale } from './i18n'
 import { paymentCardCopy } from './i18n/payment-cards'
-import { PAYMENT_REMINDER_PAID_CALLBACK_PREFIX } from './payment-reminder-content'
+import { paidCallback } from './payment-reminder-content'
 import { explicitReplyTarget } from './topic-ingestion/topic-message-primitives'
 
 // A caption that is only an amount ("116.21", "116 лари") says nothing a receipt does not.
@@ -20,6 +20,7 @@ const MEDIA_GROUP_TTL_MS = 60_000
 export interface OpenPaymentPart {
   kind: FinancePaymentKind
   period: string
+  revision?: string
   remainingMinor: bigint
 }
 
@@ -40,7 +41,8 @@ export function openPaymentParts(dashboard: FinanceDashboard, memberId: string):
         parts.push({
           kind: kind.kind,
           period: summary.period,
-          remainingMinor: member.remaining.amountMinor
+          ...(kind.revision ? { revision: kind.revision } : {}),
+          remainingMinor: member.suggestedAmount.amountMinor
         })
       }
     }
@@ -68,7 +70,7 @@ export function buildPaymentReceiptPrompt(input: {
           ),
           // The sender is in the button: a receipt is paid by whoever sent it, so
           // pressing records it for them, never for the person who pressed.
-          callback_data: `${PAYMENT_REMINDER_PAID_CALLBACK_PREFIX}${part.kind}:${part.period}:${input.memberId}`
+          callback_data: paidCallback(part.kind, part.period, part.revision, input.memberId)
         }
       ])
     }

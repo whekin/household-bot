@@ -16,6 +16,7 @@ import { majorStringToMinor, minorToMajorString } from '@/lib/money'
 export type MoneyKind = 'rent' | 'utilities'
 
 export type Obligation = {
+  revision: string
   key: string
   period: string
   kind: MoneyKind
@@ -195,7 +196,8 @@ export function buildHomeModel(input: {
         key: `${summary.period}:${kind.kind}`,
         period: summary.period,
         kind: kind.kind,
-        amountMajor: mine.remainingMajor,
+        revision: kind.revision ?? '',
+        amountMajor: mine.suggestedAmountMajor,
         dueDate,
         daysLeft,
         overdue: daysLeft < 0 || !summary.isCurrentPeriod,
@@ -271,6 +273,10 @@ export function buildHomeModel(input: {
     me && rentWindow && today < rentWindow.startDate && rentLeftMinor > 0n && !owesKind('rent')
       ? {
           key: `${period}:rent:ahead`,
+          revision:
+            dashboard.paymentPeriods
+              ?.find((p) => p.period === period)
+              ?.kinds.find((k) => k.kind === 'rent')?.revision ?? '',
           period,
           kind: 'rent' as const,
           amountMajor: minorToMajorString(rentLeftMinor),

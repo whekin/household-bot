@@ -13,6 +13,7 @@ export interface TelegramBotFeatureCapabilities {
   homeMenuAvailable?: boolean
   miniAppAvailable?: boolean
   anonymousFeedbackAvailable?: boolean
+  reminderCommandsAvailable?: boolean
   financeCommandsAvailable?: boolean
   setupCommandsAvailable?: boolean
 }
@@ -66,6 +67,8 @@ export function createTelegramBot(
     homeMenuAvailable: capabilities.homeMenuAvailable ?? true,
     miniAppAvailable: capabilities.miniAppAvailable ?? false,
     anonymousFeedbackAvailable: capabilities.anonymousFeedbackAvailable ?? false,
+    reminderCommandsAvailable:
+      capabilities.reminderCommandsAvailable ?? capabilities.financeCommandsAvailable ?? true,
     financeCommandsAvailable: capabilities.financeCommandsAvailable ?? true,
     setupCommandsAvailable:
       capabilities.setupCommandsAvailable ?? capabilities.homeMenuAvailable ?? true
@@ -74,6 +77,7 @@ export function createTelegramBot(
     | 'homeMenuAvailable'
     | 'miniAppAvailable'
     | 'anonymousFeedbackAvailable'
+    | 'reminderCommandsAvailable'
     | 'financeCommandsAvailable'
     | 'setupCommandsAvailable'
   >

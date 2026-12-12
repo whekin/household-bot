@@ -4066,7 +4066,22 @@ describe('createFinanceCommandService', () => {
     ]
 
     const service = createService(repository)
+    const quote = (await service.generateDashboard('2026-03'))?.paymentPeriods?.[0]?.kinds.find(
+      (k) => k.kind === 'rent'
+    )?.revision
+    expect(quote).toHaveLength(8)
+    await expect(
+      service.closePaymentPeriod({
+        periodArg: '2026-03',
+        kind: 'rent',
+        actorMemberId: 'alice',
+        allMembers: true,
+        expectedRevision: 'outdated'
+      })
+    ).rejects.toMatchObject({ reason: 'state_changed' })
+    expect(repository.addedPaymentRecords).toHaveLength(0)
     const result = await service.closePaymentPeriod({
+      expectedRevision: quote!,
       periodArg: '2026-03',
       kind: 'rent',
       actorMemberId: 'alice',

@@ -11,9 +11,10 @@ import { Button } from '@/components/ui/button'
 import { Sheet } from '@/components/ui/dialog'
 import { useI18n } from '@/i18n/context'
 import { cn } from '@/lib/cn'
-import { formatFriendlyDate } from '@/lib/dates'
+import { formatCyclePeriod, formatFriendlyDate } from '@/lib/dates'
 import { fxRateFromMicros } from '@/lib/fx'
 import { majorStringToMinor, minorToMajorString } from '@/lib/money'
+import { useBackButton } from '@/telegram/hooks'
 import { getTelegramWebApp, haptics } from '@/telegram/webapp'
 import { dueText } from './hero-card'
 import type { HomeModel, MyUtilityBill, Obligation } from './home-model'
@@ -71,6 +72,7 @@ export function PaySheet({
 }) {
   const { copy } = useI18n()
   const { dashboard } = useDashboard()
+  useBackButton(open ? () => onOpenChange(false) : null)
   if (!dashboard) return null
   const obligations = ahead ? (model.rentAhead ? [model.rentAhead] : []) : model.obligations
 
@@ -131,17 +133,33 @@ function ObligationBlock({
     setSaving(true)
     try {
       const result = await closeMiniAppPaymentPeriod(initData, {
+        expectedRevision: obligation.revision,
         period: obligation.period,
         kind: obligation.kind,
         memberIds: [readySession.member.id]
       })
       if (!applyDashboard(result.dashboard)) await refresh()
       showToast(
-        result.closeSummary.closedMembers.length > 0 ? copy.payMarked : copy.payAlreadyDone,
+        result.closeSummary.closedMembers.length > 0
+          ? [
+              copy.payMarked,
+              kindLabel(obligation.kind, copy),
+              formatCyclePeriod(obligation.period, locale),
+              formatMoney(
+                result.closeSummary.closedMembers[0]!.amountMajor,
+                result.closeSummary.closedMembers[0]!.currency
+              )
+            ].join(' · ')
+          : copy.payAlreadyDone,
         'success'
       )
       onDone()
     } catch (error) {
+      if (error instanceof Error && error.message === 'payment_changed') {
+        showToast(copy.payChanged, 'error')
+        await refresh()
+        return
+      }
       // Older months without a utility plan can only be recorded by an admin.
       if (!handleMiniAppRequestError(error)) {
         showToast(obligation.isCurrentPeriod ? copy.payFailed : copy.payFailedPast, 'error')
@@ -156,7 +174,12 @@ function ObligationBlock({
       <div className="flex items-center gap-3">
         <KindIcon kind={obligation.kind} />
         <div className="min-w-0 flex-1">
-          <p className="text-[15px] font-semibold">{kindLabel(obligation.kind, copy)}</p>
+          <p className="text-[15px] font-semibold">
+            {kindLabel(obligation.kind, copy)}
+            {obligation.isCurrentPeriod
+              ? ` · ${formatCyclePeriod(obligation.period, locale)}`
+              : null}
+          </p>
           <p className={cn('text-[13px]', obligation.overdue ? 'text-danger' : 'text-faint')}>
             {dueText(obligation, copy, locale)}
           </p>
@@ -212,16 +235,19 @@ function ObligationBlock({
         size="lg"
         className="mt-4 w-full"
         loading={saving}
+        disabled={dashboard.balanceUpdatePending}
         onClick={() => void markPaid()}
       >
         {!saving ? <Check className="size-4" strokeWidth={2.5} /> : null}
         {copy.payMarkPaid.replace('{amount}', formatMoney(obligation.amountMajor, currency))}
       </Button>
-      <p className="mt-2 text-center text-xs text-faint">{copy.payMarkPaidHint}</p>
+      <p className="mt-2 text-center text-xs text-faint">
+        {dashboard.balanceUpdatePending ? copy.payPending : copy.payMarkPaidHint}
+      </p>
       {obligation.kind === 'utilities' && obligation.isCurrentPeriod ? (
         <Button variant="secondary" className="mt-3 w-full" onClick={onRecordBillPayment}>
           <Wallet className="size-4" />
-          {copy.billPayOpen}
+          {copy.payDifferentAmount}
         </Button>
       ) : null}
     </section>

@@ -1748,6 +1748,7 @@ describe('utility billing action handlers', () => {
         },
         body: JSON.stringify({
           initData: initData(),
+          expectedRevision: 'snapshot',
           period: '2026-03',
           kind: 'rent',
           memberIds: ['member-123456']
@@ -1778,6 +1779,7 @@ describe('utility billing action handlers', () => {
     expect(calls).toEqual([
       {
         periodArg: '2026-03',
+        expectedRevision: 'snapshot',
         kind: 'rent',
         actorMemberId: 'member-123456',
         memberIds: ['member-123456']
@@ -1819,6 +1821,7 @@ describe('utility billing action handlers', () => {
         },
         body: JSON.stringify({
           initData: initData(),
+          expectedRevision: 'snapshot',
           period: '2026-03',
           kind: 'rent',
           memberIds: ['member-other']
@@ -1867,6 +1870,7 @@ describe('utility billing action handlers', () => {
         },
         body: JSON.stringify({
           initData: initData(),
+          expectedRevision: 'snapshot',
           period: '2026-03',
           kind: 'utilities',
           allMembers: true
@@ -1878,6 +1882,7 @@ describe('utility billing action handlers', () => {
     expect(calls).toEqual([
       {
         periodArg: '2026-03',
+        expectedRevision: 'snapshot',
         kind: 'utilities',
         actorMemberId: 'member-123456',
         allMembers: true

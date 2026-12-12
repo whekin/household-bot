@@ -363,8 +363,13 @@ export function createDbHouseholdConfigurationRepository(databaseUrl: string): {
   repository: HouseholdConfigurationRepository
   close: () => Promise<void>
 } {
-  const { db, close: closeDbClient } = createDbClient(databaseUrl)
+  const { db, close } = createDbClient(databaseUrl)
+  return { repository: bindHouseholdConfiguration(db), close }
+}
 
+export function bindHouseholdConfiguration(
+  db: Omit<ReturnType<typeof createDbClient>['db'], '$client'>
+): HouseholdConfigurationRepository {
   const defaultUtilityCategories = [
     { slug: 'internet', name: 'Internet', sortOrder: 0 },
     { slug: 'gas_water', name: 'Gas (Water)', sortOrder: 1 },
@@ -1860,10 +1865,5 @@ export function createDbHouseholdConfigurationRepository(databaseUrl: string): {
     }
   }
 
-  return {
-    repository,
-    close: async () => {
-      await closeDbClient()
-    }
-  }
+  return repository
 }

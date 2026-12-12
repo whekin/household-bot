@@ -338,6 +338,7 @@ export async function addMiniAppPayment(
 export async function closeMiniAppPaymentPeriod(
   initData: string,
   input: {
+    expectedRevision: string
     period: string
     kind: 'rent' | 'utilities'
     memberIds?: readonly string[]

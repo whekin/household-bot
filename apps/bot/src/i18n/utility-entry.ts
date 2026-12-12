@@ -138,6 +138,8 @@ const ru = {
   receiptNotBills: 'Это чек об оплате, а нужен экран со счетами к оплате. Оплата не записана.',
   receiptForCard: (period: string) =>
     `Это чек об оплате. Если это коммуналка за ${formatMonthDisplay(period, 'ru')}, отметьте оплату кнопкой ниже.`,
+  receiptNeedsCurrentBill:
+    'Оплата не записана. Откройте актуальный счёт через /bill и отметьте оплату там.',
   receiptMarkPaidButton: '✅ Отметить оплату',
   noBillsFound:
     'На скриншоте не нашлось счетов — пришлите список из Credo или TBC либо заполните шаблон. Ничего не сохранено.',
@@ -256,6 +258,7 @@ const en: typeof ru = {
     'This is a payment receipt; send the screen with bills due instead. No payment was recorded.',
   receiptForCard: (period: string) =>
     `This is a payment receipt. If it pays utilities for ${formatMonthDisplay(period, 'en')}, mark it paid with the button below.`,
+  receiptNeedsCurrentBill: 'Payment not recorded. Open /bill and mark it on the current card.',
   receiptMarkPaidButton: '✅ Mark as paid',
   noBillsFound:
     'No bills found — send the bill list from Credo or TBC, or use the template. Nothing was saved.',

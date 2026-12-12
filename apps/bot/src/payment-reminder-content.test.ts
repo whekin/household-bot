@@ -669,7 +669,9 @@ describe('payment reminder content', () => {
     expect(content.text).not.toContain('приложени')
     expect(content.text).toContain('Счета можно внести ответом на это сообщение')
     expect(markup).toContain('pr:p:utilities:2026-05')
-    expect(markup).toContain('"text":"📱 Приложение","url":"https://t.me/household_test_bot/app"')
+    expect(markup).toContain(
+      '"text":"📱 Приложение","url":"https://t.me/household_test_bot/app?startapp=pay_utilities_2026-05"'
+    )
     expect(markup).not.toContain('pr:d:')
     expect(markup).not.toContain('pr:c:')
     expect(markup).not.toContain('reminder_util:guided')
@@ -749,7 +751,9 @@ describe('payment reminder content', () => {
     expect(content.text).not.toContain('dashboard')
     expect(content.text).not.toContain('screenshot')
     expect(markup).toContain('pr:p:utilities:2026-05')
-    expect(markup).toContain('"text":"📱 App","url":"https://t.me/household_test_bot/app"')
+    expect(markup).toContain(
+      '"text":"📱 App","url":"https://t.me/household_test_bot/app?startapp=pay_utilities_2026-05"'
+    )
     expect(markup).not.toContain('pr:d:')
     expect(markup).not.toContain('reminder_util:guided')
     expect(markup).not.toContain('reminder_util:template')

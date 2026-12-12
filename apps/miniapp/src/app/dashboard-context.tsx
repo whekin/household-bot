@@ -147,7 +147,8 @@ export function DashboardProvider({
         periodOverride: requestPeriodOverride,
         todayOverride: requestTodayOverride
       }),
-    enabled: !isDemo
+    enabled: !isDemo,
+    refetchOnWindowFocus: true
   })
 
   const adminEnabled = !isDemo && effectiveIsAdmin

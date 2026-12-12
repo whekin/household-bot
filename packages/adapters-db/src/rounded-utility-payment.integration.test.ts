@@ -114,11 +114,16 @@ integration(
         (member) => member.memberId === stasId
       )!
       expect(ionAfter.vendorPaid.amountMinor).toBe(5200n)
-      expect(ionAfter.assignedThisCycle.amountMinor).toBe(
-        ionBefore.assignedThisCycle.amountMinor - 7n
+      // A split can round back to the same whole-lari assignment. Check the
+      // exact liability before rounding and the total left with the providers.
+      const unrounded = (row: typeof ionAfter) =>
+        row.assignedThisCycle.amountMinor - (row.rounding?.amountMinor ?? 0n)
+      expect(unrounded(ionAfter)).toBe(unrounded(ionBefore) - 7n)
+      expect(ionAfter.assignedThisCycle.amountMinor + stasAfter.assignedThisCycle.amountMinor).toBe(
+        2030n + 6139n
       )
       expect(stasAfter.vendorPaid.amountMinor).toBe(0n)
-      expect(stasAfter.assignedThisCycle.amountMinor).toBe(stasBefore.assignedThisCycle.amountMinor)
+      expect(unrounded(stasAfter)).toBe(unrounded(stasBefore))
       const facts = await finance.repository.listUtilityVendorPaymentFactsForCycle(cycle.id)
       const records = await finance.repository.listPaymentRecordsForCycle(cycle.id)
       expect(facts.map((fact) => fact.amountMinor).sort()).toEqual([5193n, 7n].sort())
@@ -168,9 +173,8 @@ integration(
           .amountMinor
       ).toBe(7n)
       expect(
-        otherPayer.memberSummaries.find((member) => member.memberId === stasId)?.assignedThisCycle
-          .amountMinor
-      ).toBe(stasAfter.assignedThisCycle.amountMinor - 7n)
+        unrounded(otherPayer.memberSummaries.find((member) => member.memberId === stasId)!)
+      ).toBe(unrounded(stasAfter) - 7n)
       await client.db
         .update(schema.members)
         .set({ lifecycleStatus: 'away' })

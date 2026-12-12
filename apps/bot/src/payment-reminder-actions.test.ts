@@ -1,3 +1,5 @@
+import { FinanceWriteRefusedError } from '@household/ports'
+import { paidCallback } from './payment-reminder-content'
 import { describe, expect, test } from 'bun:test'
 
 import type {
@@ -430,7 +432,8 @@ describe('registerPaymentReminderActions', () => {
         kind: 'rent',
         memberIds: ['member-1'],
         actorMemberId: 'member-1',
-        periodArg: '2026-05'
+        periodArg: '2026-05',
+        expectedRevision: ''
       }
     ])
     expect(calls[0]).toMatchObject({
@@ -480,7 +483,8 @@ describe('registerPaymentReminderActions', () => {
         kind: 'rent',
         memberIds: ['member-1'],
         actorMemberId: 'member-1',
-        periodArg: '2026-05'
+        periodArg: '2026-05',
+        expectedRevision: ''
       }
     ])
     expect(calls[0]).toMatchObject({
@@ -604,7 +608,7 @@ describe('registerPaymentReminderActions', () => {
   })
 
   describe('receipt buttons, which name the sender', () => {
-    const receiptButton = `pr:p:rent:2026-05:${RECEIPT_SENDER_ID}`
+    const receiptButton = `pr:p:rent:2026-05:${RECEIPT_SENDER_ID.replaceAll('-', '')}:123abc_-`
     // A pressed message carries its keyboard; settling strips the pressed button.
     const withButtons = (update: ReturnType<typeof rentReminderCallbackUpdate>, extra = {}) => ({
       ...update,
@@ -646,7 +650,8 @@ describe('registerPaymentReminderActions', () => {
           kind: 'rent',
           memberIds: [RECEIPT_SENDER_ID],
           actorMemberId: 'member-1',
-          periodArg: '2026-05'
+          periodArg: '2026-05',
+          expectedRevision: '123abc_-'
         }
       ])
       expect(auditEvents).toMatchObject([
@@ -788,5 +793,24 @@ describe('registerPaymentReminderActions', () => {
         text: 'Rent reminder\n✅ Recorded.'
       })
     })
+  })
+})
+
+test('a changed plan on a named utility button asks for a fresh bill without recording success', async () => {
+  const { bot, financeService, calls, auditEvents } = setupBot()
+  financeService.actorIsAdmin = true
+  let checked = false
+  financeService.closePaymentPeriod = async (input) => {
+    checked = input.expectedRevision === 'abc123_-' && input.memberIds?.[0] === RECEIPT_SENDER_ID
+    throw new FinanceWriteRefusedError('Changed', 'state_changed')
+  }
+  const data = paidCallback('utilities', '2026-05', 'abc123_-', RECEIPT_SENDER_ID)
+  expect(new TextEncoder().encode(data)).toHaveLength(64)
+  await bot.handleUpdate(rentReminderCallbackUpdate(data) as never)
+  expect(checked).toBe(true)
+  expect(auditEvents).toHaveLength(0)
+  expect(calls[0]).toMatchObject({
+    method: 'answerCallbackQuery',
+    payload: { show_alert: true, text: expect.stringContaining('/bill') }
   })
 })

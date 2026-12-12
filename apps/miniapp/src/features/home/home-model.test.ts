@@ -222,3 +222,16 @@ describe('buysSummary', () => {
     })
   })
 })
+
+test('partial rent shows the amount the confirmation records and carries the quoted revision', () => {
+  const month = period('2026-10', { rent: '89.75' })
+  month.kinds[0]!.unresolvedMembers[0]!.suggestedAmountMajor = '90.00'
+  month.kinds[0]!.revision = 'quote123'
+  const model = buildHomeModel({
+    dashboard: dashboard({ paymentPeriods: [month] }),
+    memberId: 'me',
+    today: today(18)
+  })
+  expect(model.totalDueMajor).toBe('90.00')
+  expect(model.obligations[0]).toMatchObject({ amountMajor: '90.00', revision: 'quote123' })
+})

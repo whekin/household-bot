@@ -2,7 +2,7 @@ import { and, eq } from 'drizzle-orm'
 import { createDbClient, schema } from '@household/db'
 import type { MemberRepayment, RepaymentRepository } from '@household/ports'
 
-type Db = ReturnType<typeof createDbClient>['db']
+type Db = Omit<ReturnType<typeof createDbClient>['db'], '$client'>
 function map(row: typeof schema.memberRepayments.$inferSelect): MemberRepayment {
   return {
     ...row,

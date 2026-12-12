@@ -160,3 +160,22 @@ describe('buildMonthModel', () => {
     ])
   })
 })
+
+test('rounding a partial rent payment keeps the actual total and paid amounts intact', () => {
+  const input = house()
+  const rent = input.paymentPeriods![0]!.kinds[0]!
+  rent.unresolvedMembers = [
+    {
+      ...unresolved('me', '89.75'),
+      baseDueMajor: '100.00',
+      suggestedAmountMajor: '90.00',
+      paidMajor: '10.25'
+    }
+  ]
+  const model = buildMonthModel({ dashboard: input, memberId: 'me', today: today(18) })
+  expect(model.rent.members[0]).toMatchObject({
+    dueMajor: '100.00',
+    remainingMajor: '90.00',
+    paidMajor: '10.25'
+  })
+})

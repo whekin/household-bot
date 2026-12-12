@@ -16,7 +16,7 @@ import { escapeHtml } from './html'
 import { billImageCopy } from './i18n/bill-image'
 import type { BotLocale } from './i18n'
 import { overdueDigestCopy } from './i18n/overdue-digest'
-import { PAYMENT_REMINDER_PAID_CALLBACK_PREFIX } from './payment-reminder-content'
+import { paidCallback } from './payment-reminder-content'
 
 // Telegram's caption limit is 1024; the rest is room for the "✅ Recorded." line the
 // paid button appends once every part is settled.
@@ -33,6 +33,7 @@ export interface OverduePart {
   displayName: string
   kind: FinancePaymentKind
   period: string
+  revision?: string
   /** What the paid button records: `suggestedAmount`, net of partial payments. */
   amount: Money
   /**
@@ -135,6 +136,7 @@ export function selectOverdueParts(
           displayName: member.displayName,
           kind: kindSummary.kind,
           period: summary.period,
+          ...(kindSummary.revision ? { revision: kindSummary.revision } : {}),
           amount: member.suggestedAmount,
           bills:
             kindSummary.kind === 'utilities' && summary.isCurrentPeriod
@@ -344,7 +346,7 @@ export function buildOverdueDigestMessage(
             ? label(part)
             : null
         ),
-        callback_data: `${PAYMENT_REMINDER_PAID_CALLBACK_PREFIX}${part.kind}:${part.period}:${part.memberId}`
+        callback_data: paidCallback(part.kind, part.period, part.revision, part.memberId)
       }
     ])
   }

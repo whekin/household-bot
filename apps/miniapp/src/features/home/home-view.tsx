@@ -18,12 +18,14 @@ import { ChoresCard } from './chores-card'
  * Home is about the reader: what they pay now (or that they are clear), where they
  * stand on shared buys, the chores due, and what just happened.
  */
-export function HomeView() {
+export function HomeView({ initialBill = null }: { initialBill?: string | null } = {}) {
   const session = useReadySession()
-  const { dashboard, loading, effectiveTodayOverride } = useDashboard()
+  const { dashboard, loading, effectiveTodayOverride, refresh, refreshing } = useDashboard()
   const { navigate, openBuys } = useAppNav()
-  const { locale } = useI18n()
-  const [payOpen, setPayOpen] = useState<'due' | 'ahead' | null>(null)
+  const { copy } = useI18n()
+  const [payOpen, setPayOpen] = useState<'due' | 'ahead' | 'linked' | null>(
+    initialBill ? 'linked' : null
+  )
   const [billPaying, setBillPaying] = useState(false)
 
   const model = useMemo(() => {
@@ -46,13 +48,24 @@ export function HomeView() {
     )
   }
 
+  const linked = model.obligations.find((row) => row.key === initialBill)
   return (
     <div className="space-y-3">
+      {payOpen === 'linked' && !linked ? (
+        <p role="status" className="rounded-2xl bg-card p-3 text-sm">
+          {copy.payNoLongerDue}
+        </p>
+      ) : null}
       {dashboard.balanceUpdatePending ? (
         <p role="status" className="rounded-2xl bg-util-soft p-3 text-sm text-util-ink">
-          {locale === 'ru'
-            ? 'Платёж сохранён, баланс ещё пересчитывается. Обновите страницу перед следующей оплатой.'
-            : 'Payment saved; the balance is still updating. Refresh before paying again.'}
+          {copy.payPending}{' '}
+          <button
+            className="font-semibold underline"
+            disabled={refreshing}
+            onClick={() => void refresh()}
+          >
+            {copy.reload}
+          </button>
         </p>
       ) : null}
 
@@ -73,11 +86,17 @@ export function HomeView() {
       <RecentCard ledger={dashboard.ledger} onSeeAll={() => navigate('history')} />
 
       <PaySheet
-        open={payOpen !== null}
+        open={
+          payOpen === 'linked'
+            ? Boolean(linked)
+            : payOpen === 'ahead'
+              ? Boolean(model.rentAhead)
+              : payOpen === 'due' && model.obligations.length > 0
+        }
         onOpenChange={(open) => {
           if (!open) setPayOpen(null)
         }}
-        model={model}
+        model={payOpen === 'linked' && linked ? { ...model, obligations: [linked] } : model}
         ahead={payOpen === 'ahead'}
         onRecordBillPayment={() => {
           setPayOpen(null)

@@ -1511,3 +1511,113 @@ integration(
     }
   }
 )
+
+integration(
+  'a mark-paid tap waiting on a partial receipt rechecks the quote under the cycle lock',
+  async () => {
+    const f = await fixture()
+    try {
+      await f.service.setRent('400', 'GEL', f.period)
+      const cycle = (await f.finance.repository.getCycleByPeriod(f.period))!
+      const dashboard = (await f.service.generateDashboard(f.period))!
+      const expectedRevision = dashboard.paymentPeriods![0]!.kinds.find(
+        (k) => k.kind === 'rent'
+      )!.revision!
+      expect(expectedRevision).toHaveLength(8)
+      let attempt: Promise<unknown> | undefined
+      await f.client.db.transaction(async (tx) => {
+        await tx
+          .select()
+          .from(schema.billingCycles)
+          .where(eq(schema.billingCycles.id, cycle.id))
+          .for('update')
+        await tx.insert(schema.paymentRecords).values({
+          householdId: f.householdId,
+          cycleId: cycle.id,
+          memberId: f.ids.ion,
+          kind: 'rent',
+          amountMinor: 4000n,
+          currency: 'GEL',
+          recordedAt: new Date()
+        })
+        attempt = f.service.closePaymentPeriod({
+          periodArg: f.period,
+          kind: 'rent',
+          memberIds: [f.ids.ion],
+          actorMemberId: f.ids.ion,
+          expectedRevision
+        })
+        expect(
+          await Promise.race([attempt.then(() => false), Bun.sleep(100).then(() => true)])
+        ).toBe(true)
+      })
+      await expect(attempt!).rejects.toMatchObject({ reason: 'state_changed' })
+      expect(
+        (await f.finance.repository.listPaymentRecordsForCycle(cycle.id)).map(
+          (row) => row.amountMinor
+        )
+      ).toEqual([4000n])
+    } finally {
+      await f.cleanup()
+    }
+  }
+)
+
+integration(
+  'a purchase deletion can lock its cycle while a mark-paid operation waits for the purchase',
+  async () => {
+    const f = await fixture()
+    try {
+      const purchase = await f.addPurchase('Sponges', '16', f.ids.ion, 'GEL')
+      const cycle = (await f.finance.repository.getCycleByPeriod(f.period))!
+      let close: Promise<string> | undefined
+      await f.client.db.transaction(async (tx) => {
+        await tx
+          .select()
+          .from(schema.purchaseMessages)
+          .where(eq(schema.purchaseMessages.id, purchase.purchaseId))
+          .for('update')
+        close = f.finance.repository.withPaymentClose!(f.period, async () => 'entered')
+        expect(await Promise.race([close, Bun.sleep(100).then(() => 'waiting')])).toBe('waiting')
+        await tx
+          .select()
+          .from(schema.billingCycles)
+          .where(eq(schema.billingCycles.id, cycle.id))
+          .for('update', { noWait: true })
+      })
+      expect(await close).toBe('entered')
+    } finally {
+      await f.cleanup()
+    }
+  }
+)
+
+integration(
+  'the first FX quote and a simultaneous mark-paid operation acquire the cycle before the currency pair',
+  async () => {
+    const f = await fixture()
+    try {
+      const repo = f.finance.repository
+      const cycle = (await repo.getCycleByPeriod(f.period))!
+      const rate = {
+        cycleId: cycle.id,
+        sourceCurrency: 'USD' as const,
+        targetCurrency: 'GEL' as const,
+        rateMicros: 2700000n,
+        effectiveDate: f.period + '-01',
+        source: 'nbg' as const
+      }
+      let refresh: Promise<unknown> | undefined
+      await repo.withPaymentClose!(f.period, async (locked) => {
+        refresh = repo.saveCycleExchangeRate(rate)
+        expect(
+          await Promise.race([refresh.then(() => false), Bun.sleep(100).then(() => true)])
+        ).toBe(true)
+        expect(await locked.saveCycleExchangeRate(rate)).toEqual(rate)
+      })
+      expect(await refresh).toEqual(rate)
+    } finally {
+      await f.cleanup()
+    }
+  }
+)

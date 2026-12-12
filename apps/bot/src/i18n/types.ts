@@ -7,6 +7,7 @@ export type TelegramCommandName =
   | 'home'
   | 'bill'
   | 'app'
+  | 'notifications'
   | 'anon'
   | 'cancel'
   | 'setup'
@@ -26,6 +27,8 @@ export interface BotTranslationCatalog {
   commands: BotCommandDescriptions
   help: {
     intro: string
+    chores: string
+    reminders: string
     purchases: string
     payments: string
     bill: string
@@ -42,6 +45,7 @@ export interface BotTranslationCatalog {
     balancesButton: string
     fullBillButton: string
     menuButton: string
+    choresButton: string
     miniAppButton: string
     setupButton: string
     feedbackButton: string

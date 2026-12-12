@@ -75,14 +75,21 @@ export function HeroCard({
             {model.obligations.map((obligation) => (
               <li key={obligation.key} className="flex items-center gap-2.5 text-sm">
                 <KindDot kind={obligation.kind} className="size-2.5" />
-                <span className="font-medium">{kindLabel(obligation.kind, copy)}</span>
-                <span
-                  className={cn(
-                    'min-w-0 flex-1 truncate',
-                    obligation.overdue ? 'text-danger' : 'text-hero-muted'
-                  )}
-                >
-                  {dueText(obligation, copy, locale)}
+                <span className="min-w-0 flex-1">
+                  <span className="block font-medium">
+                    {kindLabel(obligation.kind, copy)} ·{' '}
+                    {formatCyclePeriod(obligation.period, locale)}
+                  </span>
+                  {obligation.isCurrentPeriod ? (
+                    <span
+                      className={cn(
+                        'block text-xs',
+                        obligation.overdue ? 'text-danger' : 'text-hero-muted'
+                      )}
+                    >
+                      {dueText(obligation, copy, locale)}
+                    </span>
+                  ) : null}
                 </span>
                 <span className="shrink-0 font-semibold tabular-nums">
                   {formatMoney(obligation.amountMajor, currency)}

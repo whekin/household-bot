@@ -46,6 +46,7 @@ function photo(
     caption?: string
     fromId?: number
     thread?: number | null
+    legacy?: boolean
     document?: string
     period?: string
   } = {}
@@ -83,7 +84,7 @@ function photo(
                         [
                           {
                             text: 'Paid',
-                            callback_data: `pr:p:${input.reply === 'utility' ? 'utilities' : 'rent'}:${input.period ?? '2026-10'}`
+                            callback_data: `pr:p:${input.reply === 'utility' ? 'utilities' : 'rent'}:${input.period ?? '2026-10'}${input.legacy ? '' : ':AbC12345'}`
                           }
                         ]
                       ]
@@ -624,7 +625,7 @@ test("a receipt under the utilities card offers that month's paid button", async
   await f.bot.handleUpdate(photo({ reply: 'utility', period: '2026-11' }) as never)
   const sent = f.calls.find((call) => call.method === 'sendMessage')!
   expect(String(sent.payload.text)).toContain('коммуналка за ноябрь,')
-  expect(JSON.stringify(sent.payload.reply_markup)).toContain('pr:p:utilities:2026-11')
+  expect(JSON.stringify(sent.payload.reply_markup)).toContain('pr:p:utilities:2026-11:AbC12345')
   expect(f.imports).toEqual([])
 })
 
@@ -767,4 +768,12 @@ test('a lower balance before any payment says how to keep someone’s own top-up
   })
   await higher.bot.handleUpdate(photo({ reply: 'utility' }) as never)
   expect(higher.messages().join()).not.toContain('сначала запишите его оплату')
+})
+
+test('a receipt under an old unversioned card points to /bill without a dead button', async () => {
+  const f = setup({ recognition: { kind: 'payment_receipt', bills: [] } })
+  await f.bot.handleUpdate(photo({ reply: 'utility', legacy: true }) as never)
+  const sent = f.calls.find((call) => call.method === 'sendMessage')!
+  expect(sent.payload.text).toContain('/bill')
+  expect(sent.payload.reply_markup).toBeUndefined()
 })

@@ -270,6 +270,7 @@ export async function loadMiniAppDashboardPayload(input: {
       isCurrentPeriod: period.isCurrentPeriod,
       kinds: period.kinds.map((kind) => ({
         kind: kind.kind,
+        revision: kind.revision,
         totalDueMajor: kind.totalDue.toMajorString(),
         totalPaidMajor: kind.totalPaid.toMajorString(),
         totalRemainingMajor: kind.totalRemaining.toMajorString(),

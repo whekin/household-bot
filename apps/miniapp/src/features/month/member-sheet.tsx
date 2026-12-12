@@ -18,6 +18,7 @@ import { formatCyclePeriod, formatFriendlyDate } from '@/lib/dates'
 import { majorStringToMinor, minorToMajorString } from '@/lib/money'
 
 export type MemberTarget = {
+  revision: string
   kind: MoneyKind
   period: string
   memberId: string
@@ -54,6 +55,8 @@ export function MemberSheet({
 
   const currency = dashboard.currency
   const remainingMinor = majorStringToMinor(target.remainingMajor)
+  const roundingMinor =
+    remainingMinor + majorStringToMinor(target.paidMajor) - majorStringToMinor(target.dueMajor)
   const isCurrent = target.period === dashboard.period
   const line = dashboard.members.find((member) => member.memberId === target.memberId)
   const policy = dashboard.paymentBalanceAdjustmentPolicy
@@ -74,6 +77,7 @@ export function MemberSheet({
     setSaving(true)
     try {
       const result = await closeMiniAppPaymentPeriod(initData, {
+        expectedRevision: target.revision,
         period: target.period,
         kind: target.kind,
         memberIds: [target.memberId]
@@ -85,6 +89,12 @@ export function MemberSheet({
       )
       onOpenChange(false)
     } catch (error) {
+      if (error instanceof Error && error.message === 'payment_changed') {
+        onOpenChange(false)
+        showToast(copy.payChanged, 'error')
+        await refresh()
+        return
+      }
       if (!handleMiniAppRequestError(error)) {
         showToast(isCurrent ? copy.monthActionFailed : copy.payFailedPast, 'error')
       }
@@ -196,6 +206,15 @@ export function MemberSheet({
                 {formatMoney(target.paidMajor, currency)}
               </dd>
             </div>
+            {roundingMinor !== 0n ? (
+              <div className="flex justify-between gap-3">
+                <dt className="text-muted-foreground">{copy.memberSheetRounding}</dt>
+                <dd className="tabular-nums">
+                  {roundingMinor > 0n ? '+' : '−'}
+                  {formatMoney(minorToMajorString(roundingMinor), currency)}
+                </dd>
+              </div>
+            ) : null}
             <div className="flex justify-between gap-3 border-t border-border pt-1.5 font-semibold">
               <dt>{copy.memberSheetRemaining}</dt>
               <dd className="tabular-nums">{formatMoney(target.remainingMajor, currency)}</dd>

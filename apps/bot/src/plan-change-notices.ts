@@ -50,6 +50,35 @@ const monthAmountMinor = (plan: Plan) =>
     ])
   )
 
+// One person can still owe the same total after two providers trade places.
+// Compare open assignments, ignoring presentation order and bills already paid.
+function assignedBills(plan: Plan, memberId: string) {
+  return plan.payload.categories
+    .filter((row) => row.assignedMemberId === memberId)
+    .map((row) => ({
+      id: row.utilityBillId,
+      name: row.billName,
+      minor: BigInt(row.remainingAmountMinor ?? row.assignedAmountMinor)
+    }))
+    .filter((row) => row.minor > 0n)
+    .sort((a, b) => a.id.localeCompare(b.id))
+}
+
+function reassigned(plan: Plan, next: Plan, memberId: string) {
+  const from = assignedBills(plan, memberId)
+  const to = assignedBills(next, memberId)
+  // A payment reduces the outstanding total and is already reflected on the live card.
+  const total = (rows: typeof from) => rows.reduce((sum, row) => sum + row.minor, 0n)
+  return (
+    from.length > 0 &&
+    total(from) === total(to) &&
+    (from.length !== to.length ||
+      from.some(
+        (row, i) => row.id !== to[i]?.id || row.name !== to[i]?.name || row.minor !== to[i]?.minor
+      ))
+  )
+}
+
 const latestOf = (plans: readonly Plan[], keep: (plan: Plan) => boolean = () => true) =>
   plans.filter(keep).toSorted((left, right) => right.version - left.version)[0] ?? null
 
@@ -159,7 +188,8 @@ export function createPlanChangeNoticeService(options: {
     const after = monthAmountMinor(current)
     const moved = shown
       ? [...new Set([...before.keys(), ...after.keys()])].filter(
-          (id) => (before.get(id) ?? 0n) !== (after.get(id) ?? 0n)
+          (id) =>
+            (before.get(id) ?? 0n) !== (after.get(id) ?? 0n) || reassigned(announced, current, id)
         )
       : []
     // Where the notice goes: the payments topic, or the main chat without one.
@@ -452,6 +482,8 @@ function noticeText(input: {
   if (removed.length > 0) causes.push(t.removedCount(removed.length))
   if (cancelled.length > 0) causes.push(t.contributionCancelled(cancelled.length))
   if (billTotals(input.announced) !== billTotals(input.current)) causes.push(t.billsChanged)
+  const sameTotal = input.moved.filter((id) => input.before.get(id) === input.after.get(id))
+  if (sameTotal.length) causes.push(t.assignmentsChanged)
   if (causes.length === 0) causes.push(t.otherChange)
   if (contributions.length > 0) causes.push(t.contributionExplained)
 
@@ -473,6 +505,13 @@ function noticeText(input: {
       )
       .reduce((sum, movement) => sum + movement.amountMinor, 0n)
   const memberLine = (id: string) => {
+    if (sameTotal.includes(id)) {
+      const bills = (plan: Plan) =>
+        assignedBills(plan, id)
+          .map((row) => row.name + ' ' + money(row.minor))
+          .join(', ')
+      return t.memberLine(nameOf(id), bills(input.announced), bills(input.current))
+    }
     const ownBefore = ownContributionMinor(input.announced, id)
     const ownAfter = ownContributionMinor(input.current, id)
     // The plan clamps and rounds, so an amount can fall short of the contribution.

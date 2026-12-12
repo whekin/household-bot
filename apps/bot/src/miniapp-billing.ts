@@ -1,3 +1,4 @@
+import { FinanceWriteRefusedError } from '@household/ports'
 import {
   BillPaymentError,
   ChipInError,
@@ -859,6 +860,7 @@ async function readPaymentMutationPayload(request: Request): Promise<{
 }
 
 async function readClosePaymentPeriodPayload(request: Request): Promise<{
+  expectedRevision: string
   initData: string
   period: string
   kind: 'rent' | 'utilities'
@@ -866,6 +868,7 @@ async function readClosePaymentPeriodPayload(request: Request): Promise<{
   allMembers?: boolean
 }> {
   const parsed = await parseJsonBody<{
+    expectedRevision?: unknown
     initData?: string
     period?: string
     kind?: 'rent' | 'utilities'
@@ -889,6 +892,7 @@ async function readClosePaymentPeriodPayload(request: Request): Promise<{
     : undefined
 
   return {
+    expectedRevision: typeof parsed.expectedRevision === 'string' ? parsed.expectedRevision : '',
     initData,
     period: BillingPeriod.fromString(period).toString(),
     kind: parsed.kind,
@@ -2323,6 +2327,7 @@ export function createMiniAppClosePaymentPeriodHandler(options: {
           'Mini app payment period close requested'
         )
         const result = await service.closePaymentPeriod({
+          expectedRevision: payload.expectedRevision,
           periodArg: payload.period,
           kind: payload.kind,
           actorMemberId: auth.member.id,
@@ -2419,6 +2424,8 @@ export function createMiniAppClosePaymentPeriodHandler(options: {
           origin
         )
       } catch (error) {
+        if (error instanceof FinanceWriteRefusedError && error.reason === 'state_changed')
+          return miniAppJsonResponse({ ok: false, error: 'payment_changed' }, 409, origin)
         return miniAppErrorResponse(error, origin, options.logger, {
           route: 'miniapp.billing.payment_period.close'
         })

@@ -17,6 +17,18 @@ export type PaymentReminderViewMode = 'compact' | 'details'
 export type PaymentReminderDispatchKind = 'utilities' | 'rent_warning' | 'rent_due'
 
 export const PAYMENT_REMINDER_PAID_CALLBACK_PREFIX = 'pr:p:'
+// A UUID without dashes leaves eight bytes for the revision even on a utilities
+// receipt (Telegram callback data is limited to 64 bytes).
+export function paidCallback(
+  kind: PaymentReminderKind,
+  period: string,
+  revision: string | undefined,
+  memberId?: string
+) {
+  const payer = memberId ? ':' + (revision ? memberId.replaceAll('-', '') : memberId) : ''
+  return `${PAYMENT_REMINDER_PAID_CALLBACK_PREFIX}${kind}:${period}${payer}${revision ? ':' + revision : ''}`
+}
+
 export const PAYMENT_REMINDER_DETAILS_CALLBACK_PREFIX = 'pr:d:'
 
 export interface PaymentReminderMessageContent {
@@ -99,9 +111,13 @@ function rentDestinationLines(dashboard: FinanceDashboard, locale: BotLocale): s
 }
 
 function rentMemberAmountLines(dashboard: FinanceDashboard, locale: BotLocale): string[] {
+  const rent = paymentKindSummary(dashboard, dashboard.period, 'rent')
+  const suggested = new Map(
+    rent?.unresolvedMembers.map((row) => [row.memberId, row.suggestedAmount])
+  )
   return dashboard.rentBillingState.memberSummaries.map((member) =>
     member.remaining.amountMinor > 0n
-      ? `⏳ <b>${escapeHtml(member.displayName)}</b> · ${escapeHtml(moneyText(member.remaining, locale))}`
+      ? `⏳ <b>${escapeHtml(member.displayName)}</b> · ${escapeHtml(moneyText(suggested.get(member.memberId) ?? member.remaining, locale))}`
       : `✅ <s>${escapeHtml(member.displayName)}</s>`
   )
 }
@@ -321,16 +337,20 @@ function isKindFullyPaid(summary: FinanceDashboardPaymentKindSummary | null): bo
 function buildKeyboard(input: PaymentReminderRenderInput): InlineKeyboardMarkup {
   const t = getBotTranslations(input.locale).reminders
   const copy = paymentCardCopy[input.locale]
-  const fullyPaid = isKindFullyPaid(paymentKindSummary(input.dashboard, input.period, input.kind))
-  const dashboardUrl = buildMiniAppDirectLink(input.botUsername)
+  const summary = paymentKindSummary(input.dashboard, input.period, input.kind)
+  const fullyPaid = isKindFullyPaid(summary)
+  const dashboardUrl = buildMiniAppDirectLink(
+    input.botUsername,
+    fullyPaid ? undefined : `pay_${input.kind}_${input.period}`
+  )
   const rows: InlineKeyboardMarkup['inline_keyboard'] = []
   // Short actions share rows two at a time; the paid button leads.
   const actions: InlineKeyboardMarkup['inline_keyboard'][number] = []
 
-  if (!fullyPaid) {
+  if (!fullyPaid && !input.dashboard.balanceUpdatePending) {
     actions.push({
       text: input.kind === 'utilities' ? t.paidUtilitiesButton : t.paidButton,
-      callback_data: `${PAYMENT_REMINDER_PAID_CALLBACK_PREFIX}${input.kind}:${input.period}`
+      callback_data: paidCallback(input.kind, input.period, summary?.revision)
     })
   }
 

@@ -20,6 +20,7 @@ const ru = {
   contributionCancelled: (count: number) =>
     count === 1 ? 'Простава отменена' : `Отменено простав: ${count}`,
   billsChanged: 'Изменились счета',
+  assignmentsChanged: 'Изменилось, кто какие счета оплачивает',
   otherChange: 'Изменились доли в покупках или пришла оплата',
   untitledPurchase: 'без названия',
   amountsHeading: 'За месяц:',
@@ -43,6 +44,7 @@ const en: typeof ru = {
   contributionCancelled: (count) =>
     count === 1 ? 'A treat was taken back' : `${count} treats taken back`,
   billsChanged: 'Bills changed',
+  assignmentsChanged: 'Who pays which bill has changed',
   otherChange: 'Purchase shares changed or a payment came in',
   untitledPurchase: 'untitled',
   amountsHeading: 'For the month:',

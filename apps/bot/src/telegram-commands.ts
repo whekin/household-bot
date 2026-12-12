@@ -21,6 +21,7 @@ export interface TelegramHelpOptions {
   homeMenuAvailable?: boolean
   miniAppAvailable?: boolean
   anonymousFeedbackAvailable?: boolean
+  reminderCommandsAvailable?: boolean
   financeCommandsAvailable?: boolean
   setupCommandsAvailable?: boolean
 }
@@ -28,6 +29,7 @@ export interface TelegramHelpOptions {
 export type TelegramCommandPermission = 'public' | 'member' | 'admin'
 export type TelegramCommandAvailability = 'private' | 'group'
 export type TelegramCommandCapability =
+  | 'reminders'
   | 'finance'
   | 'mini_app'
   | 'anonymous_feedback'
@@ -39,6 +41,7 @@ export interface TelegramCommandCatalogEntry {
   permission: TelegramCommandPermission
   availability: readonly TelegramCommandAvailability[]
   behavior: 'read' | 'write'
+  privateMenuOnly?: boolean
   telegramVisible: boolean
   telegramDefaultVisible: boolean
   assistantExecutable: boolean
@@ -62,6 +65,7 @@ export interface TelegramCommandScopeOptions {
   homeMenuAvailable?: boolean
   miniAppAvailable?: boolean
   anonymousFeedbackAvailable?: boolean
+  reminderCommandsAvailable?: boolean
   financeCommandsAvailable?: boolean
   setupCommandsAvailable?: boolean
 }
@@ -116,7 +120,8 @@ export const TELEGRAM_COMMAND_CATALOG: readonly TelegramCommandCatalogEntry[] = 
   {
     command: 'app',
     permission: 'member',
-    availability: ['private'],
+    availability: ['private', 'group'],
+    privateMenuOnly: true,
     behavior: 'read',
     telegramVisible: true,
     telegramDefaultVisible: false,
@@ -124,6 +129,19 @@ export const TELEGRAM_COMMAND_CATALOG: readonly TelegramCommandCatalogEntry[] = 
     helpVisibility: 'primary',
     capability: 'mini_app',
     aliases: ['open app', 'mini app', 'приложение']
+  },
+  {
+    command: 'notifications',
+    permission: 'member',
+    availability: ['private', 'group'],
+    behavior: 'read',
+    telegramVisible: true,
+    privateMenuOnly: true,
+    telegramDefaultVisible: false,
+    assistantExecutable: false,
+    helpVisibility: 'hidden',
+    capability: 'reminders',
+    aliases: ['reminders', 'напоминания']
   },
   {
     command: 'anon',
@@ -206,6 +224,8 @@ function commandCapabilitiesFromOptions(
   options: TelegramCommandScopeOptions
 ): readonly TelegramCommandCapability[] {
   const enabledCapabilities: TelegramCommandCapability[] = []
+  if (options.reminderCommandsAvailable ?? options.financeCommandsAvailable ?? true)
+    enabledCapabilities.push('reminders')
   if (options.financeCommandsAvailable ?? true) {
     enabledCapabilities.push('finance')
   }
@@ -237,7 +257,10 @@ export function filterTelegramCommandCatalog(
     if (!entry.availability.some((availability) => availability === input.chatType)) {
       return false
     }
-    if (input.telegramVisibleOnly && !entry.telegramVisible) {
+    if (
+      input.telegramVisibleOnly &&
+      (!entry.telegramVisible || (input.chatType === 'group' && entry.privateMenuOnly))
+    ) {
       return false
     }
     if (input.readOnlyOnly && entry.behavior !== 'read') {
@@ -370,6 +393,7 @@ export function formatTelegramHelpText(
     miniAppAvailable: options.miniAppAvailable ?? false,
     anonymousFeedbackAvailable: options.anonymousFeedbackAvailable ?? false,
     financeCommandsAvailable: financeAvailable,
+    reminderCommandsAvailable: options.reminderCommandsAvailable ?? financeAvailable,
     setupCommandsAvailable: options.setupCommandsAvailable ?? homeMenuAvailable
   })
   const chatTypes: ('private' | 'group')[] = [
@@ -393,7 +417,9 @@ export function formatTelegramHelpText(
   return [
     t.intro,
     '',
-    ...(financeAvailable ? [t.purchases, t.payments, t.bill] : []),
+    ...(financeAvailable ? [t.purchases, t.payments, t.chores] : []),
+    ...(enabledCapabilities.includes('reminders') ? [t.reminders] : []),
+    ...(financeAvailable ? [t.bill] : []),
     ...(options.miniAppAvailable ? [t.app] : []),
     ...(options.includeAdminCommands ? [t.setup] : []),
     ...(commands.length > 0

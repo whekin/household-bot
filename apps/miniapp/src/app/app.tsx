@@ -1,3 +1,4 @@
+import { homeLaunch } from './launch-route'
 import { QueryClientProvider } from '@tanstack/react-query'
 import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
 
@@ -104,12 +105,14 @@ function ViewLoadError({
 function DashboardContent({
   tab,
   choresOpen,
+  launch,
   onCloseChores,
   statement,
   onStatementChange
 }: {
   tab: TabId
   choresOpen: boolean
+  launch: string | null
   onCloseChores: () => void
   statement: StatementRoute | null
   onStatementChange: (route: StatementRoute | null) => void
@@ -144,7 +147,7 @@ function DashboardContent({
             onBack={() => onStatementChange(null)}
           />
         ) : null}
-        {view === 'home' ? <HomeView /> : null}
+        {view === 'home' ? <HomeView initialBill={launch} /> : null}
         {view === 'month' ? <MonthView /> : null}
         {view === 'history' ? <HistoryView /> : null}
         {view === 'house' ? <HouseView /> : null}
@@ -242,7 +245,10 @@ function SheetError({ onClose }: { onClose: () => void }) {
 }
 
 function AuthenticatedApp() {
-  const [choresOpen, setChoresOpen] = useState(window.location.hash === '#chores')
+  const [launch, setLaunch] = useState(homeLaunch)
+  const [choresOpen, setChoresOpen] = useState(
+    window.location.hash === '#chores' || launch === 'chores'
+  )
   // Opened on top of a tab, like chores; a bot link can open the app straight onto it.
   const [statement, setStatement] = useState<StatementRoute | null>(launchStatementRoute)
   const [tab, setTab] = useState<TabId>(tabFromHash)
@@ -274,6 +280,7 @@ function AuthenticatedApp() {
     () => ({
       tab,
       navigate: (next: TabId) => {
+        setLaunch(null)
         setChoresOpen(false)
         setStatement(null)
         setTab(next)
@@ -282,10 +289,12 @@ function AuthenticatedApp() {
       openBuys: (options?: { transfer?: boolean }) =>
         setBuys({ open: true, transfer: options?.transfer ?? false }),
       openChores: () => {
+        setLaunch(null)
         setStatement(null)
         setChoresOpen(true)
       },
       openStatement: (route?: Partial<StatementRoute>) => {
+        setLaunch(null)
         setBuys({ open: false, transfer: false })
         setChoresOpen(false)
         setStatement({ memberId: route?.memberId ?? null, period: route?.period ?? null })
@@ -305,6 +314,7 @@ function AuthenticatedApp() {
             <DashboardContent
               tab={tab}
               choresOpen={choresOpen}
+              launch={launch === 'chores' ? null : launch}
               onCloseChores={() => setChoresOpen(false)}
               statement={statement}
               onStatementChange={setStatement}

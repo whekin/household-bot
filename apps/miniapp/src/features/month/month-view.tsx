@@ -88,6 +88,7 @@ export function MonthView() {
 
   function openMember(kind: MoneyKind, status: KindStatus, row: MemberPayment) {
     setMember({
+      revision: status.revision,
       kind,
       period: model!.period,
       memberId: row.memberId,
@@ -105,6 +106,7 @@ export function MonthView() {
     setClosing(true)
     try {
       const result = await closeMiniAppPaymentPeriod(initData, {
+        expectedRevision: status.revision,
         period: model!.period,
         kind: status.kind,
         allMembers: true
@@ -116,6 +118,12 @@ export function MonthView() {
       )
       setCloseAll(null)
     } catch (error) {
+      if (error instanceof Error && error.message === 'payment_changed') {
+        setCloseAll(null)
+        showToast(copy.payChanged, 'error')
+        await refresh()
+        return
+      }
       if (!handleMiniAppRequestError(error)) showToast(copy.monthActionFailed, 'error')
     } finally {
       setClosing(false)
@@ -288,6 +296,7 @@ export function MonthView() {
                       dueMajor: debt.dueMajor,
                       paidMajor: debt.paidMajor,
                       remainingMajor: debt.amountMajor,
+                      revision: debt.revision,
                       opensOn: null
                     })
                   }

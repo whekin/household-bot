@@ -1,3 +1,4 @@
+import { bindHouseholdConfiguration } from './household-config-repository'
 import { paymentPricingRevision } from './payment-pricing-revision'
 import { and, desc, eq, gte, inArray, isNotNull, isNull, lt, lte, or, sql } from 'drizzle-orm'
 
@@ -208,8 +209,58 @@ export function createDbFinanceRepository(
   utilityBillImports: ReturnType<typeof createUtilityBillImportRepository>
   close: () => Promise<void>
 } {
-  const { db, close: closeDbClient } = createDbClient(databaseUrl)
+  const { db, close } = createDbClient(databaseUrl)
+  const repository = bindFinance(db, householdId)
+  repository.withPaymentClose = (period, run) =>
+    db.transaction(async (tx) => {
+      // Closing can fund any earlier purchase or transfer and redraw an open
+      // plan. Take source references first, then plan locks, then cycles in
+      // period order, as deletion, plan replacement and allocation writers do.
+      for (const table of [schema.purchaseMessages, schema.memberRepayments] as const) {
+        await tx
+          .select({ id: table.id })
+          .from(table)
+          .where(eq(table.householdId, householdId))
+          .orderBy(table.id)
+          .for('key share')
+      }
+      const cycles = await tx
+        .select({ id: schema.billingCycles.id })
+        .from(schema.billingCycles)
+        .where(
+          and(
+            eq(schema.billingCycles.householdId, householdId),
+            or(eq(schema.billingCycles.period, period), isNull(schema.billingCycles.closedAt))
+          )
+        )
+        .orderBy(schema.billingCycles.period)
+      for (const cycle of cycles)
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${cycle.id}))`)
+      if (cycles.length)
+        await tx
+          .select({ id: schema.billingCycles.id })
+          .from(schema.billingCycles)
+          .where(
+            inArray(
+              schema.billingCycles.id,
+              cycles.map((c) => c.id)
+            )
+          )
+          .orderBy(schema.billingCycles.period)
+          .for('update')
+      return run(bindFinance(tx, householdId), bindHouseholdConfiguration(tx))
+    })
+  return {
+    repository,
+    utilityBillImports: createUtilityBillImportRepository(db, householdId),
+    close
+  }
+}
 
+function bindFinance(
+  db: Omit<ReturnType<typeof createDbClient>['db'], '$client'>,
+  householdId: string
+): FinanceRepository {
   async function loadPurchaseParticipants(purchaseIds: readonly string[]): Promise<
     ReadonlyMap<
       string,
@@ -930,38 +981,52 @@ export function createDbFinanceRepository(
     },
 
     async saveCycleExchangeRate(input) {
-      const rows = await db
-        .insert(schema.billingCycleExchangeRates)
-        .values({
-          cycleId: input.cycleId,
-          sourceCurrency: input.sourceCurrency,
-          targetCurrency: input.targetCurrency,
-          rateMicros: input.rateMicros,
-          effectiveDate: input.effectiveDate,
-          source: input.source
-        })
-        .onConflictDoUpdate({
-          target: [
-            schema.billingCycleExchangeRates.cycleId,
-            schema.billingCycleExchangeRates.sourceCurrency,
-            schema.billingCycleExchangeRates.targetCurrency
-          ],
-          set: {
+      const rows = await db.transaction(async (tx) => {
+        // Take the cycle FK lock before competing for the unique currency pair.
+        // A mark-paid transaction may already own the cycle and need this rate.
+        const [cycle] = await tx
+          .select({ id: schema.billingCycles.id })
+          .from(schema.billingCycles)
+          .where(
+            and(
+              eq(schema.billingCycles.householdId, householdId),
+              eq(schema.billingCycles.id, input.cycleId)
+            )
+          )
+          .for('key share')
+        if (!cycle) throw new Error('Exchange rate cycle is missing')
+        return tx
+          .insert(schema.billingCycleExchangeRates)
+          .values({
+            cycleId: input.cycleId,
+            sourceCurrency: input.sourceCurrency,
+            targetCurrency: input.targetCurrency,
             rateMicros: input.rateMicros,
             effectiveDate: input.effectiveDate,
-            source: input.source,
-            updatedAt: instantToDate(nowInstant())
-          }
-        })
-        .returning({
-          cycleId: schema.billingCycleExchangeRates.cycleId,
-          sourceCurrency: schema.billingCycleExchangeRates.sourceCurrency,
-          targetCurrency: schema.billingCycleExchangeRates.targetCurrency,
-          rateMicros: schema.billingCycleExchangeRates.rateMicros,
-          effectiveDate: schema.billingCycleExchangeRates.effectiveDate,
-          source: schema.billingCycleExchangeRates.source
-        })
-
+            source: input.source
+          })
+          .onConflictDoUpdate({
+            target: [
+              schema.billingCycleExchangeRates.cycleId,
+              schema.billingCycleExchangeRates.sourceCurrency,
+              schema.billingCycleExchangeRates.targetCurrency
+            ],
+            set: {
+              rateMicros: input.rateMicros,
+              effectiveDate: input.effectiveDate,
+              source: input.source,
+              updatedAt: instantToDate(nowInstant())
+            }
+          })
+          .returning({
+            cycleId: schema.billingCycleExchangeRates.cycleId,
+            sourceCurrency: schema.billingCycleExchangeRates.sourceCurrency,
+            targetCurrency: schema.billingCycleExchangeRates.targetCurrency,
+            rateMicros: schema.billingCycleExchangeRates.rateMicros,
+            effectiveDate: schema.billingCycleExchangeRates.effectiveDate,
+            source: schema.billingCycleExchangeRates.source
+          })
+      })
       const row = rows[0]
       if (!row) {
         throw new Error('Failed to save billing cycle exchange rate')
@@ -3718,11 +3783,5 @@ export function createDbFinanceRepository(
     }
   }
 
-  return {
-    repository,
-    utilityBillImports: createUtilityBillImportRepository(db, householdId),
-    close: async () => {
-      await closeDbClient()
-    }
-  }
+  return repository
 }

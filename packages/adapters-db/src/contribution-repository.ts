@@ -3,7 +3,7 @@ import { createDbClient, schema } from '@household/db'
 import type { ContributionRepository, UtilityContribution } from '@household/ports'
 import { FinanceWriteRefusedError } from '@household/ports'
 
-type Db = ReturnType<typeof createDbClient>['db']
+type Db = Omit<ReturnType<typeof createDbClient>['db'], '$client'>
 type StoredShare = { memberId: string; amountMinor: string }
 
 function map(row: typeof schema.utilityContributions.$inferSelect): UtilityContribution {

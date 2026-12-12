@@ -1,3 +1,4 @@
+import { buildMiniAppDirectLink } from './telegram-deep-links'
 import type {
   HouseholdAdminService,
   HouseholdOnboardingService,
@@ -467,8 +468,14 @@ function telegramHomeReply(input: {
     : !input.isPrivate && input.miniAppUrl && input.botUsername
       ? { text: t.miniAppButton, url: `https://t.me/${input.botUsername}/app` }
       : null
+  const choresUrl = buildMiniAppDirectLink(input.botUsername, 'chores')
+  const choresButton = webAppUrl
+    ? { text: t.choresButton, web_app: { url: webAppUrl + '#chores' } }
+    : choresUrl
+      ? { text: t.choresButton, url: choresUrl }
+      : null
+  if (appButton) rows.push(choresButton ? [appButton, choresButton] : [appButton])
   const secondary: HomeButton[] = [
-    ...(appButton ? [appButton] : []),
     ...(input.anonymousFeedbackAvailable && input.isPrivate
       ? [{ text: t.feedbackButton, callback_data: TELEGRAM_HOME_FEEDBACK_CALLBACK }]
       : []),

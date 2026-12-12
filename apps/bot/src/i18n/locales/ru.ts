@@ -18,6 +18,7 @@ const capitalize = (value: string) => value.charAt(0).toUpperCase() + value.slic
 export const ruBotTranslations: BotTranslationCatalog = {
   localeName: 'Русский',
   commands: {
+    notifications: 'Ближайшие напоминания',
     start: 'Начать',
     help: 'Что умеет бот',
     home: 'Меню дома',
@@ -31,6 +32,8 @@ export const ruBotTranslations: BotTranslationCatalog = {
   },
   help: {
     intro: '🏠 Что умеет бот',
+    chores: '🧹 Дела — «Кожур, менять губку раз в две недели».',
+    reminders: '⏰ Напоминания — «Кожур, напомни завтра в 10». Список — /notifications.',
     purchases: '🛒 Покупка — напишите в топик покупок, что купили и за сколько.',
     payments: '✅ Оплата — напишите в топик оплат, например «аренда оплачена».',
     bill: '💸 Сколько платить — /bill',
@@ -47,6 +50,7 @@ export const ruBotTranslations: BotTranslationCatalog = {
     balancesButton: '🛒 Покупки',
     fullBillButton: '🔎 Подробно',
     menuButton: '‹ Меню',
+    choresButton: '🧹 Дела',
     miniAppButton: '📱 Приложение',
     setupButton: '⚙️ Настройка',
     feedbackButton: '🕶 Анонимно',

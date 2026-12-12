@@ -356,6 +356,8 @@ export interface FinanceDashboardPaymentMemberSummary {
 }
 
 export interface FinanceDashboardPaymentKindSummary {
+  /** Snapshot behind a mark-paid button. Changes when assignments or amounts move. */
+  revision?: string
   kind: FinancePaymentKind
   totalDue: Money
   totalPaid: Money
@@ -3407,10 +3409,10 @@ async function buildCyclePaymentPeriodSummary(input: {
     BillingPeriod.fromString(cycle.period),
     input.settings.utilitiesDueDay
   )
-  const utilityPlanSummaryByMemberId = (() => {
-    const plan = currentUtilityBillingPlanRecord(utilityPlans)
-    return plan ? utilityPlanPaymentSummariesByMemberId({ plan, vendorFacts }) : null
-  })()
+  const plan = currentUtilityBillingPlanRecord(utilityPlans)
+  const utilityPlanSummaryByMemberId = plan
+    ? utilityPlanPaymentSummariesByMemberId({ plan, vendorFacts })
+    : null
   const rentIsActionable =
     cycle.period !== input.currentCycle.period ||
     Temporal.PlainDate.compare(localDate, rentReminderDate) >= 0
@@ -3481,6 +3483,29 @@ async function buildCyclePaymentPeriodSummary(input: {
     } satisfies FinanceDashboardPaymentMemberSummary
   })
 
+  // Include every row even before rent opens. A card for an earlier month must
+  // get the same revision when that month is requested on its own.
+  function revision(
+    kind: FinancePaymentKind,
+    rows: readonly FinanceDashboardPaymentMemberSummary[]
+  ) {
+    const amounts = rows
+      .map((row) => [
+        row.memberId,
+        row.suggestedAmount.amountMinor.toString(),
+        row.paid.amountMinor.toString()
+      ])
+      .sort(([a], [b]) => a!.localeCompare(b!))
+    const snapshot = [
+      cycle.id,
+      cycle.currency,
+      kind,
+      kind === 'utilities' ? plan?.id : input.settings.rentPaymentDestinations,
+      amounts
+    ]
+    return createHash('sha256').update(JSON.stringify(snapshot)).digest('base64url').slice(0, 8)
+  }
+
   const hasOverdueBalance =
     (Temporal.PlainDate.compare(localDate, rentDueDate) > 0 &&
       rentMembers.some((member) => !member.effectivelySettled)) ||
@@ -3495,6 +3520,7 @@ async function buildCyclePaymentPeriodSummary(input: {
     kinds: [
       {
         kind: 'rent',
+        revision: revision('rent', rentMembers),
         totalDue: rentMembers.reduce(
           (sum, member) => sum.add(member.baseDue),
           Money.zero(cycle.currency)
@@ -3511,6 +3537,7 @@ async function buildCyclePaymentPeriodSummary(input: {
       },
       {
         kind: 'utilities',
+        revision: revision('utilities', utilitiesMembers),
         totalDue: utilitiesMembers.reduce(
           (sum, member) => sum.add(member.baseDue),
           Money.zero(cycle.currency)
@@ -4886,6 +4913,7 @@ export interface FinanceCommandService {
     period: string
   } | null>
   closePaymentPeriod(input: {
+    expectedRevision?: string
     periodArg: string
     kind: FinancePaymentKind
     actorMemberId: string
@@ -6507,6 +6535,15 @@ export function createFinanceCommandService(
     },
 
     async closePaymentPeriod(input) {
+      if (rawDependencies.repository.withPaymentClose) {
+        return rawDependencies.repository.withPaymentClose(input.periodArg, (locked, households) =>
+          createFinanceCommandService({
+            ...rawDependencies,
+            repository: locked,
+            householdConfigurationRepository: households
+          }).closePaymentPeriod(input)
+        )
+      }
       const dashboard = await buildFinanceDashboard(dependencies, input.periodArg)
       if (!dashboard) {
         return null
@@ -6584,6 +6621,13 @@ export function createFinanceCommandService(
           skippedMembers,
           dashboard
         }
+      }
+
+      if (
+        dashboard.balanceUpdatePending ||
+        (input.expectedRevision !== undefined && input.expectedRevision !== kindSummary.revision)
+      ) {
+        throw new FinanceWriteRefusedError('Payment details changed', 'state_changed')
       }
 
       if (input.kind === 'utilities') {

@@ -668,8 +668,12 @@ describe('registerHouseholdSetupCommands', () => {
           text: '📱 App',
           web_app: { url: 'https://miniapp.example.app/?bot=household_test_bot' }
         },
-        { text: '❔ Help', callback_data: 'home:help' }
-      ]
+        {
+          text: '🧹 Chores',
+          web_app: { url: 'https://miniapp.example.app/?bot=household_test_bot#chores' }
+        }
+      ],
+      [{ text: '❔ Help', callback_data: 'home:help' }]
     ])
   })
 
@@ -867,9 +871,12 @@ describe('registerHouseholdSetupCommands', () => {
       ],
       [
         { text: '📱 App', url: 'https://t.me/household_test_bot/app' },
-        { text: '⚙️ Setup', callback_data: 'home:setup' }
+        { text: '🧹 Chores', url: 'https://t.me/household_test_bot/app?startapp=chores' }
       ],
-      [{ text: '❔ Help', callback_data: 'home:help' }]
+      [
+        { text: '⚙️ Setup', callback_data: 'home:setup' },
+        { text: '❔ Help', callback_data: 'home:help' }
+      ]
     ])
     expect(
       (calls.find((call) => call.method === 'sendMessage')?.payload as { text?: string })?.text

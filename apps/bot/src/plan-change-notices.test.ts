@@ -473,3 +473,27 @@ describe('plan change notices', () => {
     expect(f.sent).toHaveLength(1)
   })
 })
+
+test('an equal-price swap tells both payers which bill changed, once', async () => {
+  const amounts = { dima: 2000n, alisa: 2000n }
+  const before = plan(1, amounts, { announcedAt: '2026-12-06T22:40:00Z' })
+  const after = plan(2, amounts)
+  const bill = (billName: string, assignedMemberId: string) => ({
+    utilityBillId: billName,
+    billName,
+    assignedMemberId,
+    billTotalMinor: '2000',
+    assignedAmountMinor: '2000',
+    paidAmountMinor: '0',
+    isFullAssignment: true,
+    splitGroupId: null
+  })
+  before.payload.categories = [bill('Газ', 'alisa'), bill('Свет', 'dima')]
+  after.payload.categories = [bill('Свет', 'alisa'), bill('Газ', 'dima')]
+  const f = setup([before, after])
+  await f.service.tick()
+  await f.service.tick()
+  expect(f.sent).toHaveLength(1)
+  expect(f.sent[0]!.text).toContain('Алиса: Газ 20 ₾ → Свет 20 ₾')
+  expect(f.sent[0]!.text).toContain('Дима: Свет 20 ₾ → Газ 20 ₾')
+})
