@@ -1,15 +1,8 @@
+import { pluralRu } from '@household/domain'
 import type { BotLocale } from './types'
 
 // Household chores in the chores topic. Messages are Telegram HTML: the caller
 // escapes titles and names. Toasts are plain text.
-
-function ruDays(days: number): string {
-  const last = days % 10
-  const lastTwo = days % 100
-  if (last === 1 && lastTwo !== 11) return 'день'
-  if (last >= 2 && last <= 4 && (lastTwo < 12 || lastTwo > 14)) return 'дня'
-  return 'дней'
-}
 
 const ru = {
   due: (title: string) => `🔔 Пора: <b>${title}</b>`,
@@ -37,7 +30,7 @@ const ru = {
             ? 'раз в 2 недели'
             : days === 30
               ? 'раз в месяц'
-              : `раз в ${days} ${ruDays(days)}`,
+              : `раз в ${days} ${pluralRu(days, ['день', 'дня', 'дней'])}`,
   agentCreate: (title: string, every: string | null, first: string, until: string | null) =>
     every === null
       ? `добавить дело «${title}» на ${first}${until ? ` · до ${until}` : ''}`

@@ -124,7 +124,7 @@ export function mentionsBotName(messageText: string, botUsername?: string | null
   return Boolean(botUsername && messageText.toLowerCase().includes(`@${botUsername.toLowerCase()}`))
 }
 
-const WAKE_CLASSIFIER_SYSTEM_PROMPT = `You watch one message in a shared household Telegram chat and answer three yes/no questions. Household members talk to each other here; the bot ("Кожур"/"Kojori") must stay out of human conversations.
+const WAKE_CLASSIFIER_SYSTEM_PROMPT = `You watch one message in a shared household Telegram chat and answer four yes/no questions. Household members talk to each other here; the bot ("Кожур"/"Kojori") must stay out of human conversations.
 
 1. addressedToBot — the sender is speaking TO the bot: summoning it, asking it something, answering its question, or giving it an instruction. Talking ABOUT the bot ("бот тупит", "this bot is gpt2.0"), addressing another person, or coordinating plans between people is NOT addressing the bot. When unsure, answer false.
 

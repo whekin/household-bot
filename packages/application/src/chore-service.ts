@@ -35,7 +35,7 @@ export interface ChoreService {
     input: ChoreInput & ({ id?: undefined } | { id: string; version: number })
   ): Promise<{ chore: HouseholdChore; retired: ChorePostedMessage | null }>
   /** The chore as it was, so its posted message can be retired. */
-  remove(householdId: string, id: string): Promise<HouseholdChore>
+  remove(householdId: string, id: string, version: number): Promise<HouseholdChore>
   /**
    * Marks the chore done for what the member pressed. A repeating chore comes due again
    * one interval after `today`; a one-off chore is gone.
@@ -110,8 +110,8 @@ export function createChoreService(options: {
       return { chore: created, retired: null }
     },
 
-    async remove(householdId, id) {
-      const removed = await repository.delete(householdId, id)
+    async remove(householdId, id, version) {
+      const removed = await repository.delete(householdId, id, version)
       if (!removed) throw new ChoreError('not_found', 'Chore not found')
       return removed
     },

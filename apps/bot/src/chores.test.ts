@@ -838,7 +838,7 @@ describe('chores', () => {
     expect(cleared).toEqual([{ chatId: CHAT, messageId: '101' }])
     // Not due on its new date yet, so nothing new is posted and nothing is left to clear.
     await runtime.tick()
-    await runtime.app.remove(HOUSE, SPONGE)
+    await runtime.app.remove(HOUSE, SPONGE, 5)
     expect(cleared).toEqual([{ chatId: CHAT, messageId: '101' }])
   })
 

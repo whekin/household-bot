@@ -16,7 +16,7 @@ export function ChoresView({ onBack }: { onBack: () => void }) {
   const chores = useChores()
   // `null` while closed; a fresh key remounts the sheet with that chore's values.
   const [editing, setEditing] = useState<{ chore: Chore | null; key: number } | null>(null)
-  useBackButton(onBack)
+  useBackButton(editing ? () => setEditing(null) : onBack)
 
   const open = (chore: Chore | null) => setEditing({ chore, key: Date.now() })
 

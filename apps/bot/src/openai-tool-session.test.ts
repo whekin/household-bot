@@ -95,8 +95,8 @@ describe('runToolSession', () => {
     expect(toolOutput?.output).toBe(JSON.stringify({ remaining: '469 GEL' }))
   })
 
-  test('reports cardPosted and suppress-worthy sessions', async () => {
-    mockOpenAi([
+  test('a card ends the turn before the next tool or model call', async () => {
+    const requests = mockOpenAi([
       {
         output: [
           {
@@ -104,7 +104,8 @@ describe('runToolSession', () => {
             name: 'propose_payment',
             call_id: 'call-1',
             arguments: '{"kind":"rent"}'
-          }
+          },
+          { type: 'function_call', name: 'propose_chore', call_id: 'call-2', arguments: '{}' }
         ]
       },
       {
@@ -118,7 +119,9 @@ describe('runToolSession', () => {
     })
 
     expect(result.cardPosted).toBe(true)
-    expect(result.text).toBe('Готово, записал!')
+    expect(result.text).toBeNull()
+    expect(result.toolCallCount).toBe(1)
+    expect(requests).toHaveLength(1)
   })
 
   test('passes an error result to the model when tool arguments are invalid JSON', async () => {

@@ -1,9 +1,11 @@
+import { createTelegramBot } from './bot'
 import { describe, expect, test } from 'bun:test'
 
 import { Money } from '@household/domain'
 import type { FinanceCommandService } from '@household/application'
 
 import {
+  registerAgentActionCallbacks,
   executeAgentAction,
   parseAgentActionPayload,
   type AgentActionPayload
@@ -105,4 +107,65 @@ describe('executeAgentAction for chores', () => {
     expect(await executeAgentAction({} as never, payload, left, 'admin', chores)).toBe(false)
     expect(ran).toBe(false)
   })
+})
+
+test('requester and admin racing to confirm the same card create one chore', async () => {
+  const bot = createTelegramBot('000000:test-token')
+  bot.botInfo = { id: 11, is_bot: true, username: 'test_bot', first_name: 'Test' } as never
+  const edits: unknown[] = []
+  bot.api.config.use(async (_prev, method, payload) => {
+    if (method === 'editMessageText') edits.push(payload)
+    return { ok: true, result: true } as never
+  })
+  const card = {
+    action: 'agent_action',
+    payload: {
+      actionId: 'abcd',
+      actionType: 'create_chore',
+      requesterTelegramUserId: '12',
+      locale: 'ru',
+      summaryText: 'Губка',
+      resultText: 'Губка & мыло',
+      householdId: 'h',
+      params: { title: 'Губка & мыло', intervalDays: 14, dueDate: '2026-12-12' }
+    }
+  }
+  let consumed = false
+  let created = 0
+  registerAgentActionCallbacks(bot, {
+    promptRepository: {
+      getPendingAction: async () => card,
+      consumePendingActionByPayloadValue: async (...args: string[]) => {
+        expect(args).toEqual(['-100', '12', 'agent_action', 'actionId', 'abcd'])
+        if (consumed) return null
+        consumed = true
+        return card
+      }
+    } as never,
+    financeServiceForHousehold: () =>
+      ({
+        getMemberByTelegramUserId: async (id: string) => ({ id, isAdmin: id === '13' })
+      }) as never,
+    householdConfigurationRepository: {
+      getHouseholdMember: async () => ({ status: 'active' })
+    } as never,
+    chores: {
+      save: async () => {
+        created++
+      }
+    } as never
+  })
+  const press = (id: number) =>
+    bot.handleUpdate({
+      update_id: id,
+      callback_query: {
+        id: String(id),
+        from: { id, is_bot: false, first_name: 'Test' },
+        data: 'agent:confirm:abcd',
+        message: { message_id: 7, chat: { id: -100, type: 'supergroup' }, date: 1 }
+      }
+    } as never)
+  await Promise.all([press(12), press(13)])
+  expect(created).toBe(1)
+  expect(edits).toMatchObject([{ text: '✅ Губка &amp; мыло', parse_mode: 'HTML' }])
 })

@@ -484,13 +484,18 @@ async function getPaymentInstructions(context: AgentToolContext): Promise<unknow
   }
 }
 
-function agentCapabilities(isAdmin: boolean): string {
+function agentCapabilities(isAdmin: boolean, chores: boolean): string {
   return [
     'Answer questions about the household bill, balances, due dates, and payment instructions.',
     'Record rent/utilities payments as confirmation cards (including payments made for several members or reported for another member).',
     'Record shared purchases as confirmation cards.',
     'Edit or delete saved payments and purchases and change purchase participants — always via a confirmation card.',
     'Schedule one-off household notifications from any chat or topic (as confirmation cards).',
+    ...(chores
+      ? [
+          'List household chores and propose creating, editing, taking, releasing or completing them.'
+        ]
+      : []),
     'Cancel a pending proposal.',
     ...(isAdmin
       ? [
@@ -619,7 +624,7 @@ async function getHouseholdInfo(context: AgentToolContext): Promise<unknown> {
       status: dashboard?.members.find((line) => line.memberId === member.id)?.status ?? 'active',
       isSender: member.id === context.senderMember.id
     })),
-    botCapabilities: agentCapabilities(context.senderMember.isAdmin),
+    botCapabilities: agentCapabilities(context.senderMember.isAdmin, Boolean(context.chores)),
     availableCommands: context.commandCatalog
   }
 }
@@ -1758,6 +1763,17 @@ export async function executeAgentTool(
         context.record.senderTelegramUserId
       )
       if (membership?.status !== 'active') return { result: { error: 'members_only' } }
+      if (
+        call.name === 'chore_action' &&
+        call.arguments.action === 'skip' &&
+        context.ctx.chat?.type !== 'private'
+      )
+        return {
+          result: {
+            error: 'skip_in_app',
+            guidance: 'Open the chore in the app to skip this occurrence.'
+          }
+        }
       const proposal = await proposeChoreChange({
         tool: call.name,
         args: call.arguments,

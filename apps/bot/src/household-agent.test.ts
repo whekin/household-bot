@@ -343,7 +343,7 @@ describe('registerHouseholdAgent in private chats', () => {
     expect(systemPrompt).toContain('change both the premise and the joke structure')
     expect(systemPrompt).toContain('Never claim that a joke will definitely make someone laugh')
 
-    const contextPrompt = requestBody.input?.filter((message) => message.role === 'system')[1]
+    const contextPrompt = requestBody.input?.filter((message) => message.role === 'user')[0]
       ?.content
     expect(contextPrompt).toContain('Household custom instructions:')
     expect(contextPrompt).toContain('Call the household cat the financial director.')
@@ -381,7 +381,7 @@ describe('registerHouseholdAgent in private chats', () => {
       input?: Array<{ role?: string; content?: string }>
       tools?: Array<{ name?: string }>
     }
-    const contextPrompt = requestBody.input?.filter((message) => message.role === 'system')[1]
+    const contextPrompt = requestBody.input?.filter((message) => message.role === 'user')[0]
       ?.content
     expect(contextPrompt).toContain('Stored household facts')
     expect(contextPrompt).toContain('wifi — Wi-Fi')
@@ -494,7 +494,7 @@ describe('registerHouseholdAgent in private chats', () => {
     const secondRequest = JSON.parse(model.calls[1]?.body ?? '{}') as {
       input?: Array<{ role?: string; content?: string }>
     }
-    const secondContext = secondRequest.input?.filter((message) => message.role === 'system')[1]
+    const secondContext = secondRequest.input?.filter((message) => message.role === 'user')[0]
       ?.content
     expect(secondContext).toContain('BOT: Вот ещё один анекдот ))')
     expect(secondRequest.input?.at(-1)?.content).toBe('Давай другой анекдот')
@@ -577,7 +577,8 @@ describe('registerHouseholdAgent reminder tools', () => {
     expect(published).toEqual([
       { text: 'Дима, позвони в Магти', localDate: '2026-07-31', hour: 12 }
     ])
-    expect(model.calls).toHaveLength(2)
+    expect(model.calls).toHaveLength(1)
+    expect(calls.some((call) => call.method === 'sendMessage')).toBe(false)
   })
 })
 

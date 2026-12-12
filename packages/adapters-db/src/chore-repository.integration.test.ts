@@ -192,7 +192,10 @@ integration('a chore is posted once per due date and done once per press', async
       })
     ).toBe('stale')
 
-    expect(await repository.delete(householdId, sponge)).toMatchObject({ id: sponge })
+    expect(await repository.delete(householdId, sponge, released!.chore.version)).toBeNull()
+    expect(await repository.delete(householdId, sponge, released!.chore.version + 1)).toMatchObject(
+      { id: sponge }
+    )
 
     // Every completion is kept, even after its chore is gone; the stale presses are not.
     const events = await client.db
@@ -260,12 +263,12 @@ integration('a nudge is claimed once, and only while the card stands', async () 
         claimId
       })
     ).toBe(true)
-    expect(await repository.claimNudge({ id, claimId, kind: 'open' })).toBe(false)
+    expect(await repository.claimNudge({ id, version: 0, claimId, kind: 'open' })).toBe(false)
     expect(await repository.setPostedMessage({ id, claimId, messageId: '7' })).toBe(true)
 
-    expect(await repository.claimNudge({ id, claimId, kind: 'open' })).toBe(true)
-    expect(await repository.claimNudge({ id, claimId, kind: 'open' })).toBe(false)
-    const taker = { kind: 'taker' as const, takenBy: memberId, takenAt: at.toString() }
+    expect(await repository.claimNudge({ id, version: 0, claimId, kind: 'open' })).toBe(true)
+    expect(await repository.claimNudge({ id, version: 0, claimId, kind: 'open' })).toBe(false)
+    const taker = { version: 0, kind: 'taker' as const, takenBy: memberId, takenAt: at.toString() }
     expect(await repository.claimNudge({ id, claimId, ...taker })).toBe(false)
 
     const version = (await repository.list(householdId))[0]!.version
@@ -277,6 +280,7 @@ integration('a nudge is claimed once, and only while the card stands', async () 
       today: '2026-12-10',
       at
     })
+    taker.version = version + 1
     // A nudge about someone else's taking does not land on this one.
     expect(
       await repository.claimNudge({ id, claimId, ...taker, takenBy: crypto.randomUUID() })
@@ -317,7 +321,7 @@ integration('a one-off chore keeps its deadline; a new deadline asks again', asy
       claimId
     })
     await repository.setPostedMessage({ id, claimId, messageId: '9' })
-    expect(await repository.claimNudge({ id, claimId, kind: 'open' })).toBe(true)
+    expect(await repository.claimNudge({ id, version: 0, claimId, kind: 'open' })).toBe(true)
 
     // The same deadline keeps the nudge spent; a new one asks again on its own last day.
     let version = (await repository.list(householdId))[0]!.version
@@ -334,8 +338,12 @@ integration('a one-off chore keeps its deadline; a new deadline asks again', asy
       posted: { messageId: '9' }
     })
 
+    // A pending nudge for the old deadline must not consume the new one.
+    expect(await repository.claimNudge({ id, version, claimId, kind: 'open' })).toBe(false)
+    expect(await repository.claimNudge({ id, version: version + 1, claimId, kind: 'open' })).toBe(
+      true
+    )
     // Clearing it asks nothing new: a nudge already sent stays sent.
-    expect(await repository.claimNudge({ id, claimId, kind: 'open' })).toBe(true)
     version = (await repository.list(householdId))[0]!.version
     await repository.update(householdId, id, version, { ...input, deadline: null })
     expect((await repository.list(householdId))[0]).toMatchObject({

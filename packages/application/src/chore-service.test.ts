@@ -82,7 +82,7 @@ describe('chore service', () => {
         })
       )
     ).toBe('not_found')
-    expect(await code(chores.remove('other', 'c0'))).toBe('not_found')
+    expect(await code(chores.remove('other', 'c0', 0))).toBe('not_found')
     for (let i = 1; i < 30; i += 1)
       await chores.save('house', { title: `Дело ${i}`, intervalDays: 7, dueDate: '2026-12-08' })
     expect(

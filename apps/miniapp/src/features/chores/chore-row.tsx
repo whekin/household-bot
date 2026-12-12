@@ -76,7 +76,7 @@ export function ChoreRow({
           onDone()
         }}
         className={cn(
-          'flex size-9 shrink-0 items-center justify-center rounded-full border-2 transition-colors disabled:opacity-50',
+          'flex size-11 shrink-0 items-center justify-center rounded-full border-2 transition-colors disabled:opacity-50',
           // Empty until pressed: a check here read as "already done".
           due
             ? 'border-chore bg-chore-soft text-transparent active:bg-chore active:text-white'

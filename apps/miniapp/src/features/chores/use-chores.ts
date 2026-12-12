@@ -21,7 +21,7 @@ export type ChoreCommand =
       /** One-off chores only: the last day, inclusive. */
       deadline: string | null
     }
-  | { operation: 'delete'; id: string }
+  | { operation: 'delete'; id: string; version: number }
   | { operation: 'done' | 'take' | 'release' | 'skip'; id: string; version: number }
 
 function localToday(): string {
@@ -103,7 +103,8 @@ function runDemo(command: ChoreCommand, me: string): ChoresResponse {
           }
         ]
   }
-  if (command.operation === 'delete') chores = chores.filter((chore) => chore.id !== command.id)
+  if (command.operation === 'delete')
+    chores = chores.filter((chore) => chore.id !== command.id || chore.version !== command.version)
   if (command.operation === 'done') {
     chores = chores.flatMap((chore): Chore[] => {
       if (chore.id !== command.id) return [chore]
@@ -192,6 +193,7 @@ export function useChores() {
     queryKey: key,
     queryFn: () => send({ operation: 'list' }),
     enabled: Boolean(readySession) && (isDemo || Boolean(initData)),
+    refetchOnWindowFocus: true,
     refetchInterval: () => (document.hidden ? false : 60_000)
   })
 
@@ -201,7 +203,11 @@ export function useChores() {
 
   function failure(command: ChoreCommand, error: unknown): string {
     const code = error instanceof MiniAppApiError ? error.message : ''
-    if (code === 'stale' && command.operation === 'save') return copy.choreChanged
+    if (
+      (code === 'stale' && command.operation === 'save') ||
+      (command.operation === 'delete' && code === 'not_found')
+    )
+      return copy.choreChanged
     if (code === 'taken') return copy.choresTakenAlready
     if (code === 'stale' || code === 'not_found') return copy.choresStale
     if (code === 'too_many') return copy.choresTooMany

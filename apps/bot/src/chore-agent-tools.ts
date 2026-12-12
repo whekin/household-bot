@@ -21,7 +21,7 @@ export interface ChoreAgentAccess {
     householdId: string,
     input: ChoreInput & ({ id?: undefined } | { id: string; version: number })
   ): Promise<unknown>
-  remove(householdId: string, id: string): Promise<unknown>
+  remove(householdId: string, id: string, version: number): Promise<unknown>
   done(input: ChoreMemberInput): Promise<unknown>
   take(input: ChoreMemberInput): Promise<unknown>
   release(input: ChoreMemberInput): Promise<unknown>
@@ -52,8 +52,8 @@ export const CHORE_AGENT_PROMPT = [
   '- Turn the agreed rhythm into whole days: «раз в неделю» 7, «раз в полтора месяца» 45, «раз в месяц» 30; a one-off chore has interval_days null. first_date and due_date are YYYY-MM-DD in the household local date; when no date is named, the first time is today.',
   '- «до 12 декабря включительно», «к пятнице», «не позже 15-го» on a one-off chore is its deadline (the last day, inclusive): pass deadline as that date and first_date today unless another start is named. Repeating chores have no deadline.',
   '- In the chores topic (Topic role: chores), a message said to you that names something to do («купить корм коту», «надо почистить фильтр», «заведи дело …») asks for a chore: call propose_chore right away, a one-off unless a rhythm is named. Do not just agree in words. Telling a housemate the same thing, even right after talking to you, is not a request: stay silent.',
-  '- One change per turn: post one card; if more were asked for, say the rest can follow once this one is confirmed.',
-  '- «Я почистил стиралку», «беру губку», «верни», «пропустим в этот раз» are chore_action done / take / release / skip for the sender, when said to you. Telling a housemate the same thing, even right after talking to you, is not a request: stay silent. Find the chore id with list_chores first; ask one short question when it is unclear which chore is meant.'
+  '- For several changes ask which one to do first. A timed message is a reminder, even in the chores topic.',
+  '- «Я почистил стиралку», «беру губку», «верни» are chore_action done / take / release for the sender, when said to you. Telling a housemate the same thing, even right after talking to you, is not a request: stay silent. For a request to skip in a group, direct the member to the chore in the app. Find the chore id with list_chores first; ask one short question when it is unclear which chore is meant.'
 ].join('\n')
 
 export function choreToolDefinitions(): readonly ToolSessionToolDefinition[] {
@@ -270,7 +270,7 @@ export async function proposeChoreChange(input: {
       summary: copy.agentDelete(current.title),
       resultText: copy.agentDeleted(current.title),
       actionType: 'delete_chore',
-      params: { id: current.id }
+      params: { id: current.id, version: current.version }
     }
   }
 
@@ -368,8 +368,8 @@ export async function executeChoreAction(input: {
       await input.chores.save(householdId, { ...chore(), id, version })
       return true
     case 'delete_chore':
-      if (!id) return false
-      await input.chores.remove(householdId, id)
+      if (!id || version === null) return false
+      await input.chores.remove(householdId, id, version)
       return true
     case 'chore_action': {
       const memberId = typeof params.memberId === 'string' ? params.memberId : null

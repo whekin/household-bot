@@ -92,7 +92,13 @@ export function ChoreSheet({
 
   async function remove() {
     if (!chore || chores.busy) return
-    if (await chores.run({ operation: 'delete', id: chore.id }, 'delete', copy.choreDeleted))
+    if (
+      await chores.run(
+        { operation: 'delete', id: chore.id, version: chore.version },
+        'delete',
+        copy.choreDeleted
+      )
+    )
       onOpenChange(false)
   }
 

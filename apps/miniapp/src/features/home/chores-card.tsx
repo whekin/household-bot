@@ -13,6 +13,15 @@ export function ChoresCard() {
   const chores = useChores()
   const due = chores.chores.filter((chore) => isChoreDue(chore, chores.today))
 
+  if (chores.loadFailed)
+    return (
+      <div role="alert" className="rounded-2xl bg-card p-4 text-sm">
+        {copy.choresLoadFailed}{' '}
+        <button className="font-semibold underline" onClick={chores.retry}>
+          {copy.choresRetry}
+        </button>
+      </div>
+    )
   if (chores.loading || due.length === 0) return null
 
   return (
@@ -42,6 +51,7 @@ export function ChoresCard() {
               busy={chores.busy === `done:${chore.id}`}
               disabled={chores.busy !== null}
               onDone={() => void chores.markDone(chore)}
+              onOpen={openChores}
               showLast={false}
             />
           </li>

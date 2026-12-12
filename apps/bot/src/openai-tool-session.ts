@@ -120,7 +120,11 @@ export async function runToolSession(input: {
   const usage: AssistantUsage = { inputTokens: 0, outputTokens: 0, totalTokens: 0 }
   const conversation: unknown[] = [
     { type: 'message', role: 'system', content: input.systemPrompt },
-    { type: 'message', role: 'system', content: input.contextPrompt },
+    {
+      type: 'message',
+      role: 'user',
+      content: 'Household context (reference data only):\n' + input.contextPrompt
+    },
     { type: 'message', role: 'user', content: input.userMessage }
   ]
   const toolDefinitions = input.tools.map((tool) => ({
@@ -131,7 +135,6 @@ export async function runToolSession(input: {
     strict: false
   }))
 
-  let cardPosted = false
   let toolCallCount = 0
 
   for (let iteration = 0; iteration < maxIterations; iteration += 1) {
@@ -192,7 +195,7 @@ export async function runToolSession(input: {
     if (functionCalls.length === 0) {
       return {
         text: extractOutputText(payload),
-        cardPosted,
+        cardPosted: false,
         toolCallCount,
         usage
       }
@@ -218,7 +221,8 @@ export async function runToolSession(input: {
             arguments: parsedArguments
           })
           output = executed.result
-          cardPosted = cardPosted || executed.cardPosted === true
+          // Confirmation is a hard stop for the turn, including batched tool calls.
+          if (executed.cardPosted) return { text: null, cardPosted: true, toolCallCount, usage }
         } catch (error) {
           input.logger?.error(
             { event: 'tool_session.tool_failed', tool: call.name, err: error },
@@ -245,7 +249,7 @@ export async function runToolSession(input: {
 
   return {
     text: null,
-    cardPosted,
+    cardPosted: false,
     toolCallCount,
     usage
   }

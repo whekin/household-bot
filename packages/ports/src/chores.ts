@@ -65,7 +65,7 @@ export interface ChoreRepository {
     input: ChoreInput
   ): Promise<{ chore: HouseholdChore; retired: ChorePostedMessage | null } | 'missing' | 'stale'>
   /** Returns the chore as it was, or null when there was none. */
-  delete(householdId: string, id: string): Promise<HouseholdChore | null>
+  delete(householdId: string, id: string, version: number): Promise<HouseholdChore | null>
   /**
    * Records who did it, under a row lock, only while `target` still matches: the row
    * version, or the claim of the post whose button was pressed, even before the send
@@ -126,9 +126,16 @@ export interface ChoreRepository {
    */
   claimNudge(
     input:
-      | { id: string; claimId: string; kind: 'open' }
+      | { id: string; version: number; claimId: string; kind: 'open' }
       /** The taking it is about: a nudge for one taker never goes to the next. */
-      | { id: string; claimId: string; kind: 'taker'; takenBy: string; takenAt: string }
+      | {
+          id: string
+          version: number
+          claimId: string
+          kind: 'taker'
+          takenBy: string
+          takenAt: string
+        }
   ): Promise<boolean>
   /** Chores due on or before `today` with no message for their due date. */
   listUnposted(householdId: string, today: string): Promise<HouseholdChore[]>

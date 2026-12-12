@@ -61,8 +61,9 @@ export function memoryChoreRepository(
       })
       return { chore: structuredClone(chore), retired }
     },
-    async delete(householdId, id) {
+    async delete(householdId, id, version) {
       const chore = own(householdId, id)
+      if (chore?.version !== version) return null
       if (chore) chores.delete(id)
       return chore
     },
@@ -137,7 +138,12 @@ export function memoryChoreRepository(
     },
     async claimNudge(input) {
       const chore = chores.get(input.id)
-      if (!chore?.posted?.messageId || claims.get(input.id) !== input.claimId) return false
+      if (
+        !chore?.posted?.messageId ||
+        chore.version !== input.version ||
+        claims.get(input.id) !== input.claimId
+      )
+        return false
       const stands =
         input.kind === 'open'
           ? !chore.nudged.open && !chore.taken

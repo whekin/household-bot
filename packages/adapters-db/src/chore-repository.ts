@@ -144,8 +144,11 @@ export function createDbChoreRepository(databaseUrl: string): {
         })
       },
 
-      async delete(householdId, id) {
-        const [row] = await db.delete(table).where(own(householdId, id)).returning()
+      async delete(householdId, id, version) {
+        const [row] = await db
+          .delete(table)
+          .where(and(own(householdId, id), eq(table.version, version)))
+          .returning()
         return row ? toChore(row, null) : null
       },
 
@@ -319,6 +322,7 @@ export function createDbChoreRepository(databaseUrl: string): {
             and(
               eq(table.id, input.id),
               eq(table.postedClaimId, input.claimId),
+              eq(table.version, input.version),
               isNotNull(table.postedMessageId),
               input.kind === 'open'
                 ? and(isNull(table.nudgedOpenAt), isNull(table.takenAt))

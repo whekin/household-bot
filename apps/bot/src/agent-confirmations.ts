@@ -1,3 +1,5 @@
+import { resolveReplyLocale } from './bot-locale'
+import { escapeHtml } from './html'
 import type {
   FinanceCommandService,
   HouseholdAuditNotificationService
@@ -388,6 +390,24 @@ export function registerAgentActionCallbacks(
     return { actorTelegramUserId, telegramChatId, payload }
   }
 
+  // The requester and an admin can race, as can confirm and cancel. Consume
+  // only this exact authorized card, leaving a newer proposal untouched.
+  async function claim(ctx: Context, chatId: string, payload: AgentActionPayload) {
+    const taken = await options.promptRepository.consumePendingActionByPayloadValue?.(
+      chatId,
+      payload.requesterTelegramUserId,
+      AGENT_ACTION,
+      'actionId',
+      payload.actionId
+    )
+    if (taken) return true
+    await ctx.answerCallbackQuery({
+      text: getBotTranslations(payload.locale).agent.actionUnavailable,
+      show_alert: true
+    })
+    return false
+  }
+
   async function actorMember(householdId: string, actorTelegramUserId: string) {
     return options
       .financeServiceForHousehold(householdId)
@@ -400,8 +420,10 @@ export function registerAgentActionCallbacks(
       return
     }
 
-    const fallbackT = getBotTranslations('en').agent
     if (!resolved.payload) {
+      const fallbackT = getBotTranslations(
+        await resolveReplyLocale({ ctx, repository: options.householdConfigurationRepository })
+      ).agent
       await ctx.answerCallbackQuery({ text: fallbackT.actionUnavailable, show_alert: true })
       return
     }
@@ -428,6 +450,7 @@ export function registerAgentActionCallbacks(
       return
     }
 
+    if (!(await claim(ctx, resolved.telegramChatId, payload))) return
     let succeeded = false
     try {
       succeeded = await executeAgentAction(
@@ -449,12 +472,6 @@ export function registerAgentActionCallbacks(
       )
     }
 
-    await options.promptRepository.clearPendingAction(
-      resolved.telegramChatId,
-      payload.requesterTelegramUserId,
-      AGENT_ACTION
-    )
-
     if (succeeded && payload.actionType.endsWith('household_fact')) {
       options.onHouseholdFactsChanged?.(payload.householdId)
     }
@@ -469,7 +486,8 @@ export function registerAgentActionCallbacks(
     await ctx.answerCallbackQuery({
       text: popup.length > 200 ? `${popup.slice(0, 199).join('')}…` : resultText
     })
-    await ctx.editMessageText(resultText, {
+    await ctx.editMessageText(escapeHtml(resultText), {
+      parse_mode: 'HTML',
       reply_markup: { inline_keyboard: [] }
     })
 
@@ -507,8 +525,10 @@ export function registerAgentActionCallbacks(
       return
     }
 
-    const fallbackT = getBotTranslations('en').agent
     if (!resolved.payload) {
+      const fallbackT = getBotTranslations(
+        await resolveReplyLocale({ ctx, repository: options.householdConfigurationRepository })
+      ).agent
       await ctx.answerCallbackQuery({ text: fallbackT.actionUnavailable, show_alert: true })
       return
     }
@@ -526,13 +546,10 @@ export function registerAgentActionCallbacks(
       return
     }
 
-    await options.promptRepository.clearPendingAction(
-      resolved.telegramChatId,
-      payload.requesterTelegramUserId,
-      AGENT_ACTION
-    )
+    if (!(await claim(ctx, resolved.telegramChatId, payload))) return
     await ctx.answerCallbackQuery({ text: t.actionCancelled })
-    await ctx.editMessageText(t.actionCancelled, {
+    await ctx.editMessageText(escapeHtml(t.actionCancelled), {
+      parse_mode: 'HTML',
       reply_markup: { inline_keyboard: [] }
     })
   })

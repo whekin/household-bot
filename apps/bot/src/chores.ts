@@ -412,7 +412,7 @@ export function createChoreRuntime(options: {
             takenBy: chore.taken!.memberId,
             takenAt: chore.taken!.at
           }
-    if (!(await repository.claimNudge(claim))) return
+    if (!(await repository.claimNudge({ ...claim, version: chore.version }))) return
     try {
       // Under the card, in the topic it went to, even if the chores topic moved since.
       await transport.send({
@@ -554,8 +554,8 @@ export function createChoreRuntime(options: {
       if (!saved.chore.posted) postSoon(householdId)
       return saved.chore
     },
-    async remove(householdId: string, id: string) {
-      await retire((await service.remove(householdId, id)).posted)
+    async remove(householdId: string, id: string, version: number) {
+      await retire((await service.remove(householdId, id, version)).posted)
     },
     async done(input: { householdId: string; id: string; version: number; memberId: string }) {
       const done = await complete({
@@ -632,7 +632,8 @@ export function createChoreRuntime(options: {
       input.id
         ? serial(input.id, () => actions.save(householdId, input))
         : actions.save(householdId, input),
-    remove: (householdId: string, id: string) => serial(id, () => actions.remove(householdId, id)),
+    remove: (householdId: string, id: string, version: number) =>
+      serial(id, () => actions.remove(householdId, id, version)),
     done: (input: Parameters<typeof actions.done>[0]) =>
       serial(input.id, () => actions.done(input)),
     take: (input: Parameters<typeof actions.take>[0]) =>
@@ -880,8 +881,8 @@ export function createChoreRuntime(options: {
                 break
               }
               case 'delete':
-                if (!id) return invalid()
-                await app.remove(householdId, id)
+                if (!id || !Number.isInteger(fields.version)) return invalid()
+                await app.remove(householdId, id, fields.version as number)
                 break
               case 'done':
               case 'take':
