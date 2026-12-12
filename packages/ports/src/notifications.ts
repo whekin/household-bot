@@ -46,12 +46,14 @@ export interface CreateAdHocNotificationInput {
 }
 
 export interface CancelAdHocNotificationInput {
+  expectedUpdatedAt: Instant
   notificationId: string
   cancelledByMemberId: string
   cancelledAt: Instant
 }
 
 export interface UpdateAdHocNotificationInput {
+  expectedUpdatedAt: Instant
   notificationId: string
   scheduledFor?: Instant
   timePrecision?: AdHocNotificationTimePrecision

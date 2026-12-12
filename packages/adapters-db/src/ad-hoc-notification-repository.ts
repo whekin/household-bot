@@ -1,4 +1,4 @@
-import { and, asc, eq, lte } from 'drizzle-orm'
+import { and, asc, eq, lte, sql } from 'drizzle-orm'
 
 import { createDbClient, schema } from '@household/db'
 import { instantFromDatabaseValue, instantToDate, nowInstant } from '@household/domain'
@@ -166,6 +166,7 @@ export function createDbAdHocNotificationRepository(databaseUrl: string): {
         .where(
           and(
             eq(schema.adHocNotifications.id, input.notificationId),
+            eq(schema.adHocNotifications.updatedAt, instantToDate(input.expectedUpdatedAt)),
             eq(schema.adHocNotifications.status, 'scheduled')
           )
         )
@@ -176,7 +177,8 @@ export function createDbAdHocNotificationRepository(databaseUrl: string): {
 
     async updateNotification(input) {
       const updates: Record<string, unknown> = {
-        updatedAt: instantToDate(input.updatedAt)
+        // Guarantee a distinct revision even for two edits in the same millisecond.
+        updatedAt: sql`greatest(${schema.adHocNotifications.updatedAt} + interval '1 millisecond', ${instantToDate(input.updatedAt).toISOString()}::timestamptz)`
       }
 
       if (input.scheduledFor) {
@@ -198,6 +200,7 @@ export function createDbAdHocNotificationRepository(databaseUrl: string): {
         .where(
           and(
             eq(schema.adHocNotifications.id, input.notificationId),
+            eq(schema.adHocNotifications.updatedAt, instantToDate(input.expectedUpdatedAt)),
             eq(schema.adHocNotifications.status, 'scheduled')
           )
         )

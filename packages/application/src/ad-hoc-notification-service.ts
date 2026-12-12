@@ -102,6 +102,7 @@ export interface AdHocNotificationService {
     sourceTelegramThreadId?: string | null
   }): Promise<ScheduleAdHocNotificationResult>
   listUpcomingNotifications(input: {
+    audience: 'personal' | 'group'
     householdId: string
     viewerMemberId: string
     asOf?: Instant
@@ -151,23 +152,26 @@ async function listMemberMap(
 
 function canCancelNotification(
   notification: AdHocNotificationRecord,
-  actor: NotificationActor
+  actor: NotificationActor,
+  shared: boolean
 ): boolean {
-  return actor.isAdmin || notification.creatorMemberId === actor.memberId
+  return (shared && actor.isAdmin) || notification.creatorMemberId === actor.memberId
 }
 
-function canEditNotification(
-  notification: AdHocNotificationRecord,
-  actor: NotificationActor
-): boolean {
-  return canCancelNotification(notification, actor)
+// “Here” in a private chat uses topic delivery too. Only the bound household
+// chat (or the scheduler’s main-chat fallback) is a shared destination.
+function isShared(notification: AdHocNotificationRecord, chatId: string | null) {
+  return (
+    notification.deliveryMode === 'topic' &&
+    (notification.sourceTelegramChatId === null || notification.sourceTelegramChatId === chatId)
+  )
 }
 
 export function createAdHocNotificationService(input: {
   repository: AdHocNotificationRepository
   householdConfigurationRepository: Pick<
     HouseholdConfigurationRepository,
-    'getHouseholdMember' | 'listHouseholdMembers'
+    'getHouseholdChatByHouseholdId' | 'listHouseholdMembers'
   >
   scheduledDispatchService?: ScheduledDispatchService
 }): AdHocNotificationService {
@@ -177,7 +181,7 @@ export function createAdHocNotificationService(input: {
   ): Promise<NotificationActor | null> {
     const members = await input.householdConfigurationRepository.listHouseholdMembers(householdId)
     const member = members.find((entry) => entry.id === memberId)
-    if (!member) {
+    if (!member || member.status === 'left') {
       return null
     }
 
@@ -186,6 +190,13 @@ export function createAdHocNotificationService(input: {
       householdId: member.householdId,
       isAdmin: member.isAdmin
     }
+  }
+
+  async function householdChatId(householdId: string) {
+    return (
+      (await input.householdConfigurationRepository.getHouseholdChatByHouseholdId(householdId))
+        ?.telegramChatId ?? null
+    )
   }
 
   return {
@@ -278,6 +289,7 @@ export function createAdHocNotificationService(input: {
           })
         } catch {
           await input.repository.cancelNotification({
+            expectedUpdatedAt: notification.updatedAt,
             notificationId: notification.id,
             cancelledByMemberId: notification.creatorMemberId,
             cancelledAt: nowInstant()
@@ -296,39 +308,63 @@ export function createAdHocNotificationService(input: {
       }
     },
 
-    async listUpcomingNotifications({ householdId, viewerMemberId, asOf = nowInstant() }) {
-      const actor = await resolveActor(householdId, viewerMemberId)
-      if (!actor) {
-        return []
-      }
-
+    async listUpcomingNotifications({
+      householdId,
+      viewerMemberId,
+      audience,
+      asOf = nowInstant()
+    }) {
       const memberMap = await listMemberMap(input.householdConfigurationRepository, householdId)
+      const actor = memberMap.get(viewerMemberId)
+      if (!actor || actor.status === 'left') return []
       const notifications = await input.repository.listUpcomingNotificationsForHousehold(
         householdId,
         asOf
       )
-
-      return notifications.map((notification) => ({
-        id: notification.id,
-        notificationText: notification.notificationText,
-        scheduledFor: notification.scheduledFor,
-        status: notification.status,
-        deliveryMode: notification.deliveryMode,
-        dmRecipientMemberIds: notification.dmRecipientMemberIds,
-        dmRecipientDisplayNames: notification.dmRecipientMemberIds.map(
-          (memberId) => memberMap.get(memberId)?.displayName ?? memberId
-        ),
-        creatorDisplayName:
-          memberMap.get(notification.creatorMemberId)?.displayName ?? notification.creatorMemberId,
-        creatorMemberId: notification.creatorMemberId,
-        assigneeDisplayName: notification.assigneeMemberId
-          ? (memberMap.get(notification.assigneeMemberId)?.displayName ??
-            notification.assigneeMemberId)
-          : null,
-        assigneeMemberId: notification.assigneeMemberId,
-        canCancel: canCancelNotification(notification, actor),
-        canEdit: canEditNotification(notification, actor)
-      }))
+      const chatId = notifications.some(
+        (n) => n.deliveryMode === 'topic' && n.sourceTelegramChatId !== null
+      )
+        ? await householdChatId(householdId)
+        : null
+      return notifications
+        .filter((notification) => {
+          if (isShared(notification, chatId)) return true
+          if (audience !== 'personal') return false
+          return (
+            notification.creatorMemberId === viewerMemberId ||
+            (notification.deliveryMode !== 'topic' &&
+              notification.dmRecipientMemberIds.includes(viewerMemberId))
+          )
+        })
+        .map((notification) => {
+          const canManage = canCancelNotification(
+            notification,
+            { memberId: actor.id, isAdmin: actor.isAdmin, householdId },
+            isShared(notification, chatId)
+          )
+          return {
+            id: notification.id,
+            notificationText: notification.notificationText,
+            scheduledFor: notification.scheduledFor,
+            status: notification.status,
+            deliveryMode: notification.deliveryMode,
+            dmRecipientMemberIds: notification.dmRecipientMemberIds,
+            dmRecipientDisplayNames: notification.dmRecipientMemberIds.map(
+              (memberId) => memberMap.get(memberId)?.displayName ?? memberId
+            ),
+            creatorDisplayName:
+              memberMap.get(notification.creatorMemberId)?.displayName ??
+              notification.creatorMemberId,
+            creatorMemberId: notification.creatorMemberId,
+            assigneeDisplayName: notification.assigneeMemberId
+              ? (memberMap.get(notification.assigneeMemberId)?.displayName ??
+                notification.assigneeMemberId)
+              : null,
+            assigneeMemberId: notification.assigneeMemberId,
+            canCancel: canManage,
+            canEdit: canManage
+          }
+        })
     },
 
     async cancelNotification({ notificationId, viewerMemberId, asOf = nowInstant() }) {
@@ -352,13 +388,21 @@ export function createAdHocNotificationService(input: {
       }
 
       const actor = await resolveActor(notification.householdId, viewerMemberId)
-      if (!actor || !canCancelNotification(notification, actor)) {
+      if (
+        !actor ||
+        !canCancelNotification(
+          notification,
+          actor,
+          isShared(notification, await householdChatId(notification.householdId))
+        )
+      ) {
         return {
           status: 'forbidden'
         }
       }
 
       const cancelled = await input.repository.cancelNotification({
+        expectedUpdatedAt: notification.updatedAt,
         notificationId,
         cancelledByMemberId: actor.memberId,
         cancelledAt: asOf
@@ -409,7 +453,14 @@ export function createAdHocNotificationService(input: {
       }
 
       const actor = await resolveActor(notification.householdId, viewerMemberId)
-      if (!actor || !canEditNotification(notification, actor)) {
+      if (
+        !actor ||
+        !canCancelNotification(
+          notification,
+          actor,
+          isShared(notification, await householdChatId(notification.householdId))
+        )
+      ) {
         return {
           status: 'forbidden'
         }
@@ -467,6 +518,7 @@ export function createAdHocNotificationService(input: {
       }
 
       const updated = await input.repository.updateNotification({
+        expectedUpdatedAt: notification.updatedAt,
         notificationId,
         ...(scheduledFor ? { scheduledFor } : {}),
         ...(timePrecision ? { timePrecision } : {}),
@@ -491,6 +543,7 @@ export function createAdHocNotificationService(input: {
           })
         } catch {
           await input.repository.updateNotification({
+            expectedUpdatedAt: updated.updatedAt,
             notificationId,
             scheduledFor: previousScheduledFor,
             timePrecision: previousTimePrecision,
@@ -540,7 +593,7 @@ export function createAdHocNotificationService(input: {
           : null
         const dmRecipients = notification.dmRecipientMemberIds
           .map((memberId) => memberMap.get(memberId))
-          .filter((member): member is HouseholdMemberRecord => Boolean(member))
+          .filter((member): member is HouseholdMemberRecord => member?.status === 'active')
 
         results.push({
           notification,

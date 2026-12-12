@@ -644,6 +644,7 @@ export function registerAdHocNotifications(options: {
     }
 
     const items = await options.notificationService.listUpcomingNotifications({
+      audience: ctx.chat?.type === 'private' ? 'personal' : 'group',
       householdId: notificationContext.householdId,
       viewerMemberId: notificationContext.member.id
     })
@@ -681,8 +682,9 @@ export function registerAdHocNotifications(options: {
 
     await replyInTopic(
       ctx,
-      [copy.listTitle, ...lines].join('\n\n'),
-      keyboard.inline_keyboard.length > 0 ? keyboard : undefined
+      escapeHtml([copy.listTitle, ...lines].join('\n\n')),
+      keyboard.inline_keyboard.length > 0 ? keyboard : undefined,
+      { parseMode: 'HTML' }
     )
   })
 
@@ -905,11 +907,20 @@ export function registerAdHocNotifications(options: {
       await ctx.answerCallbackQuery({
         text: copy.savedCancelledToast
       })
-      await ctx.editMessageText(copy.savedCancelled(result.notification.notificationText), {
-        reply_markup: {
-          inline_keyboard: []
+      // A list or a saved card can predate a change to private delivery.
+      await ctx.editMessageText(
+        escapeHtml(
+          ctx.chat?.type === 'private'
+            ? copy.savedCancelled(result.notification.notificationText)
+            : copy.savedCancelledToast
+        ),
+        {
+          parse_mode: 'HTML',
+          reply_markup: {
+            inline_keyboard: []
+          }
         }
-      })
+      )
       return
     }
 

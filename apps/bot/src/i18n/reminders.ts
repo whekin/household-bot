@@ -1,7 +1,7 @@
 import type { BotLocale } from './types'
 
 // One-off reminders: the draft card, its buttons, /notifications and the delivered DM.
-// Every string here is plain text; none of these messages is sent with parse_mode.
+// Plain strings. HTML send sites escape the assembled text.
 
 const ru = {
   today: 'сегодня',
@@ -32,7 +32,7 @@ const ru = {
   draftCancelled: 'Хорошо, напоминать не буду',
   savedCancelledToast: 'Напоминание отменено',
   savedCancelled: (text: string) => `🗑 Напоминание отменено: ${text}`,
-  cancelForbidden: '🔒 Отменить может только автор или админ',
+  cancelForbidden: '🔒 У вас нет доступа к отмене этого напоминания',
   cancelStale: 'Это напоминание уже неактуально',
 
   listTitle: '⏰ Ближайшие напоминания',
@@ -76,7 +76,7 @@ const en: typeof ru = {
   draftCancelled: "Okay, I won't remind",
   savedCancelledToast: 'Reminder cancelled',
   savedCancelled: (text) => `🗑 Reminder cancelled: ${text}`,
-  cancelForbidden: '🔒 Only the author or an admin can cancel it',
+  cancelForbidden: '🔒 You cannot cancel it',
   cancelStale: 'This reminder is no longer active',
 
   listTitle: '⏰ Upcoming reminders',

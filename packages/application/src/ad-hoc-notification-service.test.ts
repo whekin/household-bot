@@ -159,15 +159,22 @@ function member(
 
 function createHouseholdRepository(
   members: readonly HouseholdMemberRecord[]
-): Pick<HouseholdConfigurationRepository, 'getHouseholdMember' | 'listHouseholdMembers'> {
+): Pick<
+  HouseholdConfigurationRepository,
+  'getHouseholdChatByHouseholdId' | 'listHouseholdMembers'
+> {
   return {
-    async getHouseholdMember(householdId, telegramUserId) {
-      return (
-        members.find(
-          (member) => member.householdId === householdId && member.telegramUserId === telegramUserId
-        ) ?? null
-      )
+    async getHouseholdChatByHouseholdId(householdId) {
+      return {
+        householdId,
+        householdName: 'Home',
+        telegramChatId: '-10012345',
+        telegramChatType: 'supergroup',
+        title: 'Home',
+        defaultLocale: 'ru'
+      }
     },
+
     async listHouseholdMembers(householdId) {
       return members.filter((member) => member.householdId === householdId)
     }
@@ -285,6 +292,7 @@ describe('createAdHocNotificationService', () => {
     })
 
     const items = await service.listUpcomingNotifications({
+      audience: 'personal',
       householdId: 'household-1',
       viewerMemberId: 'viewer',
       asOf: Temporal.Instant.from('2099-03-23T09:00:00Z')
@@ -336,4 +344,71 @@ describe('createAdHocNotificationService', () => {
       expect(result.notification.dmRecipientMemberIds).toEqual(['alice', 'bob'])
     }
   })
+})
+
+test('private reminders stay out of group lists and other members’ dashboards', async () => {
+  const repository = new NotificationRepositoryStub()
+  const members = [
+    member({ id: 'creator' }),
+    member({ id: 'recipient' }),
+    member({ id: 'admin', isAdmin: true })
+  ]
+  const service = createAdHocNotificationService({
+    repository,
+    householdConfigurationRepository: createHouseholdRepository(members)
+  })
+  const base = {
+    householdId: 'household-1',
+    creatorMemberId: 'creator',
+    originalRequestText: 'tomorrow',
+    timezone: 'Asia/Tbilisi',
+    scheduledFor: Temporal.Instant.from('2099-03-25T08:00:00Z'),
+    timePrecision: 'exact' as const,
+    sourceTelegramChatId: '-10012345'
+  }
+  await repository.createNotification({
+    ...base,
+    deliveryMode: 'topic',
+    notificationText: 'shared'
+  })
+  const privateHere = await repository.createNotification({
+    ...base,
+    deliveryMode: 'topic',
+    sourceTelegramChatId: 'creator-tg',
+    notificationText: 'private'
+  })
+  const dm = await repository.createNotification({
+    ...base,
+    deliveryMode: 'dm_selected',
+    dmRecipientMemberIds: ['recipient'],
+    notificationText: 'selected'
+  })
+  const list = async (viewerMemberId: string, audience: 'personal' | 'group') =>
+    (
+      await service.listUpcomingNotifications({
+        householdId: base.householdId,
+        viewerMemberId,
+        audience
+      })
+    ).map((n) => n.notificationText)
+  expect(await list('creator', 'group')).toEqual(['shared'])
+  expect(await list('recipient', 'group')).toEqual(['shared'])
+  expect(await list('creator', 'personal')).toEqual(['shared', 'private', 'selected'])
+  expect(await list('recipient', 'personal')).toEqual(['shared', 'selected'])
+  expect(await list('admin', 'personal')).toEqual(['shared'])
+  expect(
+    (await service.cancelNotification({ notificationId: privateHere.id, viewerMemberId: 'admin' }))
+      .status
+  ).toBe('forbidden')
+  expect(
+    (
+      await service.updateNotification({
+        notificationId: dm.id,
+        viewerMemberId: 'admin',
+        deliveryMode: 'topic'
+      })
+    ).status
+  ).toBe('forbidden')
+  members[1]!.status = 'left'
+  expect(await list('recipient', 'personal')).toEqual([])
 })

@@ -498,3 +498,30 @@ describe('buildTopicNotificationText', () => {
     )
   })
 })
+
+test('/notifications scopes the list to the chat where the response will appear', async () => {
+  const bot = createNotificationTestBot([])
+  const service = createNotificationServiceFake()
+  const audiences: string[] = []
+  service.listUpcomingNotifications = async (input) => {
+    audiences.push(input.audience)
+    return []
+  }
+  registerAdHocNotifications({
+    bot,
+    notificationService: service,
+    promptRepository: createPromptRepository(),
+    householdConfigurationRepository: createHouseholdRepository() as never
+  })
+  const text = '/notifications'
+  for (const update of [reminderMessageUpdate(text), privateMessageUpdate(text)]) {
+    await bot.handleUpdate({
+      ...update,
+      message: {
+        ...update.message,
+        entities: [{ offset: 0, length: text.length, type: 'bot_command' }]
+      }
+    } as never)
+  }
+  expect(audiences).toEqual(['group', 'personal'])
+})

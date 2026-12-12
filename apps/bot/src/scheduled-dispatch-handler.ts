@@ -196,7 +196,7 @@ export function createScheduledDispatchHandler(options: {
         )
         const dmRecipients = notification.dmRecipientMemberIds
           .map((memberId) => members.find((member) => member.id === memberId))
-          .filter((member): member is HouseholdMemberRecord => Boolean(member))
+          .filter((member): member is HouseholdMemberRecord => member?.status === 'active')
 
         for (const recipient of dmRecipients) {
           await options.sendDirectMessage({

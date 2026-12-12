@@ -144,6 +144,7 @@ export async function loadMiniAppDashboardPayload(input: {
   const [dashboard, notifications, utilityCategories, cycleHistory] = await Promise.all([
     dashboardPromise,
     input.adHocNotificationService.listUpcomingNotifications({
+      audience: 'personal',
       householdId: input.householdId,
       viewerMemberId: input.viewerMemberId
     }),
