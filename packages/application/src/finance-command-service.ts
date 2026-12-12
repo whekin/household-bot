@@ -3,7 +3,7 @@ import {
   localDateInTimezone,
   resolveCycleExchangeRate
 } from './cycle-exchange-rate'
-import { createChipInService } from './chip-in-service'
+import { ChipInError, createChipInService } from './chip-in-service'
 import {
   CONTRIBUTION_PLAN_ID,
   ContributionError,
@@ -5748,6 +5748,26 @@ export function createFinanceCommandService(
     return openCycle.period
   }
 
+  async function reconcilePurchaseEdit(
+    existingPurchase: FinanceParsedPurchaseRecord | null,
+    updated: FinanceParsedPurchaseRecord
+  ) {
+    await invalidateUtilityBillingPlansForPurchaseBills(
+      dependencies,
+      existingPurchase ? [existingPurchase, updated] : [updated]
+    )
+    const current = await getDefaultOpenCycle(dependencies)
+    if (current) {
+      const seen = new Set<string>()
+      for (const receipt of await repository.listPaymentRecordsForCycle(current.id)) {
+        const key = receipt.memberId + ':' + receipt.kind
+        if (seen.has(key)) continue
+        seen.add(key)
+        await reconcilePaymentPurchaseAllocations(receipt.id)
+      }
+    }
+  }
+
   const service: FinanceCommandService = {
     capturePaymentFundingContext,
     reconcilePaymentPurchaseAllocations,
@@ -5823,35 +5843,47 @@ export function createFinanceCommandService(
       billClosed: async (period) =>
         Boolean((await rawDependencies.repository.getCycleByPeriod(period))?.closedAt),
       purchase: (purchaseId) => rawDependencies.repository.getParsedPurchase(purchaseId),
-      async saveSplit(purchase, shares) {
+      async saveSplit(purchase, shares, chipInWrite) {
         const members = await householdConfigurationRepository.listHouseholdMembers(
           dependencies.householdId
         )
-        const ids = [
-          purchase.payerMemberId,
-          ...members.filter((member) => member.status === 'active').map((member) => member.id)
-        ].filter((id, index, all) => all.indexOf(id) === index)
-        const major = (minor: bigint) => Money.fromMinor(minor, purchase.currency).toMajorString()
-        await service.updatePurchase(
-          purchase.id,
-          purchase.description ?? '',
-          major(purchase.amountMinor),
-          purchase.currency,
-          shares
-            ? {
-                mode: 'custom_amounts',
-                participants: ids.map((memberId) => {
-                  const minor = shares.get(memberId) ?? 0n
-                  return minor > 0n
-                    ? { memberId, included: true, shareAmountMajor: major(minor) }
-                    : { memberId, included: false }
-                })
-              }
-            : {
-                mode: 'equal',
-                participants: ids.map((memberId) => ({ memberId, included: true }))
-              }
-        )
+        const amount = Money.fromMinor(purchase.amountMinor, purchase.currency)
+        const split = normalizePurchaseMutationSplit({
+          amount,
+          payerMemberId: purchase.payerMemberId,
+          members,
+          split: {
+            mode: shares ? 'custom_amounts' : 'equal',
+            participants: chipInWrite.activeMemberIds.map((memberId) => {
+              if (!shares) return { memberId, included: true }
+              const minor = shares.get(memberId) ?? 0n
+              return minor > 0n
+                ? {
+                    memberId,
+                    included: true,
+                    shareAmountMajor: Money.fromMinor(minor, purchase.currency).toMajorString()
+                  }
+                : { memberId, included: false }
+            })
+          }
+        })
+        await prepareOpenPaymentContexts()
+        const updated = await repository
+          .updateParsedPurchase({
+            purchaseId: purchase.id,
+            amountMinor: purchase.amountMinor,
+            currency: purchase.currency,
+            description: purchase.description,
+            ...split,
+            chipInWrite
+          })
+          .catch((error: unknown) => {
+            if (error instanceof FinanceWriteRefusedError && error.reason === 'state_changed')
+              throw new ChipInError('Chip-in changed', 'stale')
+            throw error
+          })
+        if (!updated) throw new ChipInError('Purchase not found', 'not_found')
+        await reconcilePurchaseEdit(purchase, updated)
       }
     }),
     repayments: createRepaymentService({
@@ -6252,20 +6284,7 @@ export function createFinanceCommandService(
         return null
       }
 
-      await invalidateUtilityBillingPlansForPurchaseBills(
-        dependencies,
-        existingPurchase ? [existingPurchase, updated] : [updated]
-      )
-      const current = await getDefaultOpenCycle(dependencies)
-      if (current) {
-        const seen = new Set<string>()
-        for (const receipt of await repository.listPaymentRecordsForCycle(current.id)) {
-          const key = receipt.memberId + ':' + receipt.kind
-          if (seen.has(key)) continue
-          seen.add(key)
-          await reconcilePaymentPurchaseAllocations(receipt.id)
-        }
-      }
+      await reconcilePurchaseEdit(existingPurchase, updated)
 
       return {
         purchaseId: updated.id,

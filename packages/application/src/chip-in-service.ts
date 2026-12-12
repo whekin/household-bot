@@ -6,7 +6,7 @@ import {
   type ChipInChoice,
   type CurrencyCode
 } from '@household/domain'
-import type { ChipInRepository, FinanceParsedPurchaseRecord } from '@household/ports'
+import type { ChipInRepository, ChipInWrite, FinanceParsedPurchaseRecord } from '@household/ports'
 
 export type ChipInErrorCode =
   | 'not_found'
@@ -14,6 +14,7 @@ export type ChipInErrorCode =
   | 'payer_only'
   | 'payer_away'
   | 'closed'
+  | 'stale'
   | 'too_much'
   | 'invalid'
 
@@ -45,7 +46,12 @@ export type ChipInCommand =
   | { action: 'get'; purchaseId: string }
   | { action: 'start'; purchaseId: string; ask?: ChipInAsk }
   | { action: 'ask'; purchaseId: string; ask: ChipInAsk }
-  | { action: 'choose'; purchaseId: string; choice: ChipInChoice | null }
+  | {
+      action: 'choose'
+      purchaseId: string
+      choice: ChipInChoice | null
+      expected?: { shareMinor: bigint; currency: CurrencyCode }
+    }
   | { action: 'stop'; purchaseId: string }
 
 export type ChipInAnswer = 'payer' | 'equal' | 'amount' | 'declined' | 'pending'
@@ -68,6 +74,8 @@ export interface ChipInView {
   collectedMinor: bigint
   /** What one more member on "equal" would pay now. */
   equalNextMinor: bigint
+  /** Replacing a fixed answer can restore other members' previously capped answers. */
+  replacement?: { equalMinor: bigint; maxOwnMinor: bigint }
   /** What "equal" comes to if everyone not on an amount of their own joined. */
   equalAllMinor: bigint
 }
@@ -96,7 +104,8 @@ export function createChipInService(input: {
   /** Saves the split: the given shares, or null for an even split among everyone here. */
   saveSplit: (
     purchase: FinanceParsedPurchaseRecord,
-    shares: ReadonlyMap<string, bigint> | null
+    shares: ReadonlyMap<string, bigint> | null,
+    write: ChipInWrite
   ) => Promise<void>
 }) {
   async function load(purchaseId: string) {
@@ -159,29 +168,19 @@ export function createChipInService(input: {
     })
   }
 
-  function splitMatches(
-    purchase: FinanceParsedPurchaseRecord,
-    shares: ReadonlyMap<string, bigint>
-  ) {
-    if (purchase.splitMode !== 'custom_amounts') return false
-    const saved = new Map(
-      (purchase.participants ?? [])
-        .filter((participant) => participant.included !== false)
-        .map((participant) => [participant.memberId, participant.shareAmountMinor ?? 0n])
+  function fixedTotal(choices: ReadonlyMap<string, ChipInChoice>) {
+    return [...choices.values()].reduce(
+      (sum, choice) => sum + (choice.kind === 'amount' ? choice.amountMinor : 0n),
+      0n
     )
-    const wanted = [...shares].filter(([, minor]) => minor > 0n)
-    return saved.size === wanted.length && wanted.every(([id, minor]) => saved.get(id) === minor)
   }
 
-  async function view(purchaseId: string, write: boolean): Promise<ChipInView | null> {
+  async function view(purchaseId: string, viewerId?: string): Promise<ChipInView | null> {
     const chipIn = await input.repository.getChipIn(purchaseId)
     if (!chipIn) return null
     const { purchase, context, billingPeriod, open } = await load(purchaseId)
     const counted = countedChoices(purchase, context.members, chipIn.choices)
     const shares = sharesOf(purchase, chipIn.ask, counted)
-    // Two answers saved at once can leave the split one behind; the next look fixes it.
-    if (write && open && !splitMatches(purchase, shares)) await input.saveSplit(purchase, shares)
-
     const active = activeIds(context.members)
     const ids = [purchase.payerMemberId, ...active].filter(
       (id, index, all) => all.indexOf(id) === index
@@ -192,6 +191,23 @@ export function createChipInService(input: {
       return { memberId, answer, shareMinor: shares.get(memberId) ?? 0n }
     })
 
+    let replacement: ChipInView['replacement']
+    if (
+      viewerId &&
+      viewerId !== purchase.payerMemberId &&
+      chipIn.choices.some((c) => c.memberId === viewerId && c.choice.kind === 'amount')
+    ) {
+      const others = countedChoices(
+        purchase,
+        context.members,
+        chipIn.choices.filter((c) => c.memberId !== viewerId)
+      )
+      others.set(viewerId, { kind: 'equal' })
+      replacement = {
+        equalMinor: sharesOf(purchase, chipIn.ask, others).get(viewerId)!,
+        maxOwnMinor: purchase.amountMinor - fixedTotal(others)
+      }
+    }
     // Everyone on "equal" pays the same, so a stand-in member shows what joining costs.
     const probe = 'next-member'
     const equalNext = sharesOf(
@@ -223,6 +239,7 @@ export function createChipInService(input: {
       capMinor: chipInCapMinor(purchase.amountMinor, chipIn.ask),
       members,
       collectedMinor: purchase.amountMinor - (shares.get(purchase.payerMemberId) ?? 0n),
+      ...(replacement ? { replacement } : {}),
       equalNextMinor: equalNext,
       equalAllMinor: allShares.get(equalAll) ?? 0n
     }
@@ -239,7 +256,7 @@ export function createChipInService(input: {
 
   return {
     /** The chip-in as anyone sees it, without changing anything; null when there is none. */
-    view: (purchaseId: string) => view(purchaseId, false),
+    view,
 
     /** Whether the payer could start one now, for offering the button. */
     async canStart(purchaseId: string): Promise<boolean> {
@@ -262,63 +279,69 @@ export function createChipInService(input: {
     const active = activeIds(context.members)
     if (!active.has(actorMemberId))
       throw new ChipInError('Active household membership required', 'forbidden')
+    if (command.action === 'get') return view(purchase.id, actorMemberId)
+    if (!open || !context.openPeriod) throw new ChipInError('That bill is closed', 'closed')
     const isPayer = actorMemberId === purchase.payerMemberId
-    const chipIn = await input.repository.getChipIn(purchase.id)
+    if (command.action !== 'choose' && !isPayer)
+      throw new ChipInError('Only the payer can do that', 'payer_only')
+    if (!active.has(purchase.payerMemberId))
+      throw new ChipInError('The payer no longer lives here', 'payer_away')
 
-    if (command.action !== 'get') {
-      if (!open) throw new ChipInError('That bill is closed; the chip-in stays as it is', 'closed')
-      if (command.action !== 'choose' && !isPayer)
-        throw new ChipInError('Only the payer can do that', 'payer_only')
-      if (command.action !== 'start' && !chipIn)
-        throw new ChipInError('Not a chip-in purchase', 'not_found')
-      // The split always includes the payer, who has to live here for it to save.
-      if (!active.has(purchase.payerMemberId))
-        throw new ChipInError('The payer no longer lives here', 'payer_away')
-    }
+    const previous = await input.repository.getChipIn(purchase.id)
+    const save = (change: ChipInWrite['change'], shares: ReadonlyMap<string, bigint> | null) =>
+      input.saveSplit(purchase, shares, {
+        change,
+        previous,
+        openPeriod: context.openPeriod!,
+        coreVersion: purchase.coreVersion,
+        activeMemberIds: [...active]
+      })
 
     if (command.action === 'start') {
-      // A repeated start, or one whose split did not save, just finishes the job.
-      if (!chipIn) {
-        const ask = validAsk(command.ask ?? DEFAULT_CHIP_IN_ASK, purchase.amountMinor)
-        await input.repository.startChipIn({ purchaseId: purchase.id, ask })
-        const started = (await view(purchase.id, true))!
-        // The bill closed just now, before the split could follow: take the start back.
-        if (!started.open) {
-          await input.repository.deleteChipIn(purchase.id)
-          throw new ChipInError('That bill is closed; the chip-in stays as it is', 'closed')
-        }
-        return started
-      }
-    } else if (command.action === 'ask') {
+      if (previous) return view(purchase.id, actorMemberId)
+      const ask = validAsk(command.ask ?? DEFAULT_CHIP_IN_ASK, purchase.amountMinor)
+      await save({ action: 'start', ask }, sharesOf(purchase, ask, new Map()))
+      return view(purchase.id, actorMemberId)
+    }
+    if (!previous) throw new ChipInError('Not a chip-in purchase', 'not_found')
+    if (command.action === 'stop') {
+      await save({ action: 'stop' }, null)
+      return null
+    }
+
+    // Remove the raw answer before trimming. A later fixed answer that was
+    // capped by this one can now take its original amount again.
+    const choices = countedChoices(
+      purchase,
+      context.members,
+      command.action === 'choose'
+        ? previous.choices.filter((entry) => entry.memberId !== actorMemberId)
+        : previous.choices
+    )
+    if (command.action === 'ask') {
       const ask = validAsk(command.ask, purchase.amountMinor)
-      if (!chipInAskIsLower(purchase.amountMinor, chipIn!.ask, ask))
+      if (!chipInAskIsLower(purchase.amountMinor, previous.ask, ask))
         throw new ChipInError('The ask can only go down')
-      await input.repository.setChipInAsk({ purchaseId: purchase.id, ask })
-    } else if (command.action === 'choose') {
+      await save({ action: 'ask', ask }, sharesOf(purchase, ask, choices))
+    } else {
       if (isPayer) throw new ChipInError('The payer covers the rest')
       const choice = command.choice
       if (choice?.kind === 'amount') {
         if (choice.amountMinor <= 0n) throw new ChipInError('Amount must be positive')
-        const othersFixed = [...countedChoices(purchase, context.members, chipIn!.choices)]
-          .filter(([memberId]) => memberId !== actorMemberId)
-          .reduce((sum, [, other]) => sum + (other.kind === 'amount' ? other.amountMinor : 0n), 0n)
+        const othersFixed = fixedTotal(choices)
         if (othersFixed + choice.amountMinor > purchase.amountMinor)
           throw new ChipInError('That is more than is left to cover', 'too_much')
       }
-      await input.repository.setChipInChoice({
-        purchaseId: purchase.id,
-        memberId: actorMemberId,
-        choice
-      })
-    } else if (command.action === 'stop') {
-      // The split first: if it fails, the chip-in is still there to try again.
-      await input.saveSplit(purchase, null)
-      await input.repository.deleteChipIn(purchase.id)
-      return null
-    } else if (!chipIn) {
-      throw new ChipInError('Not a chip-in purchase', 'not_found')
+      if (choice) choices.set(actorMemberId, choice)
+      const shares = sharesOf(purchase, previous.ask, choices)
+      if (
+        command.expected &&
+        (command.expected.currency !== purchase.currency ||
+          (shares.get(actorMemberId) ?? 0n) !== command.expected.shareMinor)
+      )
+        throw new ChipInError('Chip-in changed', 'stale')
+      await save({ action: 'choose', memberId: actorMemberId, choice }, shares)
     }
-
-    return (await view(purchase.id, true))!
+    return view(purchase.id, actorMemberId)
   }
 }

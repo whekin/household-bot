@@ -23,7 +23,7 @@ import {
   parsePaymentFundingContext,
   type CurrencyCode
 } from '@household/domain'
-import { createChipInRepository } from './chip-in-repository'
+import { applyChipInWrite, createChipInRepository } from './chip-in-repository'
 import { createContributionRepository, storedShares } from './contribution-repository'
 import { createRepaymentRepository } from './repayment-repository'
 import { createUtilityBillImportRepository } from './utility-bill-import-repository'
@@ -492,6 +492,8 @@ export function createDbFinanceRepository(
     if (ids.length === 0) return []
     return tx
       .select({
+        coreVersion: schema.purchaseMessages.coreVersion,
+        description: schema.purchaseMessages.parsedItemDescription,
         id: schema.purchaseMessages.id,
         billingPeriod: schema.purchaseMessages.billingPeriod,
         billingPeriodOverride: schema.purchaseMessages.billingPeriodOverride,
@@ -1184,10 +1186,25 @@ export function createDbFinanceRepository(
 
     async updateParsedPurchase(input) {
       return await db.transaction(async (tx) => {
-        await lockItemBills(tx, await lockPurchases(tx, [input.purchaseId], 'no key update'), [], {
-          ensure: input.ensureReviewBill === true
-        })
+        const locked = await lockPurchases(tx, [input.purchaseId], 'no key update')
+        await lockItemBills(tx, locked, [], { ensure: input.ensureReviewBill === true })
         await markOpenPaymentBalancesPending(tx)
+        if (input.chipInWrite) {
+          const item = locked[0]
+          if (
+            !item ||
+            item.coreVersion !== input.chipInWrite.coreVersion ||
+            item.description !== input.description
+          )
+            throw new FinanceWriteRefusedError('Purchase changed', 'state_changed')
+          await applyChipInWrite(
+            tx,
+            householdId,
+            input.purchaseId,
+            item.billingPeriodOverride ?? item.billingPeriod,
+            input.chipInWrite
+          )
+        }
         const rows = await tx
           .update(schema.purchaseMessages)
           .set({

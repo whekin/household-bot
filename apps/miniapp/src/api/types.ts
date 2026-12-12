@@ -473,6 +473,7 @@ export type MiniAppChipIn = {
   collectedMajor: string
   /** What one more member on "equal" would pay now. */
   equalNextMajor: string
+  replacement?: { equalMajor: string; maxOwnMajor: string }
   /** What "equal" comes to if everyone joined. */
   equalAllMajor: string
 }

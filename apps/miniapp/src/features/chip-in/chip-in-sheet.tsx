@@ -119,7 +119,21 @@ export function ChipInSheet({ purchaseId, onClose }: { purchaseId: string; onClo
               busy={busy}
               onChoose={(choice, key) =>
                 void act(key, () =>
-                  run({ action: 'choose', purchaseId: chipIn.purchaseId, choice }, copy.chipInSaved)
+                  run(
+                    {
+                      action: 'choose',
+                      purchaseId: chipIn.purchaseId,
+                      choice,
+                      currency: chipIn.currency,
+                      expectedShareMajor:
+                        choice?.kind === 'equal'
+                          ? viewer.equalMajor
+                          : choice?.kind === 'amount'
+                            ? choice.amountMajor
+                            : '0.00'
+                    },
+                    copy.chipInSaved
+                  )
                 )
               }
             />

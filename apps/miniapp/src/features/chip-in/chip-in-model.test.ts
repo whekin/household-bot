@@ -49,6 +49,7 @@ describe('chip-in model', () => {
       equalMajor: '50.00',
       maxOwnMajor: '150.00'
     })
+    expect(viewerState(shovel(), 'sasha').equalMajor).toBe('83.33')
     expect(viewerState(shovel(), 'sasha').maxOwnMajor).toBe('250.00')
     expect(viewerState(shovel(), 'stas').isPayer).toBe(true)
   })
@@ -56,4 +57,9 @@ describe('chip-in model', () => {
   test('collected is a share of the price', () => {
     expect(collectedRatio(shovel())).toBeCloseTo(0.633, 3)
   })
+})
+
+test('a replacement quote accounts for shares hidden by the current cap', () => {
+  const replacement = { equalMajor: '20.00', maxOwnMajor: '40.00' }
+  expect(viewerState(shovel({ replacement }), 'sasha')).toMatchObject(replacement)
 })

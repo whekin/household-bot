@@ -1,4 +1,4 @@
-import type { ChipInRepository } from './chip-ins'
+import type { ChipInRepository, ChipInWrite } from './chip-ins'
 import type { ContributionRepository, UtilityContribution } from './contributions'
 import type { RepaymentRepository } from './repayments'
 import type { CurrencyCode, Instant, PaymentFundingContext } from '@household/domain'
@@ -387,6 +387,7 @@ export interface FinanceRepository
     openPeriod: string
   }): Promise<boolean>
   updateParsedPurchase(input: {
+    chipInWrite?: ChipInWrite
     purchaseId: string
     amountMinor: bigint
     currency: CurrencyCode

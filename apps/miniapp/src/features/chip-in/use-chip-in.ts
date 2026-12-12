@@ -46,6 +46,11 @@ export function useChipIn(purchaseId: string | null) {
     } catch (error) {
       if (handleMiniAppRequestError(error)) return false
       const message = error instanceof Error ? error.message : ''
+      if (message === 'chip_in_changed') {
+        showToast(copy.chipInChanged, 'error')
+        await Promise.all([query.refetch(), refresh()])
+        return false
+      }
       showToast(
         message === 'That is more than is left to cover' ? copy.chipInTooMuch : copy.chipInFailed,
         'error'

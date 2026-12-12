@@ -905,3 +905,71 @@ integration(
     expect(await version()).toBe(3)
   })
 )
+
+integration(
+  'a chip-in and its split commit together, reject a racing answer and respect bill closure',
+  withHousehold(async ({ client, householdId, finance, seeded: { stas, dima, purchaseId } }) => {
+    const openPeriod = '2026-05'
+    await client.db
+      .insert(schema.billingCycles)
+      .values({ householdId, period: openPeriod, currency: 'GEL' })
+    const purchase = {
+      purchaseId,
+      amountMinor: 3000n,
+      currency: 'GEL' as const,
+      description: 'Sponges',
+      splitMode: 'custom_amounts' as const
+    }
+    const base = { openPeriod, coreVersion: 1, activeMemberIds: [stas, dima] }
+    const start = {
+      ...base,
+      previous: null,
+      change: { action: 'start' as const, ask: { kind: 'fraction' as const, denominator: 3 } }
+    }
+    const payer = { memberId: stas, shareAmountMinor: 3000n }
+    // Duplicate participants make the split fail after the ask was inserted.
+    await expect(
+      finance.updateParsedPurchase({
+        ...purchase,
+        chipInWrite: start,
+        participants: [payer, payer]
+      })
+    ).rejects.toThrow()
+    expect(await finance.getChipIn(purchaseId)).toBeNull()
+    await finance.updateParsedPurchase({ ...purchase, chipInWrite: start, participants: [payer] })
+    const previous = await finance.getChipIn(purchaseId)
+    expect(previous?.choices).toEqual([])
+    const choose = (amountMinor: bigint) =>
+      finance.updateParsedPurchase({
+        ...purchase,
+        chipInWrite: {
+          ...base,
+          previous,
+          change: { action: 'choose', memberId: dima, choice: { kind: 'amount', amountMinor } }
+        },
+        participants: [
+          { memberId: stas, shareAmountMinor: 3000n - amountMinor },
+          { memberId: dima, shareAmountMinor: amountMinor }
+        ]
+      })
+    const results = await Promise.allSettled([choose(800n), choose(900n)])
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1)
+    const answer = await finance.getChipIn(purchaseId)
+    const stored = await finance.getParsedPurchase(purchaseId)
+    const share = stored?.participants?.find((p) => p.memberId === dima)?.shareAmountMinor
+    expect([800n, 900n]).toContain(share!)
+    expect(answer?.choices[0]?.choice).toEqual({ kind: 'amount', amountMinor: share! })
+    await client.db
+      .update(schema.billingCycles)
+      .set({ closedAt: new Date() })
+      .where(eq(schema.billingCycles.householdId, householdId))
+    await expect(
+      finance.updateParsedPurchase({
+        ...purchase,
+        chipInWrite: { ...base, previous: answer, change: { action: 'stop' } },
+        participants: [payer]
+      })
+    ).rejects.toMatchObject({ reason: 'state_changed' })
+    expect(await finance.getChipIn(purchaseId)).toEqual(answer)
+  })
+)

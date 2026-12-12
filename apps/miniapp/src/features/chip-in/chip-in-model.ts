@@ -1,4 +1,4 @@
-import { chipInCapMinor, type ChipInAsk } from '@household/domain'
+import { chipInCapMinor, chipInShares, type ChipInChoice, type ChipInAsk } from '@household/domain'
 
 import type { MiniAppChipIn, MiniAppChipInAsk } from '@/api'
 import { majorStringToMinor, minorToMajorString } from '@/lib/money'
@@ -48,6 +48,28 @@ export function currentAskKey(chipIn: MiniAppChipIn): AskOption['key'] {
 /** The viewer's place in it: their answer, what they pay, and how far a own amount may go. */
 export function viewerState(chipIn: MiniAppChipIn, memberId: string) {
   const me = chipIn.members.find((member) => member.memberId === memberId) ?? null
+  // The generic "one more joins" amount still includes my old fixed answer.
+  let equalMajor = me?.answer === 'equal' ? me.shareMajor : chipIn.equalNextMajor
+  if (!chipIn.replacement && me?.answer === 'amount') {
+    const choices = new Map<string, ChipInChoice>()
+    for (const member of chipIn.members) {
+      if (member.answer === 'equal' || member.memberId === memberId)
+        choices.set(member.memberId, { kind: 'equal' })
+      else if (member.answer === 'amount')
+        choices.set(member.memberId, {
+          kind: 'amount',
+          amountMinor: majorStringToMinor(member.shareMajor)
+        })
+    }
+    equalMajor = minorToMajorString(
+      chipInShares({
+        totalMinor: majorStringToMinor(chipIn.amountMajor),
+        payerId: chipIn.payerMemberId,
+        ask: domainAsk(chipIn.ask),
+        choices
+      }).get(memberId)!
+    )
+  }
   const othersFixedMinor = chipIn.members
     .filter((member) => member.memberId !== memberId && member.answer === 'amount')
     .reduce((sum, member) => sum + majorStringToMinor(member.shareMajor), 0n)
@@ -56,9 +78,9 @@ export function viewerState(chipIn: MiniAppChipIn, memberId: string) {
     isPayer: chipIn.payerMemberId === memberId,
     answer: me?.answer ?? 'pending',
     shareMajor: me?.shareMajor ?? '0.00',
-    /** What "equal" costs the viewer: their share when already on it, else one more joining. */
-    equalMajor: me?.answer === 'equal' ? me.shareMajor : chipIn.equalNextMajor,
-    maxOwnMajor: minorToMajorString(totalMinor - othersFixedMinor)
+    equalMajor: chipIn.replacement?.equalMajor ?? equalMajor,
+    maxOwnMajor:
+      chipIn.replacement?.maxOwnMajor ?? minorToMajorString(totalMinor - othersFixedMinor)
   }
 }
 

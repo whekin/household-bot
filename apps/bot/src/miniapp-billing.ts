@@ -3292,6 +3292,14 @@ function serializeChipIn(
       shareMajor: major(member.shareMinor)
     })),
     collectedMajor: major(view.collectedMinor),
+    ...(view.replacement
+      ? {
+          replacement: {
+            equalMajor: major(view.replacement.equalMinor),
+            maxOwnMajor: major(view.replacement.maxOwnMinor)
+          }
+        }
+      : {}),
     equalNextMajor: major(view.equalNextMinor),
     equalAllMajor: major(view.equalAllMinor)
   }
@@ -3333,21 +3341,31 @@ export function createMiniAppChipInHandler(options: {
 
         const householdId = auth.member.householdId
         const service = options.financeServiceForHousehold(householdId)
-        const current = await service.chipIns.view(purchaseId)
-        const currency = current?.currency ?? 'GEL'
         let command: ChipInCommand
         if (payload.action === 'get') command = { action: 'get', purchaseId }
         else if (payload.action === 'start') command = { action: 'start', purchaseId }
         else if (payload.action === 'stop') command = { action: 'stop', purchaseId }
-        else if (payload.action === 'ask')
-          command = { action: 'ask', purchaseId, ask: readChipInAsk(payload.ask, currency) }
-        else if (payload.action === 'choose' && 'choice' in payload)
+        else if (payload.action === 'ask') {
+          const current = await service.chipIns.view(purchaseId)
+          if (!current) throw new ChipInError('Not a chip-in purchase', 'not_found')
+          command = { action: 'ask', purchaseId, ask: readChipInAsk(payload.ask, current.currency) }
+        } else if (payload.action === 'choose' && 'choice' in payload) {
+          const currency = payload.currency
+          if (
+            (currency !== 'GEL' && currency !== 'USD') ||
+            typeof payload.expectedShareMajor !== 'string'
+          )
+            throw new ChipInError('Chip-in changed', 'stale')
           command = {
             action: 'choose',
             purchaseId,
-            choice: readChipInChoice(payload.choice, currency)
+            choice: readChipInChoice(payload.choice, currency),
+            expected: {
+              currency,
+              shareMinor: Money.fromMajor(payload.expectedShareMajor, currency).amountMinor
+            }
           }
-        else throw new ChipInError('Invalid chip-in command')
+        } else throw new ChipInError('Invalid chip-in command')
 
         const view = await service.chipIns.execute(auth.member.id, command)
         if (command.action !== 'get')
@@ -3371,6 +3389,8 @@ export function createMiniAppChipInHandler(options: {
           origin
         )
       } catch (error) {
+        if (error instanceof ChipInError && error.code === 'stale')
+          return miniAppJsonResponse({ ok: false, error: 'chip_in_changed' }, 409, origin)
         if (
           error instanceof ChipInError ||
           error instanceof DomainError ||

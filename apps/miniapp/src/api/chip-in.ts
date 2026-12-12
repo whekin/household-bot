@@ -5,7 +5,13 @@ export type ChipInCommand =
   | { action: 'get'; purchaseId: string }
   | { action: 'start'; purchaseId: string }
   | { action: 'ask'; purchaseId: string; ask: MiniAppChipInAsk }
-  | { action: 'choose'; purchaseId: string; choice: MiniAppChipInChoice }
+  | {
+      action: 'choose'
+      purchaseId: string
+      choice: MiniAppChipInChoice
+      expectedShareMajor: string
+      currency: MiniAppChipIn['currency']
+    }
   | { action: 'stop'; purchaseId: string }
 
 /** Every action answers with the chip-in as it is now; null once the payer stopped it. */

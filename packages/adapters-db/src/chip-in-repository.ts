@@ -1,9 +1,10 @@
 import { and, asc, eq, sql } from 'drizzle-orm'
 import { createDbClient, schema } from '@household/db'
 import type { ChipInAsk, ChipInChoice } from '@household/domain'
-import type { ChipInRepository } from '@household/ports'
+import { isDeepStrictEqual } from 'node:util'
+import { FinanceWriteRefusedError, type ChipInWrite, type ChipInRepository } from '@household/ports'
 
-type Db = ReturnType<typeof createDbClient>['db']
+type Db = Pick<ReturnType<typeof createDbClient>['db'], 'select' | 'insert' | 'delete' | 'update'>
 
 /** The columns that store a chip-in ask. */
 export function chipInAskColumns(ask: ChipInAsk) {
@@ -121,5 +122,61 @@ export function createChipInRepository(db: Db, householdId: string): ChipInRepos
         .returning({ id: chipIns.purchaseMessageId })
       return rows.length === 1
     }
+  }
+}
+
+/** Runs under the purchase and cycle locks, in the transaction replacing its split. */
+export async function applyChipInWrite(
+  tx: Db,
+  householdId: string,
+  purchaseId: string,
+  period: string | null,
+  write: ChipInWrite
+) {
+  const changed = () => new FinanceWriteRefusedError('Chip-in changed', 'state_changed')
+  if (!period || period < write.openPeriod) throw changed()
+  const cycles = await tx
+    .select({ period: schema.billingCycles.period, closedAt: schema.billingCycles.closedAt })
+    .from(schema.billingCycles)
+    .where(
+      and(
+        eq(schema.billingCycles.householdId, householdId),
+        sql`${schema.billingCycles.period} in (${write.openPeriod}, ${period})`
+      )
+    )
+  if (!cycles.some((c) => c.period === write.openPeriod) || cycles.some((c) => c.closedAt !== null))
+    throw changed()
+
+  const active = await tx
+    .select({ id: schema.members.id })
+    .from(schema.members)
+    .where(
+      and(eq(schema.members.householdId, householdId), eq(schema.members.lifecycleStatus, 'active'))
+    )
+    .orderBy(schema.members.id)
+    .for('share')
+  if (
+    !isDeepStrictEqual(
+      active.map((m) => m.id),
+      write.activeMemberIds.toSorted()
+    )
+  )
+    throw changed()
+  const repo = createChipInRepository(tx, householdId)
+  if (!isDeepStrictEqual(await repo.getChipIn(purchaseId), write.previous)) throw changed()
+  const { change } = write
+  switch (change.action) {
+    case 'start':
+      if (!(await repo.startChipIn({ purchaseId, ask: change.ask }))) throw changed()
+      break
+    case 'ask':
+      await repo.setChipInAsk({ purchaseId, ask: change.ask })
+      break
+    case 'choose':
+      await repo.setChipInChoice({ purchaseId, memberId: change.memberId, choice: change.choice })
+      break
+    case 'stop':
+      if (!(await repo.deleteChipIn(purchaseId))) throw changed()
+      break
   }
 }

@@ -77,7 +77,28 @@ function setup(
     }),
     billClosed: async (period) => input.closedPeriods?.includes(period) ?? false,
     purchase: async (id) => (id === purchase.id ? purchase : null),
-    async saveSplit(current, shares) {
+    async saveSplit(current, shares, { change, openPeriod }) {
+      if (input.openPeriod !== undefined && input.openPeriod !== openPeriod)
+        throw new ChipInError('Closed', 'closed')
+      const purchaseId = current.id
+      switch (change.action) {
+        case 'start':
+          await repository.startChipIn({ purchaseId, ask: change.ask })
+          break
+        case 'ask':
+          await repository.setChipInAsk({ purchaseId, ask: change.ask })
+          break
+        case 'choose':
+          await repository.setChipInChoice({
+            purchaseId,
+            memberId: change.memberId,
+            choice: change.choice
+          })
+          break
+        case 'stop':
+          await repository.deleteChipIn(purchaseId)
+          break
+      }
       saved.push(shares ? Object.fromEntries(shares) : null)
       purchase = {
         ...current,
@@ -224,29 +245,35 @@ describe('chip-in service', () => {
     expect(saved.at(-1)).toEqual({ stas: 16667n, sasha: 8333n })
   })
 
-  test('a bill closing while a chip-in starts takes the start back', async () => {
-    const state: { openPeriod?: string | null } = {}
-    const { service, repository, saved, chipIns } = setup(state)
-    const start = repository.startChipIn
-    repository.startChipIn = async (input) => {
-      const started = await start(input)
-      state.openPeriod = null
-      return started
-    }
-
-    await expect(
-      service.execute('stas', { action: 'start', purchaseId: 'shovel' })
-    ).rejects.toMatchObject({ code: 'closed' })
-    expect(chipIns()).toEqual([])
-    expect(saved).toEqual([])
+  test('switching to equal replaces the previous amount and rejects a stale quote', async () => {
+    const { service, purchase, saved } = setup()
+    purchase().amountMinor = 3000n
+    const purchaseId = 'shovel'
+    await service.execute('stas', { action: 'start', purchaseId })
+    await service.execute('sasha', {
+      action: 'choose',
+      purchaseId,
+      choice: { kind: 'amount', amountMinor: 2400n }
+    })
+    const choose = (shareMinor: bigint) =>
+      service.execute('sasha', {
+        action: 'choose',
+        purchaseId,
+        choice: equal,
+        expected: { shareMinor, currency: 'GEL' }
+      })
+    await expect(choose(300n)).rejects.toMatchObject({ code: 'stale' })
+    expect(saved).toHaveLength(2)
+    expect((await service.view(purchaseId))?.collectedMinor).toBe(2400n)
+    expect((await choose(1000n))?.collectedMinor).toBe(1000n)
   })
 
-  test('looking at it repairs a split that fell one answer behind', async () => {
-    const { service, saved } = setup()
+  test('opening a chip-in never writes, even when the stored split differs', async () => {
+    const { service, saved, purchase } = setup()
     await service.execute('stas', { action: 'start', purchaseId: 'shovel' })
     await service.execute('sasha', { action: 'choose', purchaseId: 'shovel', choice: equal })
     expect(saved).toHaveLength(2)
-    // Nothing changed: no write.
+    purchase().participants = []
     await service.execute('dima', { action: 'get', purchaseId: 'shovel' })
     expect(saved).toHaveLength(2)
     // The read-only view never writes.
@@ -296,6 +323,29 @@ describe('chip-in service', () => {
       ['dima', 5000n],
       ['olya', 0n]
     ])
+  })
+
+  test('withdrawing after a price reduction restores the other raw answer in both the split and the card', async () => {
+    const { service, purchase, saved } = setup()
+    const purchaseId = 'shovel'
+    await service.execute('stas', { action: 'start', purchaseId })
+    for (const actor of ['sasha', 'dima']) {
+      await service.execute(actor, {
+        action: 'choose',
+        purchaseId,
+        choice: { kind: 'amount', amountMinor: 6000n }
+      })
+    }
+    purchase().amountMinor = 10000n
+    const preview = await service.execute('sasha', { action: 'get', purchaseId })
+    expect(preview?.replacement).toEqual({ equalMinor: 2000n, maxOwnMinor: 4000n })
+    const displayed = await service.execute('sasha', {
+      action: 'choose',
+      purchaseId,
+      choice: { kind: 'declined' }
+    })
+    expect(displayed?.collectedMinor).toBe(6000n)
+    expect(saved.at(-1)).toEqual({ stas: 4000n, dima: 6000n })
   })
 
   test('nothing changes while the payer is away; a repeated start just finishes', async () => {
