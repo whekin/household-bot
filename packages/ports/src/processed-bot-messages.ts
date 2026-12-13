@@ -16,6 +16,11 @@ export interface ReleaseProcessedBotMessageInput {
 }
 
 export interface ProcessedBotMessageRepository {
+  /** A duplicate means another send committed. A failed send rolls back its claim. */
+  deliverOnce<T>(
+    input: ClaimProcessedBotMessageInput,
+    send: () => Promise<T>
+  ): Promise<{ sent: true; result: T } | { sent: false }>
   claimMessage(input: ClaimProcessedBotMessageInput): Promise<ClaimProcessedBotMessageResult>
   releaseMessage(input: ReleaseProcessedBotMessageInput): Promise<void>
 }

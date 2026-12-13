@@ -22,7 +22,7 @@ import type {
 
 import { purchaseEffectiveBillingPeriod } from './purchase-billing-period'
 
-type Db = ReturnType<typeof createDbClient>['db']
+type Db = Omit<ReturnType<typeof createDbClient>['db'], '$client'>
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0]
 
 const reviews = schema.purchaseReviews
@@ -58,6 +58,7 @@ function billOf(row: typeof bills.$inferSelect): PurchaseReviewBillRow {
     status: row.status === 'released' ? 'released' : 'pending',
     releasedAt: instantFromDatabaseValue(row.releasedAt),
     publishPending: row.publishPending,
+    ...(row.purchaseRate ? { purchaseRate: row.purchaseRate } : {}),
     card:
       row.cardChatId && row.cardMessageId
         ? { chatId: row.cardChatId, threadId: row.cardThreadId, messageId: row.cardMessageId }
@@ -148,6 +149,10 @@ async function reviewSettings(tx: Tx, householdId: string) {
     enabled:
       settings?.purchaseReviewEnabled === true &&
       settings.paymentBalanceAdjustmentPolicy !== 'separate',
+    kind:
+      settings?.paymentBalanceAdjustmentPolicy === 'rent'
+        ? ('rent' as const)
+        : ('utilities' as const),
     currency: settings?.settlementCurrency ?? 'GEL',
     timezone: settings?.timezone ?? 'Asia/Tbilisi',
     closeDay: settings?.utilitiesReminderDay ?? 1
@@ -538,6 +543,42 @@ export function createPurchaseReviewRepository(
       })
     },
 
+    async savePurchaseRate(billingPeriod, rate) {
+      const [row] = await db
+        .update(bills)
+        .set({ purchaseRate: rate })
+        .where(and(billKey(billingPeriod), isNull(bills.purchaseRate), eq(bills.status, 'pending')))
+        .returning({ rate: bills.purchaseRate })
+      const locked = row?.rate ?? (await this.getBill(billingPeriod))?.purchaseRate
+      if (!locked) throw new Error('Review no longer pending')
+      return locked
+    },
+    async listPurchaseRates() {
+      const rows = await db
+        .select({ period: bills.billingPeriod, rate: bills.purchaseRate })
+        .from(bills)
+        .where(eq(bills.householdId, householdId))
+      return new Map(rows.flatMap((row) => (row.rate ? [[row.period, row.rate] as const] : [])))
+    },
+    async listOutstandingBills() {
+      const cycles = schema.billingCycles
+      const rows = await db
+        .select({ bill: bills })
+        .from(bills)
+        .innerJoin(
+          cycles,
+          and(eq(cycles.householdId, bills.householdId), eq(cycles.period, bills.billingPeriod))
+        )
+        .where(
+          and(
+            eq(bills.householdId, householdId),
+            isNull(cycles.closedAt),
+            or(eq(bills.status, 'pending'), eq(bills.publishPending, true))
+          )
+        )
+        .orderBy(bills.billingPeriod)
+      return rows.map((row) => billOf(row.bill))
+    },
     async getBill(billingPeriod) {
       const [row] = await db.select().from(bills).where(billKey(billingPeriod)).limit(1)
       return row ? billOf(row) : null
@@ -570,23 +611,52 @@ export function createPurchaseReviewRepository(
               )
               .for('share')
             const currency = cycle?.currency ?? settings.currency
-            const rates = cycle
-              ? await tx
-                  .select()
-                  .from(schema.billingCycleExchangeRates)
-                  .where(
-                    and(
-                      eq(schema.billingCycleExchangeRates.cycleId, cycle.id),
-                      eq(schema.billingCycleExchangeRates.targetCurrency, currency)
+            const rates =
+              cycle && settings.kind === 'rent'
+                ? await tx
+                    .select()
+                    .from(schema.billingCycleExchangeRates)
+                    .where(
+                      and(
+                        eq(schema.billingCycleExchangeRates.cycleId, cycle.id),
+                        eq(schema.billingCycleExchangeRates.targetCurrency, currency)
+                      )
                     )
-                  )
-              : []
+                : []
+            const [card] = await tx
+              .select({ id: schema.telegramPaymentCards.id })
+              .from(schema.telegramPaymentCards)
+              .where(
+                and(
+                  eq(schema.telegramPaymentCards.householdId, householdId),
+                  eq(schema.telegramPaymentCards.period, billingPeriod),
+                  eq(schema.telegramPaymentCards.kind, settings.kind)
+                )
+              )
+              .limit(1)
+            const [plan] =
+              cycle && settings.kind === 'utilities'
+                ? await tx
+                    .select({ id: schema.utilityBillingPlans.id })
+                    .from(schema.utilityBillingPlans)
+                    .where(
+                      and(
+                        eq(schema.utilityBillingPlans.cycleId, cycle.id),
+                        sql`jsonb_array_length(${schema.utilityBillingPlans.payload}->'categories') > 0`
+                      )
+                    )
+                    .limit(1)
+                : []
+            const byCurrency = new Map(rates.map((row) => [row.sourceCurrency, row.rateMicros]))
+            const rate = bill.purchaseRate
+            if (rate?.target === currency) byCurrency.set(rate.source, BigInt(rate.micros))
             return {
               ...settings,
+              issued: Boolean(card || plan),
               currency,
               closed: Boolean(cycle?.closedAt),
               reviewerIds: await activeMemberIds(tx, householdId),
-              rates: new Map(rates.map((row) => [row.sourceCurrency, row.rateMicros]))
+              rates: byCurrency
             }
           },
           saveSignOff: (input) => saveSignOff(tx, { ...input, billingPeriod }),

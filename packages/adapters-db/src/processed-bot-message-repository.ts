@@ -10,6 +10,17 @@ export function createDbProcessedBotMessageRepository(databaseUrl: string): {
   const { db, close: closeDbClient } = createDbClient(databaseUrl)
 
   const repository: ProcessedBotMessageRepository = {
+    deliverOnce(input, send) {
+      return db.transaction(async (tx) => {
+        const [claimed] = await tx
+          .insert(schema.processedBotMessages)
+          .values(input)
+          .onConflictDoNothing()
+          .returning({ id: schema.processedBotMessages.id })
+        if (!claimed) return { sent: false as const }
+        return { sent: true as const, result: await send() }
+      })
+    },
     async claimMessage(input) {
       const rows = await db
         .insert(schema.processedBotMessages)

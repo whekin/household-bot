@@ -35,6 +35,7 @@ export interface PurchaseReviewCard {
 
 /** A bill waiting for its purchase review, released once. */
 export interface PurchaseReviewBillRow {
+  purchaseRate?: { source: string; target: string; micros: string; effectiveDate: string }
   billingPeriod: string
   status: 'pending' | 'released'
   releasedAt: Instant | null
@@ -124,6 +125,8 @@ export interface PurchaseReviewBillScope {
   bill: PurchaseReviewBillRow
   context(): Promise<{
     enabled: boolean
+    kind: 'rent' | 'utilities'
+    issued: boolean
     reviewerIds: readonly string[]
     currency: string
     rates: ReadonlyMap<string, bigint>
@@ -184,6 +187,14 @@ export interface PurchaseReviewRepository {
     memberId: string
   }): Promise<{ status: 'deleted' | 'not_found' } | PurchaseReviewBillRefusal>
 
+  savePurchaseRate(
+    billingPeriod: string,
+    rate: NonNullable<PurchaseReviewBillRow['purchaseRate']>
+  ): Promise<NonNullable<PurchaseReviewBillRow['purchaseRate']>>
+  listPurchaseRates(): Promise<
+    ReadonlyMap<string, NonNullable<PurchaseReviewBillRow['purchaseRate']>>
+  >
+  listOutstandingBills(): Promise<readonly PurchaseReviewBillRow[]>
   getBill(billingPeriod: string): Promise<PurchaseReviewBillRow | null>
   /** The bill's row, created pending when there is none yet. */
   ensureBill(billingPeriod: string): Promise<PurchaseReviewBillRow>

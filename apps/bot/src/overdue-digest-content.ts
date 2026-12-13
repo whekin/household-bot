@@ -114,6 +114,11 @@ export function selectOverdueParts(
   for (const summary of dashboard.paymentPeriods ?? []) {
     for (const kindSummary of summary.kinds) {
       if (
+        dashboard.purchaseReview?.billingPeriod === summary.period &&
+        dashboard.purchaseReview.kind === kindSummary.kind
+      )
+        continue
+      if (
         summary.isCurrentPeriod &&
         kindSummary.kind === 'utilities' &&
         !dashboard.utilityBillingPlan

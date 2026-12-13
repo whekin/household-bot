@@ -1079,6 +1079,13 @@ integration(
         effectiveDate: '2026-05-01',
         source: 'nbg'
       })
+      expect(await service.signOff(approval)).toEqual({ status: 'rate_pending' })
+      await reviews.savePurchaseRate(billingPeriod, {
+        source: 'USD',
+        target: 'GEL',
+        micros: '2700000',
+        effectiveDate: '2026-05-01'
+      })
       const after = await service.list(viewer)
       if (after.status !== 'pending') throw new Error(after.status)
       expect(after.items[0]).toMatchObject({

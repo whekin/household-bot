@@ -5,6 +5,8 @@ import type { BotLocale } from './types'
 // Copy for the live rent and utilities cards in the reminders and payments topics.
 
 const ru = {
+  reviewPending: (period: string, kind: 'utilities' | 'rent') =>
+    `⏳ ${kind === 'rent' ? 'Аренда' : 'Коммуналка'} за ${formatMonthDisplay(period, 'ru')} ждёт проверки покупок. Пока платить не нужно.`,
   billChanged: 'Оплата не записана. Проверьте актуальный счёт через /bill.',
   rentTitle: (period: string, dueDate: string) =>
     `🏠 <b>Аренда за ${formatMonthDisplay(period, 'ru')} · до ${dueDate}</b>`,
@@ -54,6 +56,8 @@ const ru = {
 }
 
 const en: typeof ru = {
+  reviewPending: (period, kind) =>
+    `⏳ ${formatMonthDisplay(period, 'en')} ${kind} is waiting for purchase review. No payment is due yet.`,
   billChanged: 'Payment not recorded. Check the latest amounts with /bill.',
   rentTitle: (period, dueDate) =>
     `🏠 <b>${formatMonthDisplay(period, 'en')} rent · due ${dueDate}</b>`,

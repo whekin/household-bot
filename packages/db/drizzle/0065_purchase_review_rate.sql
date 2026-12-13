@@ -1,0 +1,1 @@
+ALTER TABLE "purchase_review_bills" ADD COLUMN "purchase_rate" jsonb;

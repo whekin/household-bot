@@ -5,6 +5,9 @@
  * carry meaning on their own; every amount is said with its direction.
  */
 export const en = {
+  reviewUtilities: 'Utilities are waiting for purchase review.',
+  reviewApproved: 'approved purchases',
+  reviewRent: 'Rent is waiting for purchase review.',
   tabHome: 'Home',
   tabMonth: 'Month',
   tabHistory: 'History',
@@ -107,6 +110,9 @@ export const en = {
 }
 
 export const ru: typeof en = {
+  reviewUtilities: 'Коммуналка ждёт проверки покупок.',
+  reviewApproved: 'одобрили покупки',
+  reviewRent: 'Аренда ждёт проверки покупок.',
   tabHome: 'Главная',
   tabMonth: 'Месяц',
   tabHistory: 'История',

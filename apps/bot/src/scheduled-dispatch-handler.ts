@@ -321,7 +321,10 @@ export function createScheduledDispatchHandler(options: {
 
       // With a utilities plan the reminder is the /bill statement picture. Without one,
       // usual on the reminder day before any bill is entered, it stays the text prompt.
+      const waiting =
+        dashboard?.purchaseReview?.kind === (dispatch.kind === 'utilities' ? 'utilities' : 'rent')
       const photo =
+        !waiting &&
         dispatch.kind === 'utilities' &&
         options.sendTopicPhoto &&
         dashboard?.utilityBillingPlan &&
@@ -423,7 +426,7 @@ export function createScheduledDispatchHandler(options: {
       )
       // A utilities prompt sent before any bill is a request to enter them, not a plan
       // card: the payment card posted after bill entry shows the plan instead.
-      const isPlanCard = dispatch.kind !== 'utilities' || planShown
+      const isPlanCard = !waiting && (dispatch.kind !== 'utilities' || planShown)
       if (dashboard && deliveredMessage && isPlanCard && options.livePaymentCardService) {
         try {
           await options.livePaymentCardService.register({
@@ -448,7 +451,12 @@ export function createScheduledDispatchHandler(options: {
 
       // The plan picture says who pays what; the payment card under it carries each
       // bill's account number and copy buttons. Rent's reminder already is that card.
-      if (dispatch.kind === 'utilities' && planShown && options.paymentInstructionPublisher) {
+      if (
+        !waiting &&
+        dispatch.kind === 'utilities' &&
+        planShown &&
+        options.paymentInstructionPublisher
+      ) {
         await options.paymentInstructionPublisher
           .sendPaymentInstruction({ householdId: dispatch.householdId, kind: 'utilities', period })
           .catch((error: unknown) => {

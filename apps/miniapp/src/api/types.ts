@@ -111,6 +111,12 @@ export interface MiniAppTopicBinding {
 
 export interface MiniAppDashboard {
   balanceUpdatePending?: boolean
+  purchaseReview?: {
+    kind: 'rent' | 'utilities'
+    period: string
+    approved: number
+    reviewers: number
+  }
   period: string
   currency: 'USD' | 'GEL'
   timezone: string

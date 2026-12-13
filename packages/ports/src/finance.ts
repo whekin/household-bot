@@ -1,3 +1,4 @@
+import type { PurchaseReviewRepository } from './purchase-reviews'
 import type { HouseholdConfigurationRepository } from './household-config'
 import type { ChipInRepository, ChipInWrite } from './chip-ins'
 import type { ContributionRepository, UtilityContribution } from './contributions'
@@ -327,6 +328,7 @@ export interface SettlementSnapshotRecord {
 
 export interface FinanceRepository
   extends RepaymentRepository, ContributionRepository, ChipInRepository {
+  readonly purchaseReviews?: PurchaseReviewRepository
   /** The callback reads and records the whole bill on one locked connection.
    * Only root database repositories supply the transaction boundary. */
   withPaymentClose?<T>(

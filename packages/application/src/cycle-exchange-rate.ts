@@ -39,6 +39,8 @@ export function localDateInTimezone(timezone: string): Temporal.PlainDate {
  * a stale rate is never written to the cycle, so the next call retries the provider.
  */
 export async function resolveCycleExchangeRate(input: {
+  /** Review quotes are persisted on the review, independently of the cycle pair. */
+  quoteOnly?: boolean
   repository: CycleExchangeRateRepository
   exchangeRateProvider: ExchangeRateProvider
   cycleId: string
@@ -48,11 +50,13 @@ export async function resolveCycleExchangeRate(input: {
   lockDay: number
   timezone: string
 }): Promise<ResolvedCycleExchangeRate> {
-  const existingRate = await input.repository.getCycleExchangeRate(
-    input.cycleId,
-    input.sourceCurrency,
-    input.targetCurrency
-  )
+  const existingRate = input.quoteOnly
+    ? null
+    : await input.repository.getCycleExchangeRate(
+        input.cycleId,
+        input.sourceCurrency,
+        input.targetCurrency
+      )
 
   if (existingRate) {
     return {
@@ -73,7 +77,7 @@ export async function resolveCycleExchangeRate(input: {
       effectiveDate: lockDate.toString()
     })
 
-    if (shouldPersist) {
+    if (shouldPersist && !input.quoteOnly) {
       await input.repository.saveCycleExchangeRate({
         cycleId: input.cycleId,
         sourceCurrency: quote.baseCurrency,

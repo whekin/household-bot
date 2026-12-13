@@ -132,6 +132,7 @@ export function MonthView() {
 
   const utilities = model.utilities
   const rent = model.rent
+  const waiting = dashboard.purchaseReview?.kind
   const activeCount = utilities.members.length
   const rate = fxRateFromMicros(dashboard.rentFxRateMicros)
 
@@ -142,22 +143,26 @@ export function MonthView() {
           {formatCyclePeriod(model.period, locale)}
         </h2>
         <p className="text-sm text-muted-foreground">
-          {copy.monthUtilitiesProgress
-            .replace('{paid}', String(utilities.paidCount))
-            .replace('{count}', String(activeCount))}
+          {waiting === 'utilities'
+            ? copy.reviewUtilities
+            : copy.monthUtilitiesProgress
+                .replace('{paid}', String(utilities.paidCount))
+                .replace('{count}', String(activeCount))}
           {' · '}
-          {rent.opened
-            ? copy.monthRentProgress
-                .replace('{paid}', String(rent.paidCount))
-                .replace('{count}', String(activeCount))
-            : copy.monthRentOpens.replace(
-                '{date}',
-                formatFriendlyDate(rent.window.startDate, locale)
-              )}
+          {waiting === 'rent'
+            ? copy.reviewRent
+            : rent.opened
+              ? copy.monthRentProgress
+                  .replace('{paid}', String(rent.paidCount))
+                  .replace('{count}', String(activeCount))
+              : copy.monthRentOpens.replace(
+                  '{date}',
+                  formatFriendlyDate(rent.window.startDate, locale)
+                )}
         </p>
       </header>
 
-      <KindCard status={utilities} currency={currency}>
+      <KindCard status={utilities} currency={currency} waiting={waiting === 'utilities'}>
         <div className="mt-4">
           <SubHeading>{copy.monthBills}</SubHeading>
           {model.bills.length === 0 && model.missingBills.length === 0 ? (
@@ -237,11 +242,13 @@ export function MonthView() {
           ) : null}
         </div>
 
-        <PeopleList
-          status={utilities}
-          currency={currency}
-          onSelect={(row) => openMember('utilities', utilities, row)}
-        />
+        {waiting !== 'utilities' && (
+          <PeopleList
+            status={utilities}
+            currency={currency}
+            onSelect={(row) => openMember('utilities', utilities, row)}
+          />
+        )}
 
         <div className="mt-3 flex flex-wrap gap-2">
           {model.planOpen ? (
@@ -257,26 +264,28 @@ export function MonthView() {
         </div>
       </KindCard>
 
-      <KindCard
-        status={rent}
-        currency={currency}
-        extra={
-          dashboard.rentSourceCurrency !== currency && rate
-            ? copy.payRentFx
-                .replace(
-                  '{source}',
-                  formatMoney(dashboard.rentSourceAmountMajor, dashboard.rentSourceCurrency)
-                )
-                .replace('{rate}', rate)
-            : null
-        }
-      >
-        <PeopleList
+      {waiting !== 'rent' && (
+        <KindCard
           status={rent}
           currency={currency}
-          onSelect={(row) => openMember('rent', rent, row)}
-        />
-      </KindCard>
+          extra={
+            dashboard.rentSourceCurrency !== currency && rate
+              ? copy.payRentFx
+                  .replace(
+                    '{source}',
+                    formatMoney(dashboard.rentSourceAmountMajor, dashboard.rentSourceCurrency)
+                  )
+                  .replace('{rate}', rate)
+              : null
+          }
+        >
+          <PeopleList
+            status={rent}
+            currency={currency}
+            onSelect={(row) => openMember('rent', rent, row)}
+          />
+        </KindCard>
+      )}
 
       {model.earlier.length > 0 ? (
         <section className="animate-rise rounded-[24px] bg-danger-soft p-4 text-danger-ink">
@@ -328,7 +337,9 @@ export function MonthView() {
             <h3 className="text-[15px] font-semibold">{copy.monthAdminTitle}</h3>
             <p className="text-xs text-faint">{copy.monthAdminHint}</p>
           </div>
-          {utilities.opened && majorStringToMinor(utilities.totalRemainingMajor) > 0n ? (
+          {waiting !== 'utilities' &&
+          utilities.opened &&
+          majorStringToMinor(utilities.totalRemainingMajor) > 0n ? (
             <AdminRow
               icon={CircleCheck}
               label={copy.monthAdminCloseUtilities}
@@ -336,7 +347,9 @@ export function MonthView() {
               onClick={() => setCloseAll(utilities)}
             />
           ) : null}
-          {rent.opened && majorStringToMinor(rent.totalRemainingMajor) > 0n ? (
+          {waiting !== 'rent' &&
+          rent.opened &&
+          majorStringToMinor(rent.totalRemainingMajor) > 0n ? (
             <AdminRow
               icon={CircleCheck}
               label={copy.monthAdminCloseRent}
@@ -438,16 +451,19 @@ function SubHeading({ children }: { children: ReactNode }) {
 /** One kind of payment for the whole house: dates, progress, and its contents. */
 function KindCard({
   status,
+  waiting = false,
   currency,
   extra,
   children
 }: {
+  waiting?: boolean
   status: KindStatus
   currency: 'USD' | 'GEL'
   extra?: string | null
   children: ReactNode
 }) {
   const { copy, locale } = useI18n()
+  if (waiting) return <section className="rounded-[24px] bg-card p-4">{children}</section>
   const due = majorStringToMinor(status.totalDueMajor)
   const paid = majorStringToMinor(status.totalPaidMajor)
   const percent = due > 0n ? Number((paid * 100n) / due) : 0

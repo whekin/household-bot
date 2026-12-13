@@ -27,12 +27,17 @@ type Decision = Pick<
 type Approval = Viewer & { fingerprint: string; totalShareMinor: bigint; currency: string }
 
 /** Called under the bill lock. No network requests or second database connection. */
-async function readList(scope: PurchaseReviewBillScope, viewer: Viewer, at: Instant) {
-  const context = await scope.context()
+async function readList(
+  scope: PurchaseReviewBillScope,
+  viewer: Viewer,
+  at: Instant,
+  snapshot?: Awaited<ReturnType<PurchaseReviewBillScope['context']>>
+) {
+  const context = snapshot ?? (await scope.context())
   const { reviewerIds } = context
   if (!context.enabled) return { status: 'disabled' } as const
   if (!reviewerIds.includes(viewer.memberId)) return { status: 'not_found' } as const
-  if (scope.bill.status === 'released') return { status: 'released' } as const
+  if (scope.bill.status === 'released' || context.issued) return { status: 'released' } as const
   if (context.closed) return { status: 'closed' } as const
 
   const currency = CURRENCIES.find((c) => c === context.currency)
@@ -121,6 +126,7 @@ async function readList(scope: PurchaseReviewBillScope, viewer: Viewer, at: Inst
     balanceMinor: totalShareMinor === null ? null : totalShareMinor - paidMinor,
     signedOffIds,
     reviewerIds,
+    closedForPurchases,
     gate,
     canSignOff:
       items.length > 0 && !awaitingRate && items.every((item) => item.state === 'confirmed')
@@ -155,11 +161,70 @@ export function createPurchaseReviewService(
         )
           return { status: 'stale' } as const
         if (!list.canSignOff) return { status: 'incomplete' } as const
-        return scope.saveSignOff({
+        const saved = await scope.saveSignOff({
           memberId: input.memberId,
           fingerprint: list.fingerprint,
           totalShareMinor: list.totalShareMinor
         })
+        // Approval and release share the lock, so a competing edit is either
+        // visible to the approval check or follows a permanently issued bill.
+        if (saved.status === 'saved' && list.closedForPurchases) {
+          const signedOffIds = new Set(list.signedOffIds).add(input.memberId)
+          if (
+            purchaseReviewGate({
+              reviewerIds: list.reviewerIds,
+              items: list.items,
+              signOffOpen: true,
+              signedOffIds
+            }).ready
+          )
+            await scope.releaseBill({ at: now(), publishPending: true })
+        }
+        return saved
       })
   }
+}
+
+export interface PendingPurchaseReview {
+  kind: 'utilities' | 'rent'
+  billingPeriod: string
+  reviewerIds: readonly string[]
+  pendingIds: readonly string[]
+  signedOffCount?: number
+  objectionCount: number
+}
+
+/** Decide under the exclusive review row. Only the winner queues publication. */
+export async function pendingPurchaseReview(
+  repository: PurchaseReviewRepository,
+  billingPeriod: string,
+  at: Instant
+): Promise<PendingPurchaseReview | undefined> {
+  return repository.withBillReview(billingPeriod, async (scope) => {
+    if (scope.bill.status === 'released') return
+    const context = await scope.context()
+    if (context.closed) return
+    const { kind, reviewerIds } = context
+    if (context.issued || !context.enabled) {
+      await scope.releaseBill({ at, publishPending: !context.issued })
+      return
+    }
+    const memberId = reviewerIds[0]
+    const list = memberId ? await readList(scope, { billingPeriod, memberId }, at, context) : null
+    if (list?.status === 'pending' && list.gate.ready) {
+      await scope.releaseBill({ at, publishPending: true })
+      return
+    }
+    const gate = list?.status === 'pending' ? list.gate : null
+    return {
+      kind,
+      billingPeriod,
+      reviewerIds,
+      pendingIds: gate
+        ? [...new Set([...gate.pending.keys(), ...gate.disputes.map((d) => d.memberId)])]
+        : reviewerIds,
+      signedOffCount: list?.status === 'pending' ? list.signedOffIds.size : 0,
+      objectionCount: gate?.disputes.length ?? 0
+    }
+  })
 }

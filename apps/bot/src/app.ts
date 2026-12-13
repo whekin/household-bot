@@ -1,3 +1,4 @@
+import { deliverReviewedBills } from './purchase-review-delivery'
 import { createChoreRuntime } from './chores'
 import { InputFile, webhookCallback } from 'grammy'
 
@@ -564,6 +565,29 @@ export async function createBotRuntimeApp(): Promise<BotRuntimeApp> {
       await runIsolatedJob('reconcile_reminders', async () => {
         await scheduledDispatchService.reconcileAllBuiltInDispatches()
         builtInRemindersReconciled = true
+      })
+    }
+    if (
+      householdConfigurationRepositoryClient &&
+      financeServiceRegistry &&
+      paymentInstructionPublisher
+    ) {
+      await runIsolatedJob('purchase_reviews', async () => {
+        for (const {
+          householdId
+        } of await householdConfigurationRepositoryClient.repository.listHouseholdTargets()) {
+          const reviews = financeRepositoryForHousehold(householdId).purchaseReviews
+          if (reviews)
+            await runIsolatedJob('review_delivery', () =>
+              deliverReviewedBills({
+                householdId,
+                reviews,
+                finance: financeServiceForHousehold(householdId),
+                publisher: paymentInstructionPublisher,
+                ...(livePaymentCardService ? { cards: livePaymentCardService } : {})
+              })
+            )
+        }
       })
     }
     await runIsolatedJob('chores', choreRuntime ? () => choreRuntime.tick() : undefined)

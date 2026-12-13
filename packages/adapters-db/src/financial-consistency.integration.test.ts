@@ -1,7 +1,9 @@
+import { createDbProcessedBotMessageRepository } from './processed-bot-message-repository'
 import { expect, setSystemTime, test } from 'bun:test'
 import { eq } from 'drizzle-orm'
 import {
   createFinanceCommandService,
+  createPurchaseReviewService,
   type FinanceDashboard,
   createPaymentConfirmationService
 } from '@household/application'
@@ -14,7 +16,7 @@ import { createDbHouseholdConfigurationRepository } from './household-config-rep
 const databaseUrl = process.env.UTILITY_IMPORT_TEST_DATABASE_URL
 const integration = databaseUrl ? test : test.skip
 
-async function fixture(rateMicros = 1000000n) {
+async function fixture(rateMicros = 1000000n, laterRate?: bigint) {
   const client = createDbClient(databaseUrl!)
   const config = createDbHouseholdConfigurationRepository(databaseUrl!)
   const householdId = crypto.randomUUID()
@@ -60,7 +62,12 @@ async function fixture(rateMicros = 1000000n) {
     exchangeRateProvider: {
       getRate: async (input) => ({
         ...input,
-        rateMicros: input.baseCurrency === input.quoteCurrency ? 1000000n : rateMicros,
+        rateMicros:
+          input.baseCurrency === input.quoteCurrency
+            ? 1000000n
+            : laterRate && input.effectiveDate.endsWith('-17')
+              ? laterRate
+              : rateMicros,
         source: 'nbg'
       })
     }
@@ -1757,3 +1764,310 @@ integration(
     }
   }
 )
+
+integration(
+  'utilities wait for the last approval, then one release survives repeated reads',
+  async () => {
+    const f = await fixture()
+    try {
+      await f.client.db
+        .update(schema.householdBillingSettings)
+        .set({ purchaseReviewEnabled: true, utilitiesReminderDay: 1 })
+        .where(eq(schema.householdBillingSettings.householdId, f.householdId))
+      const { purchaseId } = await f.addPurchase('Soap', '40', f.ids.stas, 'GEL')
+      await f.service.addUtilityBill('Gas', '160', f.ids.stas, 'GEL', f.period)
+      const held = await f.service.generateDashboard(f.period)
+      expect(held?.purchaseReview?.kind).toBe('utilities')
+      expect(held?.utilityBillingPlan).toBeNull()
+      expect((await f.service.refreshUtilityBillingPlan(f.period))?.utilityBillingPlan).toBeNull()
+      await expect(
+        f.service.closePaymentPeriod({
+          periodArg: f.period,
+          kind: 'utilities',
+          memberIds: [f.ids.ion],
+          actorMemberId: f.ids.ion
+        })
+      ).rejects.toMatchObject({ reason: 'state_changed' })
+      const gas = held!.ledger.find((row) => row.kind === 'utility')!
+      await f.service.recordUtilityVendorPayment({
+        periodArg: f.period,
+        payerMemberId: f.ids.ion,
+        actorMemberId: f.ids.ion,
+        utilityBillId: gas.id,
+        amountArg: '5.00'
+      })
+      const afterReceipt = await f.service.generateDashboard(f.period)
+      expect(afterReceipt?.purchaseReview?.kind).toBe('utilities')
+      expect(afterReceipt?.utilityBillingPlan).toBeNull()
+      expect(
+        (
+          await f.finance.repository.listUtilityVendorPaymentFactsForCycle(
+            (await f.finance.repository.getCycleByPeriod(f.period))!.id
+          )
+        ).map((r) => r.amountMinor)
+      ).toEqual([500n])
+      const repo = f.finance.repository.purchaseReviews!
+      const review = createPurchaseReviewService(repo)
+      for (const memberId of Object.values(f.ids)) {
+        const viewer = { memberId, billingPeriod: f.period }
+        const list = await review.list(viewer)
+        if (list.status !== 'pending') throw new Error(list.status)
+        const item = list.items.find((p) => p.purchaseId === purchaseId)!
+        expect(
+          (
+            await review.confirm({
+              ...viewer,
+              purchaseId,
+              expectedShareMinor: item.shareMinor,
+              expectedCoreVersion: item.coreVersion
+            })
+          ).status
+        ).toBe('saved')
+        expect(
+          (
+            await review.signOff({
+              ...viewer,
+              totalShareMinor: list.totalShareMinor!,
+              currency: list.currency,
+              fingerprint: list.fingerprint
+            })
+          ).status
+        ).toBe('saved')
+      }
+      expect(await repo.getBill(f.period)).toMatchObject({
+        status: 'released',
+        publishPending: true
+      })
+      const released = await f.service.generateDashboard(f.period)
+      expect(released?.purchaseReview).toBeUndefined()
+      expect(released?.utilityBillingPlan).toBeTruthy()
+      const bill = await repo.getBill(f.period)
+      expect(bill).toMatchObject({ status: 'released', publishPending: true })
+      await expect(f.service.closeCycle(f.period)).rejects.toMatchObject({
+        reason: 'state_changed'
+      })
+      await f.service.generateDashboard(f.period)
+      expect(await repo.getBill(f.period)).toEqual(bill)
+    } finally {
+      await f.cleanup()
+    }
+  }
+)
+
+integration(
+  'a rent review leaves utility bills available and disabling it releases rent',
+  async () => {
+    const f = await fixture()
+    try {
+      await f.client.db
+        .update(schema.householdBillingSettings)
+        .set({
+          purchaseReviewEnabled: true,
+          paymentBalanceAdjustmentPolicy: 'rent',
+          utilitiesReminderDay: 1,
+          rentWarningDay: 1
+        })
+        .where(eq(schema.householdBillingSettings.householdId, f.householdId))
+      await f.service.setRent('400', 'GEL', f.period)
+      await f.addPurchase('Soap', '40', f.ids.stas, 'GEL')
+      await f.service.addUtilityBill('Gas', '160', f.ids.stas, 'GEL', f.period)
+      const held = await f.service.generateDashboard(f.period)
+      expect(held?.purchaseReview?.kind).toBe('rent')
+      expect(held?.utilityBillingPlan).toBeTruthy()
+      await expect(
+        f.service.closePaymentPeriod({
+          periodArg: f.period,
+          kind: 'rent',
+          memberIds: [f.ids.ion],
+          actorMemberId: f.ids.ion
+        })
+      ).rejects.toMatchObject({ reason: 'state_changed' })
+      await f.client.db
+        .update(schema.householdBillingSettings)
+        .set({ purchaseReviewEnabled: false })
+        .where(eq(schema.householdBillingSettings.householdId, f.householdId))
+      expect((await f.service.generateDashboard(f.period))?.purchaseReview).toBeUndefined()
+      expect(await f.finance.repository.purchaseReviews!.getBill(f.period)).toMatchObject({
+        status: 'released',
+        publishPending: true
+      })
+    } finally {
+      await f.cleanup()
+    }
+  }
+)
+
+integration('an already issued utility plan is not held when review is enabled later', async () => {
+  const f = await fixture()
+  try {
+    await f.addPurchase('Soap', '40', f.ids.stas, 'GEL')
+    await f.service.addUtilityBill('Gas', '160', f.ids.stas, 'GEL', f.period)
+    const issued = (await f.service.generateDashboard(f.period))!.utilityBillingPlan!
+    await f.client.db
+      .update(schema.householdBillingSettings)
+      .set({ purchaseReviewEnabled: true })
+      .where(eq(schema.householdBillingSettings.householdId, f.householdId))
+    const next = await f.service.generateDashboard(f.period)
+    expect(next?.purchaseReview).toBeUndefined()
+    expect(next?.utilityBillingPlan?.id).toBe(issued.id)
+    expect(await f.finance.repository.purchaseReviews!.getBill(f.period)).toMatchObject({
+      status: 'released',
+      publishPending: false
+    })
+  } finally {
+    await f.cleanup()
+  }
+})
+
+integration(
+  'the next month leaves an outstanding review open and excludes it from overdue amounts',
+  async () => {
+    const f = await fixture()
+    try {
+      await f.client.db
+        .update(schema.householdBillingSettings)
+        .set({ purchaseReviewEnabled: true, utilitiesReminderDay: 1 })
+        .where(eq(schema.householdBillingSettings.householdId, f.householdId))
+      await f.addPurchase('Soap', '40', f.ids.stas, 'GEL')
+      await f.service.addUtilityBill('Gas', '160', f.ids.stas, 'GEL', f.period)
+      expect((await f.service.generateDashboard(f.period))?.purchaseReview?.kind).toBe('utilities')
+      const next = nowInstant()
+        .toZonedDateTimeISO('Asia/Tbilisi')
+        .add({ months: 1 })
+        .toPlainDate()
+        .toString()
+        .slice(0, 7)
+      await f.finance.repository.openCycle(next, 'GEL')
+      await f.finance.repository.closeCyclesBeforePeriod(next, nowInstant())
+      expect((await f.finance.repository.getCycleByPeriod(f.period))?.closedAt).toBeNull()
+      const later = await f.service.generateDashboard(next)
+      expect(later!.members.map((m) => m.purchaseOffset.amountMinor)).toEqual([0n, 0n, 0n, 0n])
+      expect(later!.ledger.find((e) => e.kind === 'purchase')?.reviewPending).toBe(true)
+      expect(
+        (await f.service.capturePaymentFundingContext(f.ids.ion, 'utilities', next, 'GEL'))?.debts
+      ).toEqual([])
+      expect(
+        later?.paymentPeriods?.find((p) => p.period === f.period)?.kinds.map((k) => k.kind)
+      ).toEqual(['rent'])
+      expect(
+        later!.members.flatMap((m) => m.overduePayments).filter((item) => item.kind === 'utilities')
+      ).toEqual([])
+    } finally {
+      await f.cleanup()
+    }
+  }
+)
+
+integration(
+  'a second publisher waits for delivery and takes over after a failed send',
+  async () => {
+    const f = await fixture()
+    const { repository, close } = createDbProcessedBotMessageRepository(databaseUrl!)
+    const key = {
+      householdId: f.householdId,
+      source: 'payment-instruction',
+      sourceMessageKey: 'test'
+    }
+    const started = Promise.withResolvers<void>()
+    const finish = Promise.withResolvers<void>()
+    try {
+      const first = repository
+        .deliverOnce(key, async () => {
+          started.resolve()
+          await finish.promise
+          throw new Error('send failed')
+        })
+        .catch(() => null)
+      await started.promise
+      const next = repository.deliverOnce(key, async () => 'delivered')
+      try {
+        expect(await Promise.race([next, Bun.sleep(100).then(() => 'waiting')])).toBe('waiting')
+      } finally {
+        finish.resolve()
+      }
+      expect(await first).toBeNull()
+      expect(await next).toEqual({ sent: true, result: 'delivered' })
+      expect(await repository.deliverOnce(key, async () => 'again')).toEqual({ sent: false })
+    } finally {
+      await close()
+      await f.cleanup()
+    }
+  }
+)
+
+integration(
+  'a reviewed USD purchase is ready to sign on utility close day before rent locks',
+  async () => {
+    setSystemTime(new Date('2026-11-01T10:00:00Z'))
+    try {
+      const f = await fixture(2700000n, 2900000n)
+      try {
+        await f.client.db
+          .update(schema.householdBillingSettings)
+          .set({ purchaseReviewEnabled: true, utilitiesReminderDay: 1, rentWarningDay: 17 })
+          .where(eq(schema.householdBillingSettings.householdId, f.householdId))
+        await f.service.setRent('400', 'USD', f.period)
+        await f.addPurchase('Soap', '40', f.ids.stas, 'USD')
+        await f.service.generateDashboard(f.period)
+        const list = await createPurchaseReviewService(f.finance.repository.purchaseReviews!).list({
+          billingPeriod: f.period,
+          memberId: f.ids.ion
+        })
+        expect(list).toMatchObject({ status: 'pending', totalShareMinor: 2700n })
+        const cycle = (await f.finance.repository.getCycleByPeriod(f.period))!
+        expect(await f.finance.repository.getCycleExchangeRate(cycle.id, 'USD', 'GEL')).toBeNull()
+        setSystemTime(new Date('2026-11-17T10:00:00Z'))
+        const later = await f.service.generateDashboard(f.period)
+        expect(later?.rentFxRateMicros).toBe(2900000n)
+        expect(later?.ledger.find((row) => row.kind === 'purchase')?.fxRateMicros).toBe(2700000n)
+        await f.finance.repository.openCycle('2026-12', 'GEL')
+        const december = (await f.finance.repository.getCycleByPeriod('2026-12'))!
+        await f.finance.repository.saveCycleExchangeRate({
+          cycleId: december.id,
+          sourceCurrency: 'USD',
+          targetCurrency: 'GEL',
+          rateMicros: 3100000n,
+          effectiveDate: '2026-12-17',
+          source: 'nbg'
+        })
+        const next = await f.service.generateDashboard('2026-12')
+        expect(next?.ledger.find((row) => row.kind === 'purchase')?.fxRateMicros).toBe(2700000n)
+      } finally {
+        await f.cleanup()
+      }
+    } finally {
+      setSystemTime()
+    }
+  }
+)
+
+integration('a pending chip-in still accepts the reviewed amount next month', async () => {
+  setSystemTime(new Date('2026-11-02T10:00:00Z'))
+  try {
+    const f = await fixture()
+    try {
+      await f.client.db
+        .update(schema.householdBillingSettings)
+        .set({ purchaseReviewEnabled: true, utilitiesReminderDay: 1 })
+        .where(eq(schema.householdBillingSettings.householdId, f.householdId))
+      const { purchaseId } = await f.addPurchase('Shovel', '30', f.ids.stas, 'GEL')
+      await f.service.chipIns.execute(f.ids.stas, { action: 'start', purchaseId })
+      expect((await f.service.generateDashboard(f.period))?.purchaseReview?.kind).toBe('utilities')
+      setSystemTime(new Date('2026-12-03T10:00:00Z'))
+      await f.service.ensureExpectedCycle()
+      const input = {
+        purchaseId,
+        memberId: f.ids.ion,
+        billingPeriod: f.period,
+        position: { kind: 'equal' as const }
+      }
+      const preview = await f.service.previewPurchasePosition(input)
+      const saved = await f.service.changePurchasePosition({ ...input, revision: preview.revision })
+      expect(saved.shareMinor).toBe(1000n)
+    } finally {
+      await f.cleanup()
+    }
+  } finally {
+    setSystemTime()
+  }
+})

@@ -2537,7 +2537,10 @@ export function createMiniAppRefreshUtilityPlanHandler(options: {
 
         const payload = await readRefreshUtilityPlanPayload(request)
         const service = options.financeServiceForHousehold(auth.member.householdId)
-        const current = utilityPlanShape(await service.generateDashboard(payload.period))
+        const dashboard = await service.generateDashboard(payload.period)
+        if (dashboard?.purchaseReview?.kind === 'utilities')
+          return miniAppJsonResponse({ ok: false, error: 'purchase_review_pending' }, 409, origin)
+        const current = utilityPlanShape(dashboard)
 
         if (!payload.apply) {
           const proposed = utilityPlanShape(

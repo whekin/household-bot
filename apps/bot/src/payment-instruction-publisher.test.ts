@@ -208,6 +208,15 @@ function createProcessedRepository(): ProcessedBotMessageRepository & { claimedK
   const claimedKeys: string[] = []
   return {
     claimedKeys,
+    async deliverOnce(input, send) {
+      if (!(await this.claimMessage(input)).claimed) return { sent: false as const }
+      try {
+        return { sent: true as const, result: await send() }
+      } catch (error) {
+        await this.releaseMessage(input)
+        throw error
+      }
+    },
     async claimMessage(input) {
       const key = `${input.source}:${input.sourceMessageKey}`
       if (claimed.has(key)) {
@@ -223,7 +232,7 @@ function createProcessedRepository(): ProcessedBotMessageRepository & { claimedK
   }
 }
 
-function createPublisher() {
+function createPublisher(current = dashboard()) {
   const sent: Array<{
     threadId: string | null
     text: string
@@ -256,7 +265,7 @@ function createPublisher() {
     },
     financeServiceForHousehold: () =>
       ({
-        generateDashboard: async () => dashboard()
+        generateDashboard: async () => current
       }) as unknown as FinanceCommandService,
     processedBotMessageRepository: processed,
     sendTopicMessage: async (input) => {
@@ -327,4 +336,26 @@ describe('createPaymentInstructionPublisher', () => {
     expect(sent[0]?.text).toContain('✅ <s>Ion</s>')
     expect(sent[0]?.text).not.toContain('.00')
   })
+})
+
+test('only the held kind waits and the release can still claim the publication key', async () => {
+  const current = dashboard()
+  current.purchaseReview = {
+    kind: 'rent',
+    billingPeriod: current.period,
+    reviewerIds: ['stas'],
+    pendingIds: ['stas'],
+    objectionCount: 0
+  }
+  const { publisher, sent, processed } = createPublisher(current)
+  const target = { kind: 'rent' as const, period: current.period, householdId: 'household-1' }
+  expect((await publisher.sendPaymentInstruction(target)).status).toBe('skipped_review_pending')
+  expect(processed.claimedKeys).toEqual([])
+  expect((await publisher.sendPaymentInstruction({ ...target, kind: 'utilities' })).status).toBe(
+    'sent'
+  )
+  delete current.purchaseReview
+  expect((await publisher.sendPaymentInstruction(target)).status).toBe('sent')
+  expect((await publisher.sendPaymentInstruction(target)).status).toBe('skipped_duplicate')
+  expect(sent).toHaveLength(2)
 })

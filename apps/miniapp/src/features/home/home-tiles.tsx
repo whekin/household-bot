@@ -90,6 +90,19 @@ export function HouseTile({
   onClick: () => void
 }) {
   const { copy } = useI18n()
+  if (dashboard.purchaseReview)
+    return (
+      <Tile
+        onClick={onClick}
+        label={copy.houseTileTitle}
+        footer={copy.reviewApproved}
+        className="bg-rent-soft text-rent-ink"
+      >
+        <span className="font-display text-[26px] font-bold tabular-nums">
+          {dashboard.purchaseReview.approved} / {dashboard.purchaseReview.reviewers}
+        </span>
+      </Tile>
+    )
   const active = dashboard.members.filter((member) => member.status !== 'left')
   const current = (dashboard.paymentPeriods ?? []).find((period) => period.isCurrentPeriod)
   const open = new Set(

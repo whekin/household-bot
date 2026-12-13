@@ -1,3 +1,4 @@
+import { pendingPurchaseReview, type PendingPurchaseReview } from './purchase-review-service'
 import {
   calculatePurchasePosition,
   type PurchasePositionRequest,
@@ -411,6 +412,7 @@ export interface FinanceClosePaymentPeriodResult {
 }
 
 export interface FinanceDashboardLedgerEntry {
+  reviewPending?: boolean
   id: string
   kind: 'purchase' | 'transfer' | 'utility' | 'payment'
   title: string
@@ -452,6 +454,7 @@ export interface FinanceDashboardLedgerEntry {
 }
 
 export interface FinanceDashboard {
+  purchaseReview?: PendingPurchaseReview
   balanceUpdatePending?: boolean
   period: string
   currency: CurrencyCode
@@ -953,6 +956,7 @@ export interface FinanceAdminCycleState {
 }
 
 export interface FinanceCurrentBillPlan {
+  purchaseReview?: PendingPurchaseReview
   period: string
   currency: CurrencyCode
   timezone: string
@@ -3198,6 +3202,7 @@ async function pastCycleSettlements(input: {
 }
 
 async function computeMemberOverduePayments(input: {
+  held: ReadonlyMap<string, FinancePaymentKind>
   dependencies: FinanceCommandServiceDependencies
   currentCycle: FinanceCycleRecord
   members: readonly HouseholdMemberRecord[]
@@ -3262,7 +3267,11 @@ async function computeMemberOverduePayments(input: {
         settings: input.settings
       })
       const rentRemainingMinor = effectiveRemainingMinor(rentDueMinor, line.rentPaid.amountMinor)
-      if (Temporal.PlainDate.compare(localDate, rentDueDate) > 0 && rentRemainingMinor > 0n) {
+      if (
+        input.held.get(cycle.period) !== 'rent' &&
+        Temporal.PlainDate.compare(localDate, rentDueDate) > 0 &&
+        rentRemainingMinor > 0n
+      ) {
         current.rent.amountMinor += rentRemainingMinor
         current.rent.periods.push(cycle.period)
       }
@@ -3282,6 +3291,7 @@ async function computeMemberOverduePayments(input: {
           line.utilityPaid.amountMinor + (unlinkedProviderPaid.get(line.memberId) ?? 0n)
         )
       if (
+        input.held.get(cycle.period) !== 'utilities' &&
         Temporal.PlainDate.compare(localDate, utilitiesDueDate) > 0 &&
         utilityRemainingMinor > 0n
       ) {
@@ -3772,6 +3782,31 @@ async function buildFinanceDashboardOnce(
     )
   ])
 
+  const reviews = dependencies.repository.purchaseReviews
+  const reviewBill = await reviews?.getBill(cycle.period)
+  let purchaseRate = reviewBill?.purchaseRate
+  let purchaseReview: PendingPurchaseReview | undefined
+  if (reviews && !cycle.closedAt) {
+    const bill = reviewBill
+    const policy = resolvedPaymentBalanceAdjustmentPolicy(settings)
+    const enabled = settings.purchaseReviewEnabled && policy !== 'separate'
+    if (bill?.status !== 'released' && (enabled || bill?.status === 'pending')) {
+      if (dependencies.repository.withPaymentClose) {
+        purchaseReview = await pendingPurchaseReview(reviews, cycle.period, nowInstant())
+      } else if (enabled) {
+        // A payment transaction holds the cycle already. Never acquire a review
+        // lock in reverse order. Only a previously released bill may be closed.
+        purchaseReview = {
+          kind: policy,
+          billingPeriod: cycle.period,
+          reviewerIds: [],
+          pendingIds: [],
+          objectionCount: 0
+        }
+      }
+    }
+  }
+
   if (members.length === 0) {
     throw new Error('No household members configured')
   }
@@ -3851,6 +3886,41 @@ async function buildFinanceDashboardOnce(
     ])
   )
 
+  // The utility review and rent can use the same currency pair on different
+  // days. Keep the first committed review quote separate from the rent rate.
+  const belongsToBill = (p: SettlementReceivable) =>
+    p.sourceKind !== 'transfer' &&
+    (p.billingPeriodOverride ?? assignedBillingPeriod(p, settings)) === cycle.period
+  if (
+    !purchaseRate &&
+    reviews &&
+    dependencies.repository.withPaymentClose &&
+    purchaseReview?.kind === 'utilities'
+  ) {
+    const foreign = purchases.find((p) => belongsToBill(p) && p.currency !== cycle.currency)
+    const date = billingPeriodLockDate(period, settings.utilitiesReminderDay)
+    if (foreign && Temporal.PlainDate.compare(localDateInTimezone(settings.timezone), date) >= 0) {
+      const quote = await resolveCycleExchangeRate({
+        repository: dependencies.repository,
+        quoteOnly: true,
+        exchangeRateProvider: dependencies.exchangeRateProvider,
+        cycleId: cycle.id,
+        sourceCurrency: foreign.currency,
+        targetCurrency: cycle.currency,
+        period,
+        lockDay: settings.utilitiesReminderDay,
+        timezone: settings.timezone
+      })
+      if (!quote.stale)
+        purchaseRate = await reviews.savePurchaseRate(cycle.period, {
+          source: foreign.currency,
+          target: cycle.currency,
+          micros: quote.rateMicros.toString(),
+          effectiveDate: quote.effectiveDate
+        })
+    }
+  }
+
   const convertedRent = await convertIntoCycleCurrency(dependencies, {
     cycle,
     period,
@@ -3876,8 +3946,35 @@ async function buildFinanceDashboardOnce(
     })
   )
 
+  // Reconstruct prior purchases at their own reviewed prices, so a later rate
+  // cannot turn an already settled share back into a debt.
+  const priorRates =
+    reviews && purchases.some((p) => !belongsToBill(p) && p.currency !== cycle.currency)
+      ? await reviews.listPurchaseRates()
+      : undefined
   const convertedPurchases = await Promise.all(
     allPurchases.map(async (purchase) => {
+      const rate =
+        purchase.sourceKind === 'transfer'
+          ? undefined
+          : belongsToBill(purchase)
+            ? purchaseRate
+            : priorRates?.get(
+                purchase.billingPeriodOverride ?? assignedBillingPeriod(purchase, settings)
+              )
+      if (rate && rate.source === purchase.currency && rate.target === cycle.currency) {
+        const originalAmount = Money.fromMinor(purchase.amountMinor, purchase.currency)
+        const fxRateMicros = BigInt(rate.micros)
+        return {
+          purchase,
+          converted: {
+            originalAmount,
+            settlementAmount: convertMoney(originalAmount, cycle.currency, fxRateMicros),
+            fxRateMicros,
+            fxEffectiveDate: rate.effectiveDate
+          }
+        }
+      }
       const converted = await convertIntoCycleCurrency(dependencies, {
         cycle,
         period,
@@ -3907,10 +4004,28 @@ async function buildFinanceDashboardOnce(
       .filter((purchase) => billingPeriodOf(purchase) === cycle.period)
       .map((purchase) => purchase.id)
   )
-  // Purchases waiting for a later bill: shown, but they move no balance yet.
-  const laterBillPurchaseIds = new Set(
+  // A review may outlive its calendar month. Keep the other kind payable.
+  const held = new Map<string, FinancePaymentKind>()
+  if (purchaseReview) held.set(cycle.period, purchaseReview.kind)
+  const policy = resolvedPaymentBalanceAdjustmentPolicy(settings)
+  if (reviews && settings.purchaseReviewEnabled && policy !== 'separate') {
+    for (const bill of await reviews.listOutstandingBills()) {
+      if (bill.status === 'pending' && bill.billingPeriod < cycle.period)
+        held.set(bill.billingPeriod, policy)
+    }
+  }
+  // Keep pending purchases in history but out of other bills and payment funding.
+  const heldPurchaseIds = new Set(
     allPurchases
-      .filter((purchase) => billingPeriodOf(purchase) > cycle.period)
+      .filter((p) => p.sourceKind !== 'transfer' && held.has(billingPeriodOf(p)))
+      .map((p) => p.id)
+  )
+  // Purchases waiting for a later bill: shown, but they move no balance yet.
+  const deferredPurchaseIds = new Set(
+    allPurchases
+      .filter(
+        (purchase) => billingPeriodOf(purchase) > cycle.period || heldPurchaseIds.has(purchase.id)
+      )
       .map((purchase) => purchase.id)
   )
 
@@ -3995,7 +4110,7 @@ async function buildFinanceDashboardOnce(
   // Net only within bills that have opened: a transfer counted now must not be
   // eaten by a purchase that waits for a later bill, or neither shows as owed.
   netRepaymentObligations(
-    obligations.filter((obligation) => !laterBillPurchaseIds.has(obligation.id))
+    obligations.filter((obligation) => !deferredPurchaseIds.has(obligation.id))
   )
   for (const [index, state] of purchaseHistory.entries()) {
     const amounts = obligations[index]!.outstanding
@@ -4048,7 +4163,7 @@ async function buildFinanceDashboardOnce(
   for (const { purchase, shareByMemberId } of purchaseHistory) {
     payerByPurchaseId.set(purchase.id, purchase.payerMemberId)
     purchaseById.set(purchase.id, purchase)
-    if (laterBillPurchaseIds.has(purchase.id)) continue
+    if (deferredPurchaseIds.has(purchase.id)) continue
     const kind = purchase.sourceKind === 'transfer' ? 'transfer' : 'purchase'
     const period = billingPeriodOf(purchase)
     for (const [memberId, share] of shareByMemberId) {
@@ -4069,7 +4184,7 @@ async function buildFinanceDashboardOnce(
     const { recordedAt, purchaseId, memberId, amountMinor } = allocation
     if (Temporal.Instant.compare(recordedAt, end) >= 0) continue
     // Counted with its purchase, once that purchase reaches a bill.
-    if (laterBillPurchaseIds.has(purchaseId)) continue
+    if (deferredPurchaseIds.has(purchaseId)) continue
     const payerMemberId = payerByPurchaseId.get(purchaseId)
     if (!payerMemberId || payerMemberId === memberId) continue
     const local = recordedAt.toZonedDateTimeISO(settings.timezone)
@@ -4240,9 +4355,13 @@ async function buildFinanceDashboardOnce(
     ...(options.forcePlanRefresh && isOpenCycle ? { forceRecompute: true } : {}),
     ...(options.previewPlanRefresh && isOpenCycle ? { forceRecompute: true, dryRun: true } : {}),
     ...(options.skipPlanRebalance || !isOpenCycle ? { skipRebalance: true } : {}),
-    ...(!isOpenCycle ? { readOnly: true } : {})
+    ...((!isOpenCycle && !(await reviews?.getBill(cycle.period))?.publishPending) ||
+    purchaseReview?.kind === 'utilities'
+      ? { readOnly: true }
+      : {})
   })
   const overduePaymentsByMemberId = await computeMemberOverduePayments({
+    held,
     dependencies,
     currentCycle: cycle,
     members,
@@ -4303,13 +4422,23 @@ async function buildFinanceDashboardOnce(
       explanations: line.explanations
     }
   })
-  const paymentPeriods = await buildPaymentPeriodSummaries({
+  const summaries = await buildPaymentPeriodSummaries({
     dependencies,
     currentCycle: cycle,
     members,
     memberPresenceDays,
     settings,
     ...(options.todayOverride ? { todayOverride: options.todayOverride } : {})
+  })
+  const paymentPeriods = summaries.map((summary) => {
+    const waiting = held.get(summary.period)
+    if (!waiting || summary.period === cycle.period) return summary
+    const kinds = summary.kinds.filter((k) => k.kind !== waiting)
+    return {
+      ...summary,
+      kinds,
+      hasOverdueBalance: kinds.some((k) => k.totalRemaining.amountMinor > 0n)
+    }
   })
   const utilityPlanVersions = await dependencies.repository.listUtilityBillingPlansForCycle(
     cycle.id
@@ -4426,6 +4555,7 @@ async function buildFinanceDashboardOnce(
           purchaseSplitMode: purchase.splitMode ?? 'equal',
           originPeriod: purchaseOriginPeriod(purchase),
           billingPeriod: billingPeriodOf(purchase),
+          ...(heldPurchaseIds.has(purchase.id) ? { reviewPending: true } : {}),
           billingPeriodOverridden: billingPeriodOf(purchase) !== billingPeriodByRule(purchase),
           hasRecordedAllocations,
           resolutionStatus: outstandingByMemberId.size === 0 ? 'resolved' : 'unresolved',
@@ -4483,6 +4613,7 @@ async function buildFinanceDashboardOnce(
   })
 
   const dashboard: FinanceDashboard = {
+    ...(purchaseReview ? { purchaseReview } : {}),
     ...(paymentRecords.some((p) => p.purchaseReconciliationPending)
       ? { balanceUpdatePending: true }
       : {}),
@@ -4606,7 +4737,10 @@ async function allocatePaymentPurchaseOverage(input: {
   const isPurchaseCoveredByPlan = (
     entry: FinanceDashboardLedgerEntry & { kind: 'purchase' | 'transfer' }
   ): boolean => {
-    if (entry.billingPeriod !== undefined && entry.billingPeriod > dashboard.period) {
+    if (
+      entry.reviewPending ||
+      (entry.billingPeriod !== undefined && entry.billingPeriod > dashboard.period)
+    ) {
       return false
     }
     if (!utilityPlan) {
@@ -5079,6 +5213,7 @@ export function createFinanceCommandService(
     const debts = dashboard.ledger
       .filter(
         (e) =>
+          !e.reviewPending &&
           (e.kind === 'purchase' || e.kind === 'transfer') &&
           e.billingPeriod !== undefined &&
           e.billingPeriod <= dashboard.period &&
@@ -5242,6 +5377,7 @@ export function createFinanceCommandService(
         dashboard.ledger
           .filter(
             (e) =>
+              !e.reviewPending &&
               (e.kind === 'purchase' || e.kind === 'transfer') &&
               (e.billingPeriod === undefined || e.billingPeriod <= cycle.period)
           )
@@ -5869,7 +6005,11 @@ export function createFinanceCommandService(
         await positionChange(input)
       if (input.revision !== preview.revision)
         throw new FinanceWriteRefusedError('Split changed', 'state_changed')
-      const openPeriod = (await getDefaultOpenCycle(dependencies))?.period
+      // A held bill stays open across rollover. The locked write still verifies
+      // its own cycle and refuses released or closed reviews.
+      const currentPeriod = (await getDefaultOpenCycle(dependencies))?.period
+      const openPeriod =
+        currentPeriod && input.billingPeriod < currentPeriod ? input.billingPeriod : currentPeriod
       if (chipIn && !openPeriod) throw new FinanceWriteRefusedError('No open bill', 'state_changed')
       await prepareOpenPaymentContexts()
       const updated = await repository.updateParsedPurchase({
@@ -6151,6 +6291,8 @@ export function createFinanceCommandService(
         const dashboard = await buildFinanceDashboard(dependencies, cycle.period, {
           freezeCycle: true
         })
+        if (dashboard?.purchaseReview)
+          throw new FinanceWriteRefusedError('Purchase review pending', 'state_changed')
         if (!dashboard)
           throw new Error(`Failed to materialize final dashboard for cycle ${cycle.period}`)
         const after = await rawDependencies.repository.getPaymentPricingRevision(cycle.id)
@@ -6611,6 +6753,8 @@ export function createFinanceCommandService(
         return null
       }
 
+      if (dashboard.purchaseReview?.kind === input.kind)
+        throw new FinanceWriteRefusedError('Purchase review pending', 'state_changed')
       const kindSummary = dashboard.paymentPeriods
         ?.find((summary) => summary.period === dashboard.period)
         ?.kinds.find((summary) => summary.kind === input.kind)
@@ -7042,6 +7186,7 @@ export function createFinanceCommandService(
         currency: dashboard.currency,
         timezone: dashboard.timezone,
         billingStage: dashboard.billingStage,
+        ...(dashboard.purchaseReview ? { purchaseReview: dashboard.purchaseReview } : {}),
         paymentBalanceAdjustmentPolicy: dashboard.paymentBalanceAdjustmentPolicy,
         rentConversion: {
           sourceAmount: dashboard.rentSourceAmount,

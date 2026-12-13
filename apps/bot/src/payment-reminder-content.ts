@@ -399,6 +399,8 @@ export function buildPaymentReminderMessageContentForSurface(
   input: PaymentReminderRenderInput
 ): PaymentReminderMessageContent {
   const copy = paymentCardCopy[input.locale]
+  if (input.dashboard.purchaseReview?.kind === input.kind)
+    return { text: copy.reviewPending(input.period, input.kind), parseMode: 'HTML' }
   const summary = paymentKindSummary(input.dashboard, input.period, input.kind)
   const fullyPaid = isKindFullyPaid(summary)
   const lines: string[] = []

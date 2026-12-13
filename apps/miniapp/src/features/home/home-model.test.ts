@@ -235,3 +235,16 @@ test('partial rent shows the amount the confirmation records and carries the quo
   expect(model.totalDueMajor).toBe('90.00')
   expect(model.obligations[0]).toMatchObject({ amountMajor: '90.00', revision: 'quote123' })
 })
+
+test('a pending rent review keeps utilities payable and hides the advance shortcut', () => {
+  const input = dashboard({
+    purchaseReview: { kind: 'rent', period: '2026-10', approved: 1, reviewers: 3 },
+    paymentPeriods: [period('2026-10', { utilities: '55.33', rent: '800.00' })]
+  })
+  for (const day of [6, 18]) {
+    const model = buildHomeModel({ dashboard: input, memberId: 'me', today: today(day) })
+    expect(model.totalDueMajor).toBe('55.33')
+    expect(model.obligations.map((o) => o.kind)).toEqual(['utilities'])
+    expect(model.rentAhead).toBeNull()
+  }
+})

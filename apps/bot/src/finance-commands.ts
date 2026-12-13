@@ -1538,6 +1538,21 @@ export function createFinanceCommandsService(options: {
       return [title, '', t.memberMissing].join('\n')
     }
 
+    const waiting = input.dashboard.purchaseReview
+    if (waiting) {
+      const available = input.dashboard.paymentPeriods
+        ?.find((p) => p.period === input.dashboard.period)
+        ?.kinds.find((k) => k.kind !== waiting.kind)
+      const mine = available?.unresolvedMembers.find((row) => row.memberId === input.memberId)
+      return [
+        title,
+        '',
+        paymentCardCopy[input.locale].reviewPending(waiting.billingPeriod, waiting.kind),
+        ...(mine
+          ? [t.myBillLeft(money(mine.suggestedAmount, input.locale, input.dashboard.currency))]
+          : [])
+      ].join('\n')
+    }
     const currency = input.dashboard.currency
     const owes = member.remaining.amountMinor > 0n
     const stage = owes ? formatStagePhrase(input.locale, input.dashboard) : null
@@ -1652,6 +1667,21 @@ export function createFinanceCommandsService(options: {
     if (isGroupChat(input.ctx) && view === 'household') {
       const dashboard = await input.service.generateDashboard(input.periodArg)
       const sharedKind = input.forcedMode ?? dashboard?.billingStage
+      if (
+        dashboard?.purchaseReview &&
+        (sharedKind === 'idle' || sharedKind === dashboard.purchaseReview.kind)
+      ) {
+        await replyOrEditWithHomeMenu({
+          ctx: input.ctx,
+          locale,
+          text: paymentCardCopy[locale].reviewPending(
+            dashboard.period,
+            dashboard.purchaseReview.kind
+          ),
+          editMessage: input.editMessage
+        })
+        return
+      }
       if (dashboard && sharedKind === 'utilities' && !input.editMessage) {
         const photo = await buildBillPhotoContent({
           locale,
@@ -1755,6 +1785,18 @@ export function createFinanceCommandsService(options: {
       return
     }
 
+    if (
+      plan.purchaseReview &&
+      (!input.forcedMode || plan.purchaseReview.kind === input.forcedMode)
+    ) {
+      await replyOrEditWithHomeMenu({
+        ctx: input.ctx,
+        locale,
+        text: paymentCardCopy[locale].reviewPending(plan.period, plan.purchaseReview.kind),
+        editMessage: input.editMessage
+      })
+      return
+    }
     const keyboard: InlineCallbackButton[][] = []
     const viewerUtilitySummary = input.viewerMemberId
       ? plan.utilityBillingPlan?.memberSummaries.find(

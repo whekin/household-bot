@@ -186,6 +186,11 @@ export function buildHomeModel(input: {
   const obligations: Obligation[] = []
   for (const summary of dashboard.paymentPeriods ?? []) {
     for (const kind of summary.kinds) {
+      if (
+        dashboard.purchaseReview?.period === summary.period &&
+        dashboard.purchaseReview.kind === kind.kind
+      )
+        continue
       const mine = kind.unresolvedMembers.find((row) => row.memberId === memberId)
       if (!mine || mine.effectivelySettled) continue
       if (majorStringToMinor(mine.remainingMajor) <= 0n) continue
@@ -270,7 +275,12 @@ export function buildHomeModel(input: {
   const rentWindow = windows.find((window) => window.kind === 'rent')
   const rentDueDate = dueDateFor(dashboard, period, 'rent')
   const rentAhead =
-    me && rentWindow && today < rentWindow.startDate && rentLeftMinor > 0n && !owesKind('rent')
+    dashboard.purchaseReview?.kind !== 'rent' &&
+    me &&
+    rentWindow &&
+    today < rentWindow.startDate &&
+    rentLeftMinor > 0n &&
+    !owesKind('rent')
       ? {
           key: `${period}:rent:ahead`,
           revision:

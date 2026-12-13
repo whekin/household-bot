@@ -1440,6 +1440,13 @@ export const purchaseReviewBills = pgTable(
     status: text('status').default('pending').notNull(),
     releasedAt: timestamp('released_at', { withTimezone: true }),
     publishPending: boolean('publish_pending').default(false).notNull(),
+    // A reviewed purchase may lock before rent in the same currency pair.
+    purchaseRate: jsonb('purchase_rate').$type<{
+      source: string
+      target: string
+      micros: string
+      effectiveDate: string
+    }>(),
     // The live status card in the payments topic.
     cardChatId: text('card_chat_id'),
     cardThreadId: text('card_thread_id'),

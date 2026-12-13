@@ -469,6 +469,8 @@ export async function createAgentPaymentProposal(input: {
     return { status: 'no_action', reason: 'payment_kind_ambiguous' }
   }
 
+  if (dashboard.purchaseReview?.kind === kind && !input.explicitAmount && !input.perMemberAmount)
+    return { status: 'no_action', reason: 'purchase_review_pending' }
   if (dashboard.balanceUpdatePending && !input.explicitAmount && !input.perMemberAmount)
     return { status: 'no_action', reason: 'balance_update_pending' }
   let explicitAmount = targetMemberIds.length > 1 ? input.perMemberAmount : input.explicitAmount

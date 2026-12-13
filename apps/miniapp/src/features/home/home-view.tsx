@@ -51,7 +51,12 @@ export function HomeView({ initialBill = null }: { initialBill?: string | null }
   const linked = model.obligations.find((row) => row.key === initialBill)
   return (
     <div className="space-y-3">
-      {payOpen === 'linked' && !linked ? (
+      {dashboard.purchaseReview ? (
+        <p role="status" className="rounded-2xl bg-chore-soft p-4 font-medium text-chore-ink">
+          {dashboard.purchaseReview.kind === 'rent' ? copy.reviewRent : copy.reviewUtilities}
+        </p>
+      ) : null}
+      {payOpen === 'linked' && !linked && !dashboard.purchaseReview ? (
         <p role="status" className="rounded-2xl bg-card p-3 text-sm">
           {copy.payNoLongerDue}
         </p>
@@ -69,12 +74,14 @@ export function HomeView({ initialBill = null }: { initialBill?: string | null }
         </p>
       ) : null}
 
-      <HeroCard
-        model={model}
-        currency={dashboard.currency}
-        onPay={() => setPayOpen('due')}
-        onPayAhead={() => setPayOpen('ahead')}
-      />
+      {dashboard.purchaseReview && model.status === 'clear' ? null : (
+        <HeroCard
+          model={model}
+          currency={dashboard.currency}
+          onPay={() => setPayOpen('due')}
+          onPayAhead={() => setPayOpen('ahead')}
+        />
+      )}
 
       <div className="grid animate-rise grid-cols-2 gap-3 [animation-delay:60ms]">
         <BuysTile model={model} currency={dashboard.currency} onClick={() => openBuys()} />

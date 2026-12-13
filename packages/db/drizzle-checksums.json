@@ -65,6 +65,7 @@
     "0061_broad_wong.sql": "2d2f595ff93239f8d18b950410cfe7fd735416c114c795c6ec37b80def2f803f",
     "0062_eager_iron_man.sql": "0ca6797c95f7aa9ec7fb0e0d88f11f145db7bf66ea45a7db6b09ff604af3d4c1",
     "0063_chore_deadline.sql": "5d90b948b05c11706bdaa860aaee1bdc31b4c423e6f475dd44865d90fa081c92",
-    "0064_purchase_review.sql": "bf0b6cc16392d21c239f3867335f4bf21b1d3fbede5399f24af8743b2ed19efb"
+    "0064_purchase_review.sql": "bf0b6cc16392d21c239f3867335f4bf21b1d3fbede5399f24af8743b2ed19efb",
+    "0065_purchase_review_rate.sql": "a895b0c6a3e1e1a2a0b0285673c162627eb6dd791d5921d3757dbe803a0d390a"
   }
 }

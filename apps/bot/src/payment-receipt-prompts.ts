@@ -32,6 +32,11 @@ export function openPaymentParts(dashboard: FinanceDashboard, memberId: string):
   const parts: OpenPaymentPart[] = []
   for (const summary of dashboard.paymentPeriods ?? []) {
     for (const kind of summary.kinds) {
+      if (
+        dashboard.purchaseReview?.billingPeriod === summary.period &&
+        dashboard.purchaseReview.kind === kind.kind
+      )
+        continue
       if (summary.isCurrentPeriod) {
         if (kind.kind === 'utilities' && !dashboard.utilityBillingPlan) continue
         if (kind.kind === 'rent' && dashboard.billingStage !== 'rent') continue

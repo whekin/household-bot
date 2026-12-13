@@ -307,6 +307,11 @@ async function getBillStatus(
   const paymentPeriods = (dashboard.paymentPeriods ?? [])
     .map((period) => {
       const kinds = period.kinds
+        .filter(
+          (k) =>
+            dashboard.purchaseReview?.billingPeriod !== period.period ||
+            dashboard.purchaseReview.kind !== k.kind
+        )
         .map((kind) => paymentKindSummaryForRecording(dashboard, period.period, kind.kind) ?? kind)
         .filter((kind) => period.isCurrentPeriod || kind.totalRemaining.amountMinor > 0n)
         .map((kind) => {
@@ -370,29 +375,35 @@ async function getBillStatus(
   return {
     today,
     currentPeriod: dashboard.period,
+    ...(dashboard.purchaseReview ? { purchaseReview: dashboard.purchaseReview } : {}),
     billingStage: dashboard.billingStage,
     settlementCurrency: dashboard.currency,
     utilitiesPlanStatus: dashboard.utilityBillingPlan?.status ?? 'not_ready',
-    rent: {
-      sourceTotal: formatMoney(dashboard.rentSourceAmount),
-      settlementTotal: formatMoney(dashboard.rentDisplayAmount),
-      fxRateStatus: rentFxFixed
-        ? 'fixed'
-        : `provisional_until_${rentFxLockDate ?? 'unknown'} — quote per-member rent in the source currency until then`,
-      perMemberSource: [...rentSourceShares.entries()].map(([memberId, amount]) => ({
-        memberId,
-        name: members.find((member) => member.id === memberId)?.displayName ?? memberId,
-        amount: formatMoney(amount)
-      }))
-    },
+    rent:
+      dashboard.purchaseReview?.kind === 'rent'
+        ? { status: 'review_pending' }
+        : {
+            sourceTotal: formatMoney(dashboard.rentSourceAmount),
+            settlementTotal: formatMoney(dashboard.rentDisplayAmount),
+            fxRateStatus: rentFxFixed
+              ? 'fixed'
+              : `provisional_until_${rentFxLockDate ?? 'unknown'} — quote per-member rent in the source currency until then`,
+            perMemberSource: [...rentSourceShares.entries()].map(([memberId, amount]) => ({
+              memberId,
+              name: members.find((member) => member.id === memberId)?.displayName ?? memberId,
+              amount: formatMoney(amount)
+            }))
+          },
     paymentPeriods,
-    members: memberSummaries(dashboard),
-    householdTotals: {
-      note: 'aggregate across the household; members usually only care about their own share',
-      due: formatMoney(dashboard.totalDue),
-      paid: formatMoney(dashboard.totalPaid),
-      remaining: formatMoney(dashboard.totalRemaining)
-    }
+    members: dashboard.purchaseReview ? undefined : memberSummaries(dashboard),
+    householdTotals: dashboard.purchaseReview
+      ? undefined
+      : {
+          note: 'aggregate across the household; members usually only care about their own share',
+          due: formatMoney(dashboard.totalDue),
+          paid: formatMoney(dashboard.totalPaid),
+          remaining: formatMoney(dashboard.totalRemaining)
+        }
   }
 }
 
@@ -440,47 +451,53 @@ async function getPaymentInstructions(context: AgentToolContext): Promise<unknow
 
   return {
     period: dashboard.period,
-    rent: {
-      destinations: destinations.map((destination) => ({
-        label: destination.label,
-        recipient: destination.recipientName,
-        bank: destination.bankName,
-        account: destination.account,
-        note: destination.note,
-        link: destination.link
-      })),
-      perMember: dashboard.members.map((member) => ({
-        memberId: member.memberId,
-        name: member.displayName,
-        ...guidanceForMember(member.memberId, 'rent')
-      }))
-    },
-    utilities: {
-      providers: categories
-        .filter((category) => category.isActive)
-        .map((category) => ({
-          name: category.name,
-          provider: category.providerName,
-          customerNumber: category.customerNumber,
-          paymentLink: category.paymentLink,
-          note: category.note
-        })),
-      balanceUpdatePending: dashboard.balanceUpdatePending ?? false,
-      assignedBills:
-        dashboard.utilityBillingPlan?.categories.map((category) => ({
-          utilityBillId: category.utilityBillId,
-          bill: category.billName,
-          assignedTo: category.assignedMemberId,
-          amount: formatMoney(category.remainingAmount),
-          remaining: formatMoney(category.remainingAmount),
-          paid: category.remainingAmount.amountMinor <= 0n
-        })) ?? [],
-      perMember: dashboard.members.map((member) => ({
-        memberId: member.memberId,
-        name: member.displayName,
-        ...guidanceForMember(member.memberId, 'utilities')
-      }))
-    }
+    rent:
+      dashboard.purchaseReview?.kind === 'rent'
+        ? { status: 'review_pending' }
+        : {
+            destinations: destinations.map((destination) => ({
+              label: destination.label,
+              recipient: destination.recipientName,
+              bank: destination.bankName,
+              account: destination.account,
+              note: destination.note,
+              link: destination.link
+            })),
+            perMember: dashboard.members.map((member) => ({
+              memberId: member.memberId,
+              name: member.displayName,
+              ...guidanceForMember(member.memberId, 'rent')
+            }))
+          },
+    utilities:
+      dashboard.purchaseReview?.kind === 'utilities'
+        ? { status: 'review_pending' }
+        : {
+            providers: categories
+              .filter((category) => category.isActive)
+              .map((category) => ({
+                name: category.name,
+                provider: category.providerName,
+                customerNumber: category.customerNumber,
+                paymentLink: category.paymentLink,
+                note: category.note
+              })),
+            balanceUpdatePending: dashboard.balanceUpdatePending ?? false,
+            assignedBills:
+              dashboard.utilityBillingPlan?.categories.map((category) => ({
+                utilityBillId: category.utilityBillId,
+                bill: category.billName,
+                assignedTo: category.assignedMemberId,
+                amount: formatMoney(category.remainingAmount),
+                remaining: formatMoney(category.remainingAmount),
+                paid: category.remainingAmount.amountMinor <= 0n
+              })) ?? [],
+            perMember: dashboard.members.map((member) => ({
+              memberId: member.memberId,
+              name: member.displayName,
+              ...guidanceForMember(member.memberId, 'utilities')
+            }))
+          }
   }
 }
 

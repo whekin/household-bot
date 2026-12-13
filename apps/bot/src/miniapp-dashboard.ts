@@ -173,6 +173,16 @@ export async function loadMiniAppDashboardPayload(input: {
     totalPaidMajor: dashboard.totalPaid.toMajorString(),
     totalRemainingMajor: dashboard.totalRemaining.toMajorString(),
     billingStage: dashboard.billingStage,
+    ...(dashboard.purchaseReview
+      ? {
+          purchaseReview: {
+            kind: dashboard.purchaseReview.kind,
+            period: dashboard.period,
+            approved: dashboard.purchaseReview.signedOffCount ?? 0,
+            reviewers: dashboard.purchaseReview.reviewerIds.length
+          }
+        }
+      : {}),
     balanceUpdatePending: dashboard.balanceUpdatePending ?? false,
     rentSourceAmountMajor: dashboard.rentSourceAmount.toMajorString(),
     rentSourceCurrency: dashboard.rentSourceAmount.currency,

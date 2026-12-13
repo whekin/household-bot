@@ -1,3 +1,4 @@
+import { createPurchaseReviewRepository } from './purchase-review-repository'
 import { isDeepStrictEqual } from 'node:util'
 import { writePurchaseReview } from './purchase-review-repository'
 import { bindHouseholdConfiguration } from './household-config-repository'
@@ -675,6 +676,7 @@ function bindFinance(
   }
 
   const repository: FinanceRepository = {
+    purchaseReviews: createPurchaseReviewRepository(db, householdId),
     ...createRepaymentRepository(db, householdId),
     ...createContributionRepository(db, householdId),
     ...createChipInRepository(db, householdId),
@@ -848,7 +850,7 @@ function bindFinance(
     async closeCyclesBeforePeriod(period, closedAt) {
       return db.transaction(async (tx) => {
         const cycles = await tx
-          .select({ id: schema.billingCycles.id })
+          .select({ id: schema.billingCycles.id, period: schema.billingCycles.period })
           .from(schema.billingCycles)
           .where(
             and(
@@ -878,6 +880,23 @@ function bindFinance(
               )
           ).map((row) => row.cycleId)
         )
+        // A past bill may still be waiting for purchase approvals or delivery.
+        const reviews = schema.purchaseReviewBills
+        const waiting = await tx
+          .select({ period: reviews.billingPeriod })
+          .from(reviews)
+          .where(
+            and(
+              eq(reviews.householdId, householdId),
+              inArray(
+                reviews.billingPeriod,
+                cycles.map((c) => c.period)
+              ),
+              or(eq(reviews.status, 'pending'), eq(reviews.publishPending, true))
+            )
+          )
+        for (const cycle of cycles)
+          if (waiting.some((r) => r.period === cycle.period)) blocked.add(cycle.id)
         const ids = cycles.map((c) => c.id).filter((id) => !blocked.has(id))
         if (!ids.length) return []
         await tx
@@ -900,6 +919,20 @@ function bindFinance(
           )
           .for('update')
         if (!cycle || cycle.closedAt) return
+        const reviews = schema.purchaseReviewBills
+        const [waiting] = await tx
+          .select({ period: reviews.billingPeriod })
+          .from(reviews)
+          .where(
+            and(
+              eq(reviews.householdId, householdId),
+              eq(reviews.billingPeriod, cycle.period),
+              or(eq(reviews.status, 'pending'), eq(reviews.publishPending, true))
+            )
+          )
+        if (waiting)
+          throw new FinanceWriteRefusedError('Review or publication pending', 'state_changed')
+
         if (
           expectedPricingRevision &&
           expectedPricingRevision !== (await paymentPricingRevision(tx, householdId, cycleId))

@@ -2,6 +2,7 @@ import type { ReminderType } from '@household/ports'
 import type { InlineKeyboardMarkup } from 'grammy/types'
 import type { FinanceDashboard } from '@household/application'
 
+import { paymentCardCopy } from './i18n/payment-cards'
 import { getBotTranslations } from './i18n'
 import type { BotLocale } from './i18n'
 import {
@@ -25,6 +26,12 @@ export function buildScheduledReminderMessageContent(input: {
   miniAppUrl?: string
   botUsername?: string
 }): ScheduledReminderMessageContent {
+  const kind = input.reminderType === 'utilities' ? 'utilities' : 'rent'
+  if (input.dashboard?.purchaseReview?.kind === kind)
+    return {
+      text: paymentCardCopy[input.locale].reviewPending(input.period, kind),
+      parseMode: 'HTML'
+    }
   if (
     input.reminderType === 'utilities' &&
     (!input.dashboard?.utilityBillingPlan ||

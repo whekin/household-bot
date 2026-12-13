@@ -17,6 +17,7 @@ export type PaymentInstructionPublishStatus =
   | 'skipped_duplicate'
   | 'skipped_missing_chat'
   | 'skipped_no_plan'
+  | 'skipped_review_pending'
 
 export interface PaymentInstructionPublishResult {
   status: PaymentInstructionPublishStatus
@@ -76,6 +77,8 @@ export function createPaymentInstructionPublisher(options: {
       const dashboard = await options
         .financeServiceForHousehold(input.householdId)
         .generateDashboard(input.period)
+      if (dashboard?.purchaseReview?.kind === input.kind)
+        return { status: 'skipped_review_pending' }
       if (!dashboard) {
         return { status: 'skipped_no_plan' }
       }
@@ -100,15 +103,6 @@ export function createPaymentInstructionPublisher(options: {
               period: input.period,
               rentDueDate: dashboard.rentBillingState.dueDate
             })
-      const claim = await options.processedBotMessageRepository?.claimMessage({
-        householdId: input.householdId,
-        source: 'payment-instruction',
-        sourceMessageKey: key
-      })
-      if (claim && !claim.claimed) {
-        return { status: 'skipped_duplicate' }
-      }
-
       try {
         const content = buildPaymentInstructionContent({
           locale: chat.defaultLocale,
@@ -121,36 +115,55 @@ export function createPaymentInstructionPublisher(options: {
           ...(options.miniAppUrl ? { miniAppUrl: options.miniAppUrl } : {})
         })
 
-        const sent = await options.sendTopicMessage({
-          householdId: input.householdId,
-          chatId: chat.telegramChatId,
-          threadId,
-          text: content.text,
-          parseMode: content.parseMode,
-          ...(content.replyMarkup ? { replyMarkup: content.replyMarkup } : {})
-        })
-        if (sent?.telegramMessageId && options.livePaymentCardService) {
-          await options.livePaymentCardService.register({
+        const send = () =>
+          options.sendTopicMessage({
             householdId: input.householdId,
-            kind: input.kind,
-            period: input.period,
-            surface: 'instruction',
-            locale: chat.defaultLocale,
-            telegramChatId: chat.telegramChatId,
-            telegramThreadId: threadId,
-            telegramMessageId: sent.telegramMessageId
+            chatId: chat.telegramChatId,
+            threadId,
+            text: content.text,
+            parseMode: content.parseMode,
+            ...(content.replyMarkup ? { replyMarkup: content.replyMarkup } : {})
           })
+        const delivery = options.processedBotMessageRepository
+          ? await options.processedBotMessageRepository.deliverOnce(
+              {
+                householdId: input.householdId,
+                source: 'payment-instruction',
+                sourceMessageKey: key
+              },
+              send
+            )
+          : { sent: true, result: await send() }
+        if (!delivery.sent) return { status: 'skipped_duplicate' }
+        const sent = delivery.result
+        if (sent?.telegramMessageId && options.livePaymentCardService) {
+          await options.livePaymentCardService
+            .register({
+              householdId: input.householdId,
+              kind: input.kind,
+              period: input.period,
+              surface: 'instruction',
+              locale: chat.defaultLocale,
+              telegramChatId: chat.telegramChatId,
+              telegramThreadId: threadId,
+              telegramMessageId: sent.telegramMessageId
+            })
+            .catch((error: unknown) => {
+              // Telegram already received it. Keep the dedupe claim even if
+              // registering the live card failed.
+              options.logger?.warn(
+                {
+                  event: 'payment_instruction.register_failed',
+                  householdId: input.householdId,
+                  error
+                },
+                'Could not register the sent payment card'
+              )
+            })
         }
 
         return { status: 'sent' }
       } catch (error) {
-        if (claim?.claimed) {
-          await options.processedBotMessageRepository?.releaseMessage({
-            householdId: input.householdId,
-            source: 'payment-instruction',
-            sourceMessageKey: key
-          })
-        }
         options.logger?.warn(
           {
             event: 'payment_instruction.send_failed',
