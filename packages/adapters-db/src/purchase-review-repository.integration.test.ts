@@ -1,3 +1,4 @@
+import { createPurchaseReviewService } from '@household/application'
 import { expect, test } from 'bun:test'
 import { and, eq, sql } from 'drizzle-orm'
 
@@ -971,5 +972,201 @@ integration(
       })
     ).rejects.toMatchObject({ reason: 'state_changed' })
     expect(await finance.getChipIn(purchaseId)).toEqual(answer)
+  })
+)
+
+integration(
+  'review approvals require every item, survive the local close day and reopen on a new purchase',
+  withHousehold(async ({ client, householdId, reviews, seeded: { stas, dima, purchaseId } }) => {
+    const billingPeriod = '2026-05'
+    let at = instantFromIso('2026-04-30T19:59:59Z')
+    const service = createPurchaseReviewService(reviews, () => at)
+    const viewer = { billingPeriod, memberId: dima }
+    expect(await service.list(viewer)).toEqual({ status: 'disabled' })
+    await client.db.insert(schema.householdBillingSettings).values({
+      householdId,
+      purchaseReviewEnabled: true,
+      utilitiesReminderDay: 1,
+      timezone: 'Asia/Tbilisi'
+    })
+    const first = await service.list(viewer)
+    if (first.status !== 'pending') throw new Error(first.status)
+    expect(first.items[0]).toMatchObject({
+      description: 'Sponges',
+      state: 'to_review',
+      shareMinor: 1500n
+    })
+    expect(first.balanceMinor).toBe(1500n)
+    const approval = {
+      ...viewer,
+      currency: 'GEL',
+      fingerprint: first.fingerprint,
+      totalShareMinor: 1500n
+    }
+    expect(await service.signOff(approval)).toEqual({ status: 'incomplete' })
+    await service.object(check(purchaseId, dima), '  wrong share  ')
+    const disputed = await service.list(viewer)
+    if (disputed.status !== 'pending') throw new Error(disputed.status)
+    expect(disputed.items[0]?.objections).toEqual([{ memberId: dima, note: 'wrong share' }])
+    expect(disputed.gate.disputes).toEqual([{ memberId: dima, purchaseId }])
+    expect(await service.signOff(approval)).toEqual({ status: 'incomplete' })
+    await service.confirm(check(purchaseId, dima))
+    expect(await service.signOff({ ...approval, totalShareMinor: 1499n })).toEqual({
+      status: 'stale'
+    })
+    expect((await service.signOff(approval)).status).toBe('saved')
+    await service.confirm(check(purchaseId, stas))
+    expect((await service.signOff({ ...approval, memberId: stas })).status).toBe('saved')
+    expect(await service.list({ ...viewer, memberId: stas })).toMatchObject({
+      balanceMinor: -1500n,
+      gate: { ready: false }
+    })
+    at = instantFromIso('2026-04-30T20:00:00Z')
+    expect(await service.list(viewer)).toMatchObject({ gate: { ready: true } })
+    await insertPurchase(client, householdId, crypto.randomUUID(), stas, 100n)
+    expect(await service.signOff(approval)).toEqual({ status: 'stale' })
+    const updated = await service.list(viewer)
+    if (updated.status !== 'pending') throw new Error(updated.status)
+    expect(updated.gate.ready).toBe(false)
+    expect(updated.gate.pending.get(dima)).toEqual({ toReview: 1, signOffOwed: true })
+    expect(updated.signedOffIds.size).toBe(0)
+  })
+)
+
+integration(
+  'foreign purchase checks use original shares and the bill uses its own fixed rate',
+  withHousehold(
+    async ({ client, householdId, finance, reviews, seeded: { stas, dima, purchaseId } }) => {
+      const billingPeriod = '2026-05'
+      await client.db
+        .insert(schema.householdBillingSettings)
+        .values({ householdId, purchaseReviewEnabled: true, settlementCurrency: 'GEL' })
+      await client.db
+        .update(schema.purchaseMessages)
+        .set({ parsedCurrency: 'USD', parsedAmountMinor: 1001n })
+        .where(eq(schema.purchaseMessages.id, purchaseId))
+      await client.db.transaction((tx) =>
+        resplit(tx, purchaseId, [
+          [stas, 501n],
+          [dima, 500n]
+        ])
+      )
+      const service = createPurchaseReviewService(reviews)
+      const viewer = { billingPeriod, memberId: dima }
+      const confirmation = await service.confirm(
+        check(purchaseId, dima, { expectedShareMinor: 500n })
+      )
+      expect(confirmation.status).toBe('saved')
+      const before = await service.list(viewer)
+      if (before.status !== 'pending') throw new Error(before.status)
+      expect(before.totalShareMinor).toBeNull()
+      const approval = {
+        ...viewer,
+        fingerprint: before.fingerprint,
+        totalShareMinor: 1350n,
+        currency: 'GEL'
+      }
+      expect(await service.signOff(approval)).toEqual({ status: 'rate_pending' })
+      const [cycle] = await client.db
+        .insert(schema.billingCycles)
+        .values({ householdId, period: billingPeriod, currency: 'GEL' })
+        .returning()
+      await finance.saveCycleExchangeRate({
+        cycleId: cycle!.id,
+        sourceCurrency: 'USD',
+        targetCurrency: 'GEL',
+        rateMicros: 2700000n,
+        effectiveDate: '2026-05-01',
+        source: 'nbg'
+      })
+      const after = await service.list(viewer)
+      if (after.status !== 'pending') throw new Error(after.status)
+      expect(after.items[0]).toMatchObject({
+        state: 'confirmed',
+        shareMinor: 500n,
+        billShareMinor: 1350n
+      })
+      expect(after.totalShareMinor).toBe(1350n)
+      expect((await service.signOff(approval)).status).toBe('saved')
+      await client.db
+        .update(schema.householdBillingSettings)
+        .set({ paymentBalanceAdjustmentPolicy: 'separate' })
+        .where(eq(schema.householdBillingSettings.householdId, householdId))
+      expect(await service.list(viewer)).toEqual({ status: 'disabled' })
+    }
+  )
+)
+
+integration(
+  'the first check freezes an implicit split and an away member cannot approve it',
+  withHousehold(async ({ client, householdId, reviews, seeded: { stas, dima } }) => {
+    const billingPeriod = '2026-05'
+    await client.db
+      .insert(schema.householdBillingSettings)
+      .values({ householdId, purchaseReviewEnabled: true })
+    const purchaseId = crypto.randomUUID()
+    await insertPurchase(client, householdId, purchaseId, stas, 3000n)
+    const service = createPurchaseReviewService(reviews)
+    expect((await service.confirm(check(purchaseId, dima))).status).toBe('saved')
+    await client.db
+      .update(schema.members)
+      .set({ lifecycleStatus: 'away' })
+      .where(eq(schema.members.id, dima))
+    expect((await service.confirm(check(purchaseId, dima))).status).toBe('not_found')
+    const remaining = await service.list({ billingPeriod, memberId: stas })
+    if (remaining.status !== 'pending') throw new Error(remaining.status)
+    expect(remaining.reviewerIds).toEqual([stas])
+    expect(remaining.items.find((i) => i.purchaseId === purchaseId)?.shareMinor).toBe(1500n)
+  })
+)
+
+integration(
+  'a final approval waits for an in-flight split change and rejects the old total',
+  withHousehold(async ({ client, householdId, reviews, seeded: { stas, dima, purchaseId } }) => {
+    await client.db
+      .insert(schema.householdBillingSettings)
+      .values({ householdId, purchaseReviewEnabled: true })
+    const service = createPurchaseReviewService(reviews)
+    const viewer = { billingPeriod: '2026-05', memberId: dima }
+    await service.confirm(check(purchaseId, dima))
+    const list = await service.list(viewer)
+    if (list.status !== 'pending') throw new Error(list.status)
+    expect(list.canSignOff).toBe(true)
+
+    const locked = deferred()
+    const commit = deferred()
+    const edit = client.db.transaction(async (tx) => {
+      await tx
+        .select({ id: schema.purchaseMessages.id })
+        .from(schema.purchaseMessages)
+        .where(eq(schema.purchaseMessages.id, purchaseId))
+        .for('no key update')
+      await shareLockPurchaseReviewBills(tx, householdId, [viewer.billingPeriod])
+      await resplit(tx, purchaseId, [
+        [stas, 1000n],
+        [dima, 2000n]
+      ])
+      locked.resolve()
+      await commit.promise
+    })
+    await Promise.race([locked.promise, edit])
+    const approval = service.signOff({
+      ...viewer,
+      fingerprint: list.fingerprint,
+      currency: list.currency,
+      totalShareMinor: list.totalShareMinor!
+    })
+    try {
+      expect(await stillWaiting(approval)).toBe('waiting')
+    } finally {
+      commit.resolve()
+      await edit
+    }
+    expect(await approval).toEqual({ status: 'stale' })
+    expect(await reviews.getSignOff(viewer)).toBeNull()
+    const changed = await service.list(viewer)
+    if (changed.status !== 'pending') throw new Error(changed.status)
+    expect(changed.items[0]).toMatchObject({ state: 'share_rose', shareMinor: 2000n })
+    expect(changed.canSignOff).toBe(false)
   })
 )

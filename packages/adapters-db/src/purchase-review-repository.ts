@@ -138,6 +138,22 @@ async function memberInHousehold(tx: Tx, householdId: string, memberId: string) 
   return row !== undefined
 }
 
+async function reviewSettings(tx: Tx, householdId: string) {
+  const [settings] = await tx
+    .select()
+    .from(schema.householdBillingSettings)
+    .where(eq(schema.householdBillingSettings.householdId, householdId))
+    .for('share')
+  return {
+    enabled:
+      settings?.purchaseReviewEnabled === true &&
+      settings.paymentBalanceAdjustmentPolicy !== 'separate',
+    currency: settings?.settlementCurrency ?? 'GEL',
+    timezone: settings?.timezone ?? 'Asia/Tbilisi',
+    closeDay: settings?.utilitiesReminderDay ?? 1
+  }
+}
+
 type ParticipantRow = { memberId: string; included: number; shareAmountMinor: bigint | null }
 
 async function activeMemberIds(tx: Tx, householdId: string) {
@@ -242,7 +258,7 @@ export async function writePurchaseReview(
         eq(purchases.processingStatus, 'confirmed')
       )
     )
-    .for(options.purchaseLock === 'update' ? 'no key update' : 'share')
+    .for(options.purchaseLock === 'update' || input.memberDecision ? 'no key update' : 'share')
   if (!purchase || purchase.amountMinor === null || purchase.currency === null) {
     return { status: 'not_found' }
   }
@@ -252,10 +268,17 @@ export async function writePurchaseReview(
   // household has no settings to place it by.
   const billingPeriod =
     (await purchaseEffectiveBillingPeriod(tx, householdId, purchase)) ?? input.billingPeriod
+  const participants = await participantRows(tx, [purchase.id])
+  const active = await activeMemberIds(tx, householdId)
+  if (
+    input.memberDecision &&
+    (!active.includes(input.memberId) || !(await reviewSettings(tx, householdId)).enabled)
+  )
+    return { status: 'not_found' }
   const shares = purchaseSharesNow(
     { amountMinor: purchase.amountMinor, currency: purchase.currency },
-    await participantRows(tx, [purchase.id]),
-    await activeMemberIds(tx, householdId)
+    participants,
+    active
   )
   if (!shares) return { status: 'invalid' }
   const shareMinor = shares.get(input.memberId) ?? 0n
@@ -274,6 +297,17 @@ export async function writePurchaseReview(
   })
   if (refusal) return refusal
 
+  // An implicit equal split must survive later changes in household membership.
+  // The member decision took NO KEY UPDATE before reading the participant rows.
+  if (input.memberDecision && participants.length === 0) {
+    await tx.insert(schema.purchaseMessageParticipants).values(
+      active.map((memberId) => ({
+        purchaseMessageId: purchase.id,
+        memberId,
+        included: 1
+      }))
+    )
+  }
   const values = {
     coreVersion: purchase.coreVersion,
     seenShareMinor: shareMinor,
@@ -332,6 +366,8 @@ export function createPurchaseReviewRepository(
     const rows = await tx
       .select({
         id: purchases.id,
+        description: purchases.parsedItemDescription,
+        occurredAt: purchases.messageSentAt,
         coreVersion: purchases.coreVersion,
         payerMemberId: purchases.payerMemberId,
         amountMinor: purchases.parsedAmountMinor,
@@ -372,6 +408,8 @@ export function createPurchaseReviewRepository(
       return [
         {
           purchaseId: row.id,
+          description: row.description,
+          occurredAt: instantFromDatabaseValue(row.occurredAt ?? row.recordedAt)!,
           coreVersion: row.coreVersion,
           payerMemberId: row.payerMemberId,
           amountMinor: row.amountMinor,
@@ -398,6 +436,36 @@ export function createPurchaseReviewRepository(
       .from(signOffs)
       .where(and(eq(signOffs.householdId, householdId), eq(signOffs.billingPeriod, billingPeriod)))
     return rows.map(signOffOf)
+  }
+
+  async function saveSignOff(
+    tx: Tx,
+    input: Parameters<PurchaseReviewRepository['saveSignOff']>[0]
+  ): ReturnType<PurchaseReviewRepository['saveSignOff']> {
+    if (!(await memberInHousehold(tx, householdId, input.memberId))) {
+      return { status: 'not_found' as const }
+    }
+    const refusal = await openReviewBill(tx, householdId, input.billingPeriod)
+    if (refusal) return refusal
+    const values = {
+      fingerprint: input.fingerprint,
+      totalShareMinor: input.totalShareMinor,
+      signedAt: sql`now()`
+    }
+    const [row] = await tx
+      .insert(signOffs)
+      .values({
+        householdId,
+        billingPeriod: input.billingPeriod,
+        memberId: input.memberId,
+        ...values
+      })
+      .onConflictDoUpdate({
+        target: [signOffs.householdId, signOffs.billingPeriod, signOffs.memberId],
+        set: values
+      })
+      .returning()
+    return { status: 'saved' as const, signOff: signOffOf(row!) }
   }
 
   return {
@@ -455,32 +523,7 @@ export function createPurchaseReviewRepository(
     },
 
     saveSignOff(input) {
-      return db.transaction(async (tx) => {
-        if (!(await memberInHousehold(tx, householdId, input.memberId))) {
-          return { status: 'not_found' as const }
-        }
-        const refusal = await openReviewBill(tx, householdId, input.billingPeriod)
-        if (refusal) return refusal
-        const values = {
-          fingerprint: input.fingerprint,
-          totalShareMinor: input.totalShareMinor,
-          signedAt: sql`now()`
-        }
-        const [row] = await tx
-          .insert(signOffs)
-          .values({
-            householdId,
-            billingPeriod: input.billingPeriod,
-            memberId: input.memberId,
-            ...values
-          })
-          .onConflictDoUpdate({
-            target: [signOffs.householdId, signOffs.billingPeriod, signOffs.memberId],
-            set: values
-          })
-          .returning()
-        return { status: 'saved' as const, signOff: signOffOf(row!) }
-      })
+      return db.transaction((tx) => saveSignOff(tx, input))
     },
 
     deleteSignOff(input) {
@@ -514,6 +557,39 @@ export function createPurchaseReviewRepository(
         const bill = billOf(await lockReviewBill(tx, householdId, billingPeriod, 'update'))
         const scope: PurchaseReviewBillScope = {
           bill,
+          async context() {
+            const settings = await reviewSettings(tx, householdId)
+            const [cycle] = await tx
+              .select()
+              .from(schema.billingCycles)
+              .where(
+                and(
+                  eq(schema.billingCycles.householdId, householdId),
+                  eq(schema.billingCycles.period, billingPeriod)
+                )
+              )
+              .for('share')
+            const currency = cycle?.currency ?? settings.currency
+            const rates = cycle
+              ? await tx
+                  .select()
+                  .from(schema.billingCycleExchangeRates)
+                  .where(
+                    and(
+                      eq(schema.billingCycleExchangeRates.cycleId, cycle.id),
+                      eq(schema.billingCycleExchangeRates.targetCurrency, currency)
+                    )
+                  )
+              : []
+            return {
+              ...settings,
+              currency,
+              closed: Boolean(cycle?.closedAt),
+              reviewerIds: await activeMemberIds(tx, householdId),
+              rates: new Map(rates.map((row) => [row.sourceCurrency, row.rateMicros]))
+            }
+          },
+          saveSignOff: (input) => saveSignOff(tx, { ...input, billingPeriod }),
           listPurchases: () => listBillPurchases(tx, billingPeriod),
           listReviews: (purchaseIds) => listReviews(tx, purchaseIds),
           listSignOffs: () => listSignOffs(tx, billingPeriod),

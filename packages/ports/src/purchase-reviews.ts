@@ -67,6 +67,8 @@ export type SavePurchaseReviewResult =
   | PurchaseReviewBillRefusal
 
 export interface SavePurchaseReviewInput {
+  /** Member-facing checks require an active reviewer and the household feature. */
+  memberDecision?: boolean
   purchaseId: string
   memberId: string
   /** The bill the member reviewed the purchase in. */
@@ -89,6 +91,8 @@ export type SavePurchaseReviewSignOffResult =
 
 /** A confirmed purchase of a bill, as read inside `withBillReview`. */
 export interface PurchaseReviewBillItem {
+  description: string | null
+  occurredAt: Instant
   purchaseId: string
   coreVersion: number
   payerMemberId: string | null
@@ -118,6 +122,20 @@ export interface PurchaseReviewBillItem {
  */
 export interface PurchaseReviewBillScope {
   bill: PurchaseReviewBillRow
+  context(): Promise<{
+    enabled: boolean
+    reviewerIds: readonly string[]
+    currency: string
+    rates: ReadonlyMap<string, bigint>
+    closed: boolean
+    timezone: string
+    closeDay: number
+  }>
+  saveSignOff(input: {
+    memberId: string
+    fingerprint: string
+    totalShareMinor: bigint
+  }): Promise<SavePurchaseReviewSignOffResult>
   /** The bill's confirmed purchases, by their effective bill (override, stored, assigned). */
   listPurchases(): Promise<readonly PurchaseReviewBillItem[]>
   listReviews(purchaseIds: readonly string[]): Promise<readonly PurchaseReviewRow[]>
