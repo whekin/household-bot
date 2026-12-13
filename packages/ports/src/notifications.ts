@@ -84,3 +84,13 @@ export interface AdHocNotificationRepository {
   claimNotificationDelivery(notificationId: string): Promise<ClaimAdHocNotificationDeliveryResult>
   releaseNotificationDelivery(notificationId: string): Promise<void>
 }
+
+/** One durable receipt per recipient of a one-off direct reminder. */
+export interface ReminderDeliveryRepository {
+  listDeliveredRecipients(householdId: string, notificationId: string): Promise<readonly string[]>
+  markRecipientDelivered(
+    householdId: string,
+    notificationId: string,
+    memberId: string
+  ): Promise<void>
+}

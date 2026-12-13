@@ -63,3 +63,33 @@ integration(
     }
   }
 )
+
+integration(
+  'DM receipts survive a repository restart and remain scoped to one household and reminder',
+  async () => {
+    const client = createDbClient(databaseUrl!)
+    const householdId = crypto.randomUUID()
+    const other = crypto.randomUUID()
+    const memberId = crypto.randomUUID()
+    const id = crypto.randomUUID()
+    const first = createDbAdHocNotificationRepository(databaseUrl!)
+    try {
+      await client.db.insert(schema.households).values({ id: householdId, name: 'DM receipts' })
+      await Promise.all(
+        [1, 2].map(() => first.repository.markRecipientDelivered(householdId, id, memberId))
+      )
+      await first.close()
+      const second = createDbAdHocNotificationRepository(databaseUrl!)
+      try {
+        expect(await second.repository.listDeliveredRecipients(householdId, id)).toEqual([memberId])
+        expect(await second.repository.listDeliveredRecipients(other, id)).toEqual([])
+        expect(await second.repository.listDeliveredRecipients(householdId, other)).toEqual([])
+      } finally {
+        await second.close()
+      }
+    } finally {
+      await client.db.delete(schema.households).where(eq(schema.households.id, householdId))
+      await Promise.all([first.close(), client.close()])
+    }
+  }
+)

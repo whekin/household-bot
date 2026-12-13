@@ -1,4 +1,5 @@
 import { InputFile, type Bot } from 'grammy'
+import { escapeHtml } from '../html'
 
 export interface TelegramTopicMessageInput {
   chatId: string
@@ -81,7 +82,9 @@ export function createTelegramTransport(bot: Bot): TelegramTransport {
     },
 
     async sendDirectMessage(input) {
-      await bot.api.sendMessage(input.telegramUserId, input.text)
+      await bot.api.sendMessage(input.telegramUserId, escapeHtml(input.text), {
+        parse_mode: 'HTML'
+      })
     }
   }
 }

@@ -60,6 +60,15 @@ function notification(input: Partial<AdHocNotificationRecord> = {}): AdHocNotifi
   }
 }
 
+const noDirectDeliveries = {
+  listDeliveredRecipients: async () => {
+    throw new Error('unexpected direct delivery')
+  },
+  markRecipientDelivered: async () => {
+    throw new Error('unexpected direct delivery')
+  }
+}
+
 describe('createScheduledDispatchHandler', () => {
   test('delivers ad hoc topic notifications exactly once and marks them sent', async () => {
     const dispatch = scheduledDispatch({
@@ -90,6 +99,7 @@ describe('createScheduledDispatchHandler', () => {
     const handler = createScheduledDispatchHandler({
       scheduledDispatchService: service,
       adHocNotificationRepository: {
+        ...noDirectDeliveries,
         async getNotificationById() {
           return notification({
             id: 'notif-1',
@@ -174,6 +184,7 @@ describe('createScheduledDispatchHandler', () => {
     const handler = createScheduledDispatchHandler({
       scheduledDispatchService: service,
       adHocNotificationRepository: {
+        ...noDirectDeliveries,
         async getNotificationById() {
           return notification({
             id: 'notif-1',
@@ -254,6 +265,7 @@ describe('createScheduledDispatchHandler', () => {
     const handler = createScheduledDispatchHandler({
       scheduledDispatchService: service,
       adHocNotificationRepository: {
+        ...noDirectDeliveries,
         async getNotificationById() {
           return notification({
             id: 'notif-1',
@@ -326,6 +338,7 @@ describe('createScheduledDispatchHandler', () => {
     const handler = createScheduledDispatchHandler({
       scheduledDispatchService: service,
       adHocNotificationRepository: {
+        ...noDirectDeliveries,
         async getNotificationById() {
           return notification({
             id: 'notif-1',
@@ -401,6 +414,7 @@ describe('createScheduledDispatchHandler', () => {
     const handler = createScheduledDispatchHandler({
       scheduledDispatchService: service,
       adHocNotificationRepository: {
+        ...noDirectDeliveries,
         async getNotificationById() {
           throw new Error('not used')
         },
@@ -512,6 +526,7 @@ describe('createScheduledDispatchHandler', () => {
       const handler = createScheduledDispatchHandler({
         scheduledDispatchService: service,
         adHocNotificationRepository: {
+          ...noDirectDeliveries,
           async getNotificationById() {
             throw new Error('not used')
           },
@@ -630,6 +645,7 @@ describe('createScheduledDispatchHandler', () => {
       const handler = createScheduledDispatchHandler({
         scheduledDispatchService: service,
         adHocNotificationRepository: {
+          ...noDirectDeliveries,
           async getNotificationById() {
             throw new Error('not used')
           },
@@ -740,4 +756,92 @@ describe('createScheduledDispatchHandler', () => {
       expect(h.markedDispatches).toEqual(['dispatch-utilities'])
     })
   })
+})
+
+test('after a failed DM, a new worker retries only missing active recipients', async () => {
+  const dispatch = scheduledDispatch({
+    id: 'dispatch-1',
+    householdId: 'household-1',
+    kind: 'ad_hoc_notification',
+    adHocNotificationId: 'notif-1'
+  })
+  const sent: string[] = []
+  const delivered = new Set<string>()
+  let done = false
+  let released = 0
+  const messages: string[] = []
+  const run = async () => {
+    const handler = createScheduledDispatchHandler({
+      scheduledDispatchService: {
+        getDispatchById: async () => dispatch,
+        claimDispatch: async () => true,
+        releaseDispatch: async () => {
+          released++
+        },
+        markDispatchSent: async () => {
+          done = true
+          return dispatch
+        }
+      } as unknown as ScheduledDispatchService,
+      adHocNotificationRepository: {
+        getNotificationById: async () =>
+          notification({
+            deliveryMode: 'dm_selected',
+            dmRecipientMemberIds: ['a', 'b', 'b', 'c', 'former'],
+            scheduledFor: dispatch.dueAt
+          }),
+        markNotificationSent: async () => null,
+        listDeliveredRecipients: async () => [...delivered],
+        markRecipientDelivered: async (_householdId, _notificationId, memberId) => {
+          delivered.add(memberId)
+        }
+      },
+      householdConfigurationRepository: {
+        getHouseholdChatByHouseholdId: async () => null,
+        getHouseholdTopicBinding: async () => null,
+        getHouseholdBillingSettings: async () => {
+          throw new Error('unused')
+        },
+        listHouseholdMembers: async () =>
+          ['a', 'b', 'c', 'former'].map((id) => ({
+            id,
+            householdId: dispatch.householdId,
+            displayName: id,
+            telegramUserId: id,
+            status: id === 'former' ? ('left' as const) : ('active' as const),
+            preferredLocale: id === 'a' ? ('ru' as const) : null,
+            householdDefaultLocale: 'en' as const,
+            rentShareWeight: 1,
+            isAdmin: false
+          }))
+      },
+      sendTopicMessage: async () => {
+        throw new Error('unexpected topic delivery')
+      },
+      sendDirectMessage: async ({ telegramUserId, text }) => {
+        messages.push(text)
+        sent.push(telegramUserId)
+        if (telegramUserId === 'b' && sent.filter((id) => id === 'b').length === 1)
+          throw new Error('private details from Telegram')
+      }
+    })
+    return handler.handle(
+      new Request('http://localhost/jobs/dispatch/dispatch-1', { method: 'POST' }),
+      dispatch.id
+    )
+  }
+  const failed = await run()
+  expect(failed.status).toBe(500)
+  expect(await failed.text()).not.toContain('private details')
+  expect(released).toBe(1)
+  expect(messages).toEqual([
+    '⏰ Напоминание: Reminder text',
+    '⏰ Reminder: Reminder text',
+    '⏰ Reminder: Reminder text'
+  ])
+  expect(sent).toEqual(['a', 'b', 'c'])
+  expect(done).toBe(false)
+  expect((await run()).status).toBe(200)
+  expect(sent).toEqual(['a', 'b', 'c', 'b'])
+  expect(done).toBe(true)
 })

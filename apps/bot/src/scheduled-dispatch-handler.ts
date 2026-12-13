@@ -4,12 +4,12 @@ import type { Logger } from '@household/observability'
 import type {
   AdHocNotificationRepository,
   HouseholdConfigurationRepository,
-  HouseholdMemberRecord,
+  ReminderDeliveryRepository,
   ReminderType
 } from '@household/ports'
 import type { InlineKeyboardMarkup } from 'grammy/types'
 
-import { buildTopicNotificationText } from './ad-hoc-notifications'
+import { buildDirectNotificationText, buildTopicNotificationText } from './ad-hoc-notifications'
 import { buildBillPhotoContent, type BillPhotoContent } from './bill-photo'
 import type { LivePaymentCardService } from './live-payment-cards'
 import { topicThreadFor } from './household-topics'
@@ -64,7 +64,8 @@ export function createScheduledDispatchHandler(options: {
   adHocNotificationRepository: Pick<
     AdHocNotificationRepository,
     'getNotificationById' | 'markNotificationSent'
-  >
+  > &
+    ReminderDeliveryRepository
   householdConfigurationRepository: Pick<
     HouseholdConfigurationRepository,
     | 'getHouseholdChatByHouseholdId'
@@ -194,16 +195,43 @@ export function createScheduledDispatchHandler(options: {
         const members = await options.householdConfigurationRepository.listHouseholdMembers(
           notification.householdId
         )
-        const dmRecipients = notification.dmRecipientMemberIds
-          .map((memberId) => members.find((member) => member.id === memberId))
-          .filter((member): member is HouseholdMemberRecord => member?.status === 'active')
-
-        for (const recipient of dmRecipients) {
-          await options.sendDirectMessage({
-            telegramUserId: recipient.telegramUserId,
-            text: notification.notificationText
-          })
+        // The dispatch claim serializes workers. A durable receipt survives a
+        // restart or a failed batch without resending DMs Telegram acknowledged.
+        const notifications = options.adHocNotificationRepository
+        const delivered = new Set(
+          await notifications.listDeliveredRecipients(notification.householdId, notification.id)
+        )
+        const selected = new Set(notification.dmRecipientMemberIds)
+        let failed = 0
+        for (const recipient of members) {
+          if (
+            recipient.status !== 'active' ||
+            !selected.has(recipient.id) ||
+            delivered.has(recipient.id)
+          )
+            continue
+          try {
+            await options.sendDirectMessage({
+              telegramUserId: recipient.telegramUserId,
+              text: buildDirectNotificationText({
+                notificationText: notification.notificationText,
+                locale: recipient.preferredLocale ?? recipient.householdDefaultLocale
+              })
+            })
+          } catch {
+            // A blocked bot or a transient failure for one member must not
+            // prevent later members from receiving their reminder.
+            failed++
+            continue
+          }
+          await notifications.markRecipientDelivered(
+            notification.householdId,
+            notification.id,
+            recipient.id
+          )
         }
+        // Release the outer claim for the next tick. Never log private DM bodies.
+        if (failed) throw new Error(`Reminder delivery failed for ${failed} recipient(s)`)
       }
 
       await options.adHocNotificationRepository.markNotificationSent(notification.id, currentNow)

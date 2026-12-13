@@ -23,6 +23,7 @@ export {
   type AdHocNotificationDeliveryMode,
   type AdHocNotificationRecord,
   type AdHocNotificationRepository,
+  type ReminderDeliveryRepository,
   type AdHocNotificationStatus,
   type AdHocNotificationTimePrecision,
   type CancelAdHocNotificationInput,

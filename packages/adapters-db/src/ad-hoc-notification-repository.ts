@@ -5,10 +5,12 @@ import { instantFromDatabaseValue, instantToDate, nowInstant } from '@household/
 import type {
   AdHocNotificationRecord,
   AdHocNotificationRepository,
+  ReminderDeliveryRepository,
   ClaimAdHocNotificationDeliveryResult
 } from '@household/ports'
 
 const DELIVERY_CLAIM_SOURCE = 'ad-hoc-notification'
+const directDeliverySource = (notificationId: string) => `reminder-dm:${notificationId}`
 
 function parseMemberIds(raw: unknown): readonly string[] {
   if (!Array.isArray(raw)) {
@@ -87,12 +89,12 @@ function notificationSelect() {
 }
 
 export function createDbAdHocNotificationRepository(databaseUrl: string): {
-  repository: AdHocNotificationRepository
+  repository: AdHocNotificationRepository & ReminderDeliveryRepository
   close: () => Promise<void>
 } {
   const { db, close: closeDbClient } = createDbClient(databaseUrl)
 
-  const repository: AdHocNotificationRepository = {
+  const repository: AdHocNotificationRepository & ReminderDeliveryRepository = {
     async createNotification(input) {
       const timestamp = instantToDate(nowInstant())
       const rows = await db
@@ -244,6 +246,31 @@ export function createDbAdHocNotificationRepository(databaseUrl: string): {
         .returning(notificationSelect())
 
       return rows[0] ? mapNotification(rows[0]) : null
+    },
+
+    async listDeliveredRecipients(householdId, notificationId) {
+      const receipts = schema.processedBotMessages
+      const rows = await db
+        .select({ memberId: receipts.sourceMessageKey })
+        .from(receipts)
+        .where(
+          and(
+            eq(receipts.householdId, householdId),
+            eq(receipts.source, directDeliverySource(notificationId))
+          )
+        )
+      return rows.map((row) => row.memberId)
+    },
+
+    async markRecipientDelivered(householdId, notificationId, memberId) {
+      await db
+        .insert(schema.processedBotMessages)
+        .values({
+          householdId,
+          source: directDeliverySource(notificationId),
+          sourceMessageKey: memberId
+        })
+        .onConflictDoNothing()
     },
 
     async claimNotificationDelivery(notificationId) {
