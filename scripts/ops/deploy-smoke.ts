@@ -119,7 +119,7 @@ async function run(): Promise<void> {
         ok: true,
         botApiUrl,
         miniAppUrl,
-        checkedWebhook: telegramBotToken !== undefined && expectedWebhookUrl !== undefined
+        checkedWebhook: Boolean(telegramBotToken && expectedWebhookUrl)
       },
       null,
       2
