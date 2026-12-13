@@ -218,6 +218,12 @@ function createFinanceService(): FinanceCommandService & {
 } {
   return {
     addedUtilityBills: [],
+    previewPurchasePosition: async () => {
+      throw new Error('Unexpected purchase review')
+    },
+    changePurchasePosition: async () => {
+      throw new Error('Unexpected purchase review')
+    },
     capturePaymentFundingContext: async () => undefined,
     reconcilePaymentPurchaseAllocations: async () => {},
     repayments: { execute: async () => [] },

@@ -1,3 +1,8 @@
+import {
+  calculatePurchasePosition,
+  type PurchasePositionRequest,
+  type PurchasePositionPreview
+} from './purchase-position'
 import { buildPurchaseShareMap } from './purchase-share-map'
 import {
   billingPeriodLockDate,
@@ -201,6 +206,7 @@ function activePurchaseMemberIds(members: readonly HouseholdMemberRecord[]): Rea
 }
 
 function normalizePurchaseMutationSplit(input: {
+  preserved?: ReadonlyMap<string, bigint>
   amount: Money
   payerMemberId: string
   split: PurchaseMutationSplit | undefined
@@ -236,7 +242,16 @@ function normalizePurchaseMutationSplit(input: {
     }
 
     const included = participant.included !== false
-    if (included && !activeMemberIds.has(participant.memberId)) {
+    if (
+      included &&
+      !activeMemberIds.has(participant.memberId) &&
+      !(
+        input.split?.mode === 'custom_amounts' &&
+        participant.shareAmountMajor !== undefined &&
+        input.preserved?.get(participant.memberId) ===
+          Money.fromMajor(participant.shareAmountMajor, input.amount.currency).amountMinor
+      )
+    ) {
       invalidPurchaseInput(
         `Purchase participant must be an active household member: ${participant.memberId}`
       )
@@ -4742,6 +4757,10 @@ export interface FinanceCommandService {
   reconcilePaymentPurchaseAllocations(paymentId: string): Promise<void>
   repayments: ReturnType<typeof createRepaymentService>
   contributions: ReturnType<typeof createContributionService>
+  previewPurchasePosition(input: PurchasePositionRequest): Promise<PurchasePositionPreview>
+  changePurchasePosition(
+    input: PurchasePositionRequest & { revision: string }
+  ): Promise<PurchasePositionPreview>
   chipIns: ReturnType<typeof createChipInService>
   getMemberByTelegramUserId(telegramUserId: string): Promise<FinanceMemberRecord | null>
   listMembers(): Promise<readonly FinanceMemberRecord[]>
@@ -5744,6 +5763,42 @@ export function createFinanceCommandService(
     }
   }
 
+  async function positionChange(input: PurchasePositionRequest) {
+    const [purchase, members, settings, chipIn] = await Promise.all([
+      repository.getParsedPurchase(input.purchaseId),
+      householdConfigurationRepository.listHouseholdMembers(dependencies.householdId),
+      householdConfigurationRepository.getHouseholdBillingSettings(dependencies.householdId),
+      repository.getChipIn(input.purchaseId)
+    ])
+    if (!settings.purchaseReviewEnabled || settings.paymentBalanceAdjustmentPolicy === 'separate')
+      throw new Error('Purchase review disabled')
+    if (
+      !purchase ||
+      (purchase.billingPeriodOverride ??
+        purchase.billingPeriod ??
+        purchaseBillingPeriod({
+          recordedAt: purchase.recordedAt,
+          timezone: settings.timezone,
+          closeDay: settings.utilitiesReminderDay
+        }).toString()) !== input.billingPeriod
+    )
+      throw new FinanceWriteRefusedError('Purchase changed', 'state_changed')
+    const { preview, preserved, answer, activeIds, split } = calculatePurchasePosition(
+      input,
+      purchase,
+      members,
+      chipIn
+    )
+    const normalized = normalizePurchaseMutationSplit({
+      amount: Money.fromMinor(purchase.amountMinor, purchase.currency),
+      payerMemberId: purchase.payerMemberId,
+      members,
+      preserved,
+      split
+    })
+    return { preview, answer, activeIds, normalized, chipIn, purchase }
+  }
+
   const service: FinanceCommandService = {
     capturePaymentFundingContext,
     reconcilePaymentPurchaseAllocations,
@@ -5806,15 +5861,62 @@ export function createFinanceCommandService(
           await buildFinanceDashboard(dependencies, cycle.period, { forcePlanRefresh: true })
       }
     }),
+    async previewPurchasePosition(input) {
+      return (await positionChange(input)).preview
+    },
+    async changePurchasePosition(input) {
+      const { preview, answer, activeIds, normalized, chipIn, purchase } =
+        await positionChange(input)
+      if (input.revision !== preview.revision)
+        throw new FinanceWriteRefusedError('Split changed', 'state_changed')
+      const openPeriod = (await getDefaultOpenCycle(dependencies))?.period
+      if (chipIn && !openPeriod) throw new FinanceWriteRefusedError('No open bill', 'state_changed')
+      await prepareOpenPaymentContexts()
+      const updated = await repository.updateParsedPurchase({
+        purchaseId: purchase.id,
+        amountMinor: purchase.amountMinor,
+        currency: purchase.currency,
+        description: purchase.description,
+        ...normalized,
+        reviewChange: {
+          memberId: input.memberId,
+          billingPeriod: input.billingPeriod,
+          previous: purchase,
+          activeIds,
+          shareMinor: preview.shareMinor
+        },
+        ...(answer && chipIn && openPeriod
+          ? {
+              chipInWrite: {
+                previous: chipIn,
+                coreVersion: purchase.coreVersion,
+                activeMemberIds: activeIds,
+                openPeriod,
+                change: { action: 'choose' as const, memberId: input.memberId, choice: answer }
+              }
+            }
+          : {})
+      })
+      if (!updated) throw new FinanceWriteRefusedError('Purchase changed', 'state_changed')
+      await reconcilePurchaseEdit(purchase, updated)
+      return preview
+    },
     chipIns: createChipInService({
       repository: rawDependencies.repository,
       async context() {
         operationCache.reset()
-        const [members, cycle] = await Promise.all([
+        const [members, cycle, settings] = await Promise.all([
           householdConfigurationRepository.listHouseholdMembers(dependencies.householdId),
-          getDefaultOpenCycle(dependencies)
+          getDefaultOpenCycle(dependencies),
+          householdConfigurationRepository.getHouseholdBillingSettings(dependencies.householdId)
         ])
-        return { members, openPeriod: cycle?.period ?? null }
+        return {
+          members,
+          openPeriod: cycle?.period ?? null,
+          preserveInactive:
+            settings.purchaseReviewEnabled === true &&
+            settings.paymentBalanceAdjustmentPolicy !== 'separate'
+        }
       },
       billClosed: async (period) =>
         Boolean((await rawDependencies.repository.getCycleByPeriod(period))?.closedAt),
@@ -5828,9 +5930,16 @@ export function createFinanceCommandService(
           amount,
           payerMemberId: purchase.payerMemberId,
           members,
+          preserved: new Map(
+            (purchase.participants ?? [])
+              .filter((row) => row.included !== false)
+              .map((row) => [row.memberId, row.shareAmountMinor ?? 0n])
+          ),
           split: {
             mode: shares ? 'custom_amounts' : 'equal',
-            participants: chipInWrite.activeMemberIds.map((memberId) => {
+            participants: [
+              ...new Set([...chipInWrite.activeMemberIds, ...(shares?.keys() ?? [])])
+            ].map((memberId) => {
               if (!shares) return { memberId, included: true }
               const minor = shares.get(memberId) ?? 0n
               return minor > 0n

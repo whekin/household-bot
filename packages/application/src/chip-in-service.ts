@@ -84,6 +84,52 @@ export const DEFAULT_CHIP_IN_ASK: ChipInAsk = { kind: 'fraction', denominator: 3
 
 type Member = { id: string; status: string }
 
+function activeIds(members: readonly Member[]) {
+  return new Set(members.filter((member) => member.status === 'active').map((m) => m.id))
+}
+
+/**
+ * Answers that count: from people living here now, never the payer's own. Amounts of
+ * their own are taken in the order given and never past the price: someone moving
+ * back in, or a lowered price, trims the latest ones instead of breaking the split.
+ */
+export function countedChoices(
+  purchase: FinanceParsedPurchaseRecord,
+  members: readonly Member[],
+  choices: readonly { memberId: string; choice: ChipInChoice }[],
+  preserveInactive = false
+): Map<string, ChipInChoice> {
+  const active = activeIds(members)
+  let leftMinor = purchase.amountMinor
+  const counted = new Map<string, ChipInChoice>()
+  // While reviewing, changing membership cannot undo a recorded commitment.
+  if (preserveInactive)
+    for (const row of purchase.participants ?? []) {
+      if (
+        row.included === false ||
+        active.has(row.memberId) ||
+        row.memberId === purchase.payerMemberId
+      )
+        continue
+      const amountMinor = row.shareAmountMinor ?? 0n
+      if (amountMinor <= 0n) continue
+      counted.set(row.memberId, { kind: 'amount', amountMinor })
+      leftMinor -= amountMinor
+    }
+  for (const entry of choices) {
+    if (entry.memberId === purchase.payerMemberId || !active.has(entry.memberId)) continue
+    if (entry.choice.kind !== 'amount') {
+      counted.set(entry.memberId, entry.choice)
+      continue
+    }
+    const amountMinor = entry.choice.amountMinor < leftMinor ? entry.choice.amountMinor : leftMinor
+    if (amountMinor <= 0n) continue
+    leftMinor -= amountMinor
+    counted.set(entry.memberId, { kind: 'amount', amountMinor })
+  }
+  return counted
+}
+
 /**
  * Chipping in on a purchase the payer bought without asking. The answers are the
  * record; the purchase's split is worked out from them (see `chipInShares`) and saved
@@ -95,6 +141,7 @@ export function createChipInService(input: {
   repository: ChipInRepository
   context: () => Promise<{
     members: readonly Member[]
+    preserveInactive?: boolean
     /** The bill being paid now; a purchase going into an earlier one is settled. */
     openPeriod: string | null
   }>
@@ -123,38 +170,6 @@ export function createChipInService(input: {
     return { purchase, context, billingPeriod, open }
   }
 
-  function activeIds(members: readonly Member[]) {
-    return new Set(members.filter((member) => member.status === 'active').map((m) => m.id))
-  }
-
-  /**
-   * Answers that count: from people living here now, never the payer's own. Amounts of
-   * their own are taken in the order given and never past the price: someone moving
-   * back in, or a lowered price, trims the latest ones instead of breaking the split.
-   */
-  function countedChoices(
-    purchase: FinanceParsedPurchaseRecord,
-    members: readonly Member[],
-    choices: readonly { memberId: string; choice: ChipInChoice }[]
-  ): Map<string, ChipInChoice> {
-    const active = activeIds(members)
-    let leftMinor = purchase.amountMinor
-    const counted = new Map<string, ChipInChoice>()
-    for (const entry of choices) {
-      if (entry.memberId === purchase.payerMemberId || !active.has(entry.memberId)) continue
-      if (entry.choice.kind !== 'amount') {
-        counted.set(entry.memberId, entry.choice)
-        continue
-      }
-      const amountMinor =
-        entry.choice.amountMinor < leftMinor ? entry.choice.amountMinor : leftMinor
-      if (amountMinor <= 0n) continue
-      leftMinor -= amountMinor
-      counted.set(entry.memberId, { kind: 'amount', amountMinor })
-    }
-    return counted
-  }
-
   function sharesOf(
     purchase: FinanceParsedPurchaseRecord,
     ask: ChipInAsk,
@@ -179,10 +194,15 @@ export function createChipInService(input: {
     const chipIn = await input.repository.getChipIn(purchaseId)
     if (!chipIn) return null
     const { purchase, context, billingPeriod, open } = await load(purchaseId)
-    const counted = countedChoices(purchase, context.members, chipIn.choices)
+    const counted = countedChoices(
+      purchase,
+      context.members,
+      chipIn.choices,
+      context.preserveInactive
+    )
     const shares = sharesOf(purchase, chipIn.ask, counted)
     const active = activeIds(context.members)
-    const ids = [purchase.payerMemberId, ...active].filter(
+    const ids = [purchase.payerMemberId, ...active, ...counted.keys()].filter(
       (id, index, all) => all.indexOf(id) === index
     )
     const members = ids.map((memberId) => {
@@ -200,7 +220,8 @@ export function createChipInService(input: {
       const others = countedChoices(
         purchase,
         context.members,
-        chipIn.choices.filter((c) => c.memberId !== viewerId)
+        chipIn.choices.filter((c) => c.memberId !== viewerId),
+        context.preserveInactive
       )
       others.set(viewerId, { kind: 'equal' })
       replacement = {
@@ -216,7 +237,7 @@ export function createChipInService(input: {
       new Map([...counted, [probe, { kind: 'equal' }]])
     ).get(probe)!
     const everyone = new Map<string, ChipInChoice>(
-      [...active]
+      ids
         .filter((id) => id !== purchase.payerMemberId)
         .map((id) => {
           const choice = counted.get(id)
@@ -316,7 +337,8 @@ export function createChipInService(input: {
       context.members,
       command.action === 'choose'
         ? previous.choices.filter((entry) => entry.memberId !== actorMemberId)
-        : previous.choices
+        : previous.choices,
+      context.preserveInactive
     )
     if (command.action === 'ask') {
       const ask = validAsk(command.ask, purchase.amountMinor)

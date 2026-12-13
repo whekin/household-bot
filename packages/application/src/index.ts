@@ -131,3 +131,4 @@ export {
 export { billingPeriodLockDate } from './cycle-exchange-rate'
 
 export { createPurchaseReviewService } from './purchase-review-service'
+export type { PurchasePositionRequest, PurchasePositionPreview } from './purchase-position'

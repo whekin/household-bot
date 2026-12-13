@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from 'node:util'
+import { writePurchaseReview } from './purchase-review-repository'
 import { bindHouseholdConfiguration } from './household-config-repository'
 import { paymentPricingRevision } from './payment-pricing-revision'
 import { and, desc, eq, gte, inArray, isNotNull, isNull, lt, lte, or, sql } from 'drizzle-orm'
@@ -544,6 +546,7 @@ function bindFinance(
     return tx
       .select({
         coreVersion: schema.purchaseMessages.coreVersion,
+        processingStatus: schema.purchaseMessages.processingStatus,
         description: schema.purchaseMessages.parsedItemDescription,
         id: schema.purchaseMessages.id,
         billingPeriod: schema.purchaseMessages.billingPeriod,
@@ -1252,7 +1255,63 @@ function bindFinance(
     async updateParsedPurchase(input) {
       return await db.transaction(async (tx) => {
         const locked = await lockPurchases(tx, [input.purchaseId], 'no key update')
-        await lockItemBills(tx, locked, [], { ensure: input.ensureReviewBill === true })
+        const change = input.reviewChange
+        const choice = input.chipInWrite?.change
+        const actor =
+          change?.memberId ??
+          (choice?.action === 'choose' && choice.choice !== null ? choice.memberId : null)
+        const bill = locked[0]
+          ? await purchaseEffectiveBillingPeriod(tx, householdId, locked[0])
+          : null
+        let checkMember = false
+        if (actor && bill) {
+          const [settings] = await tx
+            .select({
+              enabled: schema.householdBillingSettings.purchaseReviewEnabled,
+              policy: schema.householdBillingSettings.paymentBalanceAdjustmentPolicy
+            })
+            .from(schema.householdBillingSettings)
+            .where(eq(schema.householdBillingSettings.householdId, householdId))
+            .for('share')
+          checkMember = settings?.enabled === true && settings.policy !== 'separate'
+        }
+        if (change) {
+          const prior = change.previous
+          const current = await bindFinance(tx, householdId).getParsedPurchase(input.purchaseId)
+          const byMember = (row: FinanceParsedPurchaseRecord) =>
+            [...(row.participants ?? [])].sort((a, b) => a.memberId.localeCompare(b.memberId))
+          const active = await tx
+            .select({ id: schema.members.id })
+            .from(schema.members)
+            .where(
+              and(
+                eq(schema.members.householdId, householdId),
+                eq(schema.members.lifecycleStatus, 'active')
+              )
+            )
+            .orderBy(schema.members.id)
+            .for('share')
+          if (
+            !checkMember ||
+            locked[0]?.processingStatus !== 'confirmed' ||
+            !current ||
+            current.coreVersion !== prior.coreVersion ||
+            current.description !== prior.description ||
+            current.splitMode !== prior.splitMode ||
+            bill !== change.billingPeriod ||
+            !isDeepStrictEqual(byMember(current), byMember(prior)) ||
+            !isDeepStrictEqual(
+              active.map((m) => m.id),
+              change.activeIds
+            ) ||
+            (!input.chipInWrite &&
+              (await createChipInRepository(tx, householdId).getChipIn(input.purchaseId)))
+          )
+            throw new FinanceWriteRefusedError('Review split changed', 'state_changed')
+        }
+        await lockItemBills(tx, locked, [], {
+          ensure: input.ensureReviewBill === true || checkMember
+        })
         await markOpenPaymentBalancesPending(tx)
         if (input.chipInWrite) {
           const item = locked[0]
@@ -1344,6 +1403,30 @@ function bindFinance(
               }))
             )
           }
+        }
+
+        if (checkMember && actor && bill) {
+          const result = await writePurchaseReview(
+            tx,
+            householdId,
+            {
+              memberId: actor,
+              purchaseId: input.purchaseId,
+              billingPeriod: bill,
+              expectedCoreVersion: row.coreVersion,
+              expectedShareMinor:
+                change?.shareMinor ??
+                input.participants?.find((p) => p.memberId === actor)?.shareAmountMinor ??
+                0n,
+              status: 'confirmed',
+              note: null,
+              memberDecision: true
+            },
+            { purchaseLock: 'update' }
+          )
+          // A later chip-in on an issued bill is an ordinary correction.
+          if (result.status !== 'saved' && (change || result.status !== 'released'))
+            throw new FinanceWriteRefusedError('Review no longer accepts changes', 'state_changed')
         }
 
         const participants = await tx

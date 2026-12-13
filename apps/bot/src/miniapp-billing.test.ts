@@ -384,6 +384,12 @@ function createFinanceServiceStub(): FinanceCommandService & {
     deletedVendorPaymentFactIds,
     resolvedUtilityPlans: [],
     utilityVendorPayments: [],
+    previewPurchasePosition: async () => {
+      throw new Error('Unexpected purchase review')
+    },
+    changePurchasePosition: async () => {
+      throw new Error('Unexpected purchase review')
+    },
     capturePaymentFundingContext: async () => undefined,
     reconcilePaymentPurchaseAllocations: async () => {},
     repayments: { execute: async () => [] },

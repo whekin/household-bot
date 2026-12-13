@@ -395,6 +395,14 @@ export interface FinanceRepository
   }): Promise<boolean>
   updateParsedPurchase(input: {
     chipInWrite?: ChipInWrite
+    /** Compare the full split before replacing it, then confirm under the same lock. */
+    reviewChange?: {
+      memberId: string
+      billingPeriod: string
+      previous: FinanceParsedPurchaseRecord
+      activeIds: readonly string[]
+      shareMinor: bigint
+    }
     purchaseId: string
     amountMinor: bigint
     currency: CurrencyCode

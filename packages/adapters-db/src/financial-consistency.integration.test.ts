@@ -1621,3 +1621,139 @@ integration(
     }
   }
 )
+
+integration(
+  'a review share change saves exactly the preview and its confirmation together',
+  async () => {
+    const f = await fixture()
+    try {
+      await f.client.db
+        .update(schema.householdBillingSettings)
+        .set({ purchaseReviewEnabled: true })
+        .where(eq(schema.householdBillingSettings.householdId, f.householdId))
+      const { purchaseId } = await f.addPurchase('Soap', '40.03', f.ids.stas, 'GEL')
+      const request = {
+        purchaseId,
+        memberId: f.ids.ion,
+        billingPeriod: f.period,
+        position: { kind: 'percent' as const, basisPoints: 2500 }
+      }
+      const preview = await f.service.previewPurchasePosition(request)
+      expect(preview.shareMinor).toBe(1000n)
+      expect([...preview.shares.values()].reduce((a, b) => a + b, 0n)).toBe(4003n)
+      await expect(
+        f.service.previewPurchasePosition({ ...request, memberId: f.ids.stas })
+      ).rejects.toThrow()
+      const other = { ...request, memberId: f.ids.alisa, position: { kind: 'out' as const } }
+      const stale = await f.service.previewPurchasePosition(other)
+      await f.service.changePurchasePosition({ ...request, revision: preview.revision })
+      const rows = await f.client.db
+        .select()
+        .from(schema.purchaseReviews)
+        .where(eq(schema.purchaseReviews.householdId, f.householdId))
+      expect(rows).toMatchObject([
+        { memberId: f.ids.ion, status: 'confirmed', seenShareMinor: 1000n }
+      ])
+      await expect(
+        f.service.changePurchasePosition({ ...other, revision: stale.revision })
+      ).rejects.toMatchObject({ reason: 'state_changed' })
+      const updated = await f.service.previewPurchasePosition(other)
+      await f.client.db
+        .update(schema.purchaseReviewBills)
+        .set({ status: 'released', releasedAt: new Date() })
+        .where(eq(schema.purchaseReviewBills.householdId, f.householdId))
+      await expect(
+        f.service.changePurchasePosition({ ...other, revision: updated.revision })
+      ).rejects.toMatchObject({ reason: 'state_changed' })
+      const stored = await f.finance.repository.getParsedPurchase(purchaseId)
+      for (const [id, minor] of preview.shares)
+        expect(stored?.participants?.find((p) => p.memberId === id)?.shareAmountMinor).toBe(minor)
+    } finally {
+      await f.cleanup()
+    }
+  }
+)
+
+integration(
+  'a review on a voluntary purchase changes the chip-in answer and stores the check',
+  async () => {
+    const f = await fixture()
+    try {
+      await f.client.db
+        .update(schema.householdBillingSettings)
+        .set({ purchaseReviewEnabled: true })
+        .where(eq(schema.householdBillingSettings.householdId, f.householdId))
+      const { purchaseId } = await f.addPurchase('Shovel', '30', f.ids.stas, 'GEL')
+      await f.service.chipIns.execute(f.ids.stas, { action: 'start', purchaseId })
+      const request = {
+        purchaseId,
+        memberId: f.ids.ion,
+        billingPeriod: f.period,
+        position: { kind: 'equal' as const }
+      }
+      const preview = await f.service.previewPurchasePosition(request)
+      expect(preview.shareMinor).toBe(1000n)
+      await f.service.changePurchasePosition({ ...request, revision: preview.revision })
+      expect((await f.finance.repository.getChipIn(purchaseId))?.choices[0]?.choice).toEqual({
+        kind: 'equal'
+      })
+      await f.service.chipIns.execute(f.ids.dima, {
+        action: 'choose',
+        purchaseId,
+        choice: { kind: 'declined' }
+      })
+      const rows = await f.client.db
+        .select()
+        .from(schema.purchaseReviews)
+        .where(eq(schema.purchaseReviews.householdId, f.householdId))
+      expect(rows).toHaveLength(2)
+      expect(rows.find((r) => r.memberId === f.ids.ion)?.seenShareMinor).toBe(1000n)
+      expect(rows.find((r) => r.memberId === f.ids.dima)?.seenShareMinor).toBe(0n)
+    } finally {
+      await f.cleanup()
+    }
+  }
+)
+
+integration(
+  'a review keeps an away housemate’s original share when another member opts out',
+  async () => {
+    const f = await fixture()
+    try {
+      await f.client.db
+        .update(schema.householdBillingSettings)
+        .set({ purchaseReviewEnabled: true })
+        .where(eq(schema.householdBillingSettings.householdId, f.householdId))
+      const { purchaseId } = await f.addPurchase('Soap', '40', f.ids.stas, 'GEL', {
+        mode: 'equal',
+        participants: Object.values(f.ids).map((memberId) => ({ memberId, included: true }))
+      })
+      await f.client.db
+        .update(schema.members)
+        .set({ lifecycleStatus: 'away' })
+        .where(eq(schema.members.id, f.ids.dima))
+      const input = {
+        purchaseId,
+        billingPeriod: f.period,
+        memberId: f.ids.ion,
+        position: { kind: 'out' as const }
+      }
+      const preview = await f.service.previewPurchasePosition(input)
+      expect(preview.deltas.has(f.ids.dima)).toBe(false)
+      await f.service.changePurchasePosition({ ...input, revision: preview.revision })
+      const saved = await f.finance.repository.getParsedPurchase(purchaseId)
+      expect(
+        saved?.participants?.find((row) => row.memberId === f.ids.dima)?.shareAmountMinor
+      ).toBe(1000n)
+      expect(saved?.participants?.find((row) => row.memberId === f.ids.ion)?.included).toBe(false)
+      expect(preview.shares.get(f.ids.stas)).toBe(1500n)
+      await f.client.db
+        .update(schema.members)
+        .set({ lifecycleStatus: 'away' })
+        .where(eq(schema.members.id, f.ids.stas))
+      await expect(f.service.previewPurchasePosition(input)).rejects.toThrow()
+    } finally {
+      await f.cleanup()
+    }
+  }
+)

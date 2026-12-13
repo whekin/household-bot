@@ -400,6 +400,12 @@ function sameCurrencyRentConversion() {
 
 function createFinanceService(): FinanceCommandService {
   return {
+    previewPurchasePosition: async () => {
+      throw new Error('Unexpected purchase review')
+    },
+    changePurchasePosition: async () => {
+      throw new Error('Unexpected purchase review')
+    },
     capturePaymentFundingContext: async () => undefined,
     reconcilePaymentPurchaseAllocations: async () => {},
     repayments: { execute: async () => [] },
