@@ -1,4 +1,5 @@
 import type { HouseholdOnboardingService } from '@household/application'
+import type { MembershipNotices } from './membership-notices'
 import { DOMAIN_ERROR_CODE, type SupportedLocale } from '@household/domain'
 import type { Logger } from '@household/observability'
 
@@ -460,6 +461,7 @@ export function createMiniAppJoinHandler(options: {
   allowedOrigins: readonly string[]
   botToken: string
   onboardingService: HouseholdOnboardingService
+  membershipNotices?: Pick<MembershipNotices, 'requested'>
   logger?: Logger
 }): {
   handler: (request: Request) => Promise<Response>
@@ -531,6 +533,11 @@ export function createMiniAppJoinHandler(options: {
           )
         }
 
+        void options.membershipNotices?.requested({
+          householdId: result.household.id,
+          telegramUserId: telegramUser.id,
+          displayName: telegramUser.firstName ?? telegramUser.username ?? telegramUser.id
+        })
         return miniAppJsonResponse(
           {
             ok: true,

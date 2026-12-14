@@ -90,6 +90,10 @@ export const ruBotTranslations: BotTranslationCatalog = {
       `✅ Вы уже в доме как <b>${displayName}</b>. Всё остальное — в приложении.`,
     joinRequestSent: (householdName) =>
       `⏳ Заявка в <b>${householdName}</b> отправлена — осталось дождаться админа.`,
+    joinRequestedNotice: (displayName) =>
+      `🔑 <b>${displayName}</b> просится в дом. Подтвердить можно в приложении, в разделе «Дом».`,
+    approvedWelcome: (householdName) =>
+      `🎉 Добро пожаловать в <b>${householdName}</b>!\n\nСчета, покупки и дела — в приложении. А о покупке или оплате можно просто написать в группу, я запишу.`,
     setupSummary: ({ householdName, created }) =>
       `${created ? `🎉 <b>${householdName}</b> — новый дом готов!` : `🏠 <b>${householdName}</b> уже подключён.`}\n\n` +
       'Осталось разложить разговоры по топикам.',
@@ -212,7 +216,7 @@ export const ruBotTranslations: BotTranslationCatalog = {
     notMember: 'Не получилось найти вас среди участников дома',
     paymentRecordedToast: 'Оплата отмечена',
     paymentNotRecorded: 'Оплата не отметилась. Попробуйте ещё раз через минуту.',
-    paymentNotMarkable: 'Эту оплату кнопкой не отметить. Попросите администратора записать её.',
+    paymentNotMarkable: 'Эту оплату кнопкой не отметить. Попросите админа записать её.',
     reminderUnavailable: 'Это напоминание уже неактуально',
     noRentDestinations: 'Реквизиты для аренды пока не добавлены.',
     everyonePaid: 'Все оплатили',

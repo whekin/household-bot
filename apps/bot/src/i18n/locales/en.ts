@@ -90,6 +90,10 @@ export const enBotTranslations: BotTranslationCatalog = {
       `✅ You are already in as <b>${displayName}</b>. Everything else is in the app.`,
     joinRequestSent: (householdName) =>
       `⏳ Request to join <b>${householdName}</b> sent — now an admin just needs to approve it.`,
+    joinRequestedNotice: (displayName) =>
+      `🔑 <b>${displayName}</b> asks to join. You can approve it in the app, under House.`,
+    approvedWelcome: (householdName) =>
+      `🎉 Welcome to <b>${householdName}</b>!\n\nBills, purchases and chores are in the app. Bought or paid for something? Just say so in the group and I'll write it down.`,
     setupSummary: ({ householdName, created }) =>
       `${created ? `🎉 <b>${householdName}</b> — your new household is ready!` : `🏠 <b>${householdName}</b> is already connected.`}\n\n` +
       'Next, give each conversation its topic.',

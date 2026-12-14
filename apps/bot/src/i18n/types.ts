@@ -77,6 +77,10 @@ export interface BotTranslationCatalog {
     joinLinkInvalidOrExpired: string
     alreadyActiveMember: (displayName: string) => string
     joinRequestSent: (householdName: string) => string
+    /** HTML, to the admins: someone asks to join. */
+    joinRequestedNotice: (displayName: string) => string
+    /** HTML, to the newcomer once approved. */
+    approvedWelcome: (householdName: string) => string
     setupSummary: (params: { householdName: string; created: boolean }) => string
     setupTopicsHeading: (configured: number, total: number) => string
     setupTopicBound: (role: string) => string

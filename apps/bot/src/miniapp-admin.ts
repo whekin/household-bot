@@ -10,6 +10,7 @@ import {
 import type { MiniAppSessionResult } from './miniapp-auth'
 import type { AssistantUsageTracker } from './assistant-state'
 
+import type { MembershipNotices } from './membership-notices'
 import {
   allowedMiniAppOrigin,
   createMiniAppSessionService,
@@ -1745,6 +1746,7 @@ export function createMiniAppApproveMemberHandler(options: {
   botToken: string
   onboardingService: HouseholdOnboardingService
   miniAppAdminService: MiniAppAdminService
+  membershipNotices?: Pick<MembershipNotices, 'approved'>
   logger?: Logger
 }): {
   handler: (request: Request) => Promise<Response>
@@ -1809,6 +1811,7 @@ export function createMiniAppApproveMemberHandler(options: {
           return miniAppJsonResponse({ ok: false, error }, status, origin)
         }
 
+        void options.membershipNotices?.approved(result.member)
         return miniAppJsonResponse(
           {
             ok: true,

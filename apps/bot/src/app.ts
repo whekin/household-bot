@@ -53,6 +53,7 @@ import {
   createMiniAppDeleteFactHandler,
   createMiniAppUpsertUtilityCategoryHandler
 } from './miniapp-admin'
+import { createMembershipNotices } from './membership-notices'
 import { createBalanceCheckService } from './balance-check'
 import { createMiniAppBalanceStatementHandler } from './miniapp-balance-statement'
 import { createMiniAppDashboardHandler } from './miniapp-dashboard'
@@ -408,6 +409,22 @@ export async function createBotRuntimeApp(): Promise<BotRuntimeApp> {
           ...(runtime.miniAppUrl ? { miniAppUrl: runtime.miniAppUrl } : {}),
           ...(bot.botInfo?.username ? { botUsername: bot.botInfo.username } : {}),
           logger: getLogger('payment-instructions')
+        })
+      : null
+
+  const membershipNotices =
+    householdConfigurationRepositoryClient && processedBotMessageRepositoryClient
+      ? createMembershipNotices({
+          householdConfigurationRepository: householdConfigurationRepositoryClient.repository,
+          processedBotMessageRepository: processedBotMessageRepositoryClient.repository,
+          async sendMessage(input) {
+            await bot.api.sendMessage(input.telegramUserId, input.text, {
+              parse_mode: 'HTML',
+              ...(input.replyMarkup ? { reply_markup: input.replyMarkup } : {})
+            })
+          },
+          ...(bot.botInfo?.username ? { botUsername: bot.botInfo.username } : {}),
+          logger: getLogger('membership')
         })
       : null
 
@@ -782,6 +799,7 @@ export async function createBotRuntimeApp(): Promise<BotRuntimeApp> {
         householdConfigurationRepositoryClient.repository
       ),
       householdOnboardingService: householdOnboardingService!,
+      ...(membershipNotices ? { membershipNotices } : {}),
       householdConfigurationRepository: householdConfigurationRepositoryClient.repository,
       ...(telegramPendingActionRepositoryClient
         ? {
@@ -999,6 +1017,7 @@ export async function createBotRuntimeApp(): Promise<BotRuntimeApp> {
           allowedOrigins: runtime.miniAppAllowedOrigins,
           botToken: runtime.telegramBotToken,
           onboardingService: householdOnboardingService,
+          ...(membershipNotices ? { membershipNotices } : {}),
           logger: getLogger('miniapp-auth')
         })
       : undefined,
@@ -1061,6 +1080,7 @@ export async function createBotRuntimeApp(): Promise<BotRuntimeApp> {
           botToken: runtime.telegramBotToken,
           onboardingService: householdOnboardingService,
           miniAppAdminService: miniAppAdminService!,
+          ...(membershipNotices ? { membershipNotices } : {}),
           logger: getLogger('miniapp-admin')
         })
       : undefined,

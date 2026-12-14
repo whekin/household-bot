@@ -29,6 +29,7 @@ import {
   TELEGRAM_HOME_SETUP_CALLBACK,
   TELEGRAM_HOME_STATUS_CALLBACK
 } from './home-menu'
+import type { MembershipNotices } from './membership-notices'
 import { escapeHtml } from './html'
 import { tryEditMessageText } from './telegram-message-edit'
 
@@ -528,6 +529,7 @@ export function registerHouseholdSetupCommands(options: {
   householdSetupService: HouseholdSetupService
   householdOnboardingService: HouseholdOnboardingService
   householdAdminService: HouseholdAdminService
+  membershipNotices?: MembershipNotices
   promptRepository?: TelegramPendingActionRepository
   householdConfigurationRepository?: HouseholdConfigurationRepository
   miniAppUrl?: string
@@ -739,6 +741,11 @@ export function registerHouseholdSetupCommands(options: {
       return
     }
 
+    void options.membershipNotices?.requested({
+      householdId: result.household.id,
+      telegramUserId: identity.telegramUserId,
+      displayName: identity.displayName
+    })
     await ctx.reply(t.setup.joinRequestSent(escapeHtml(result.household.name)), {
       parse_mode: 'HTML',
       ...miniAppReplyMarkup(locale, options.miniAppUrl, ctx.me.username, joinToken, true)
@@ -973,6 +980,7 @@ export function registerHouseholdSetupCommands(options: {
         return
       }
 
+      void options.membershipNotices?.approved(result.member)
       try {
         await ctx.answerCallbackQuery({
           text: t.setup.approvedMemberToast(result.member.displayName)
