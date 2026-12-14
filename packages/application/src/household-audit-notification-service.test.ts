@@ -471,6 +471,13 @@ describe('renderAuditNotification', () => {
         currency: 'GEL'
       })
     ).toBe('🛒 Стас: покупка перенесена в счёт за январь · Масло · 6.50 ₾')
+
+    expect(
+      line('purchase.review_released', { period: '2026-12', moved: '2', movedTo: '2027-01' })
+    ).toBe('🛒 Стас: счёт за декабрь — не ждём остальных · покупок перенесено в счёт за январь: 2')
+    expect(line('purchase.review_released', { period: '2026-12', moved: '0' })).toBe(
+      '🛒 Стас: счёт за декабрь — не ждём остальных'
+    )
   })
 
   test('celebrates a fully paid month', () => {

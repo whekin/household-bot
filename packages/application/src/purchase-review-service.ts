@@ -13,18 +13,40 @@ import {
   type PurchaseReviewState
 } from '@household/domain'
 import type {
+  PurchaseReviewBillItem,
   PurchaseReviewBillScope,
   PurchaseReviewRepository,
   SavePurchaseReviewInput
 } from '@household/ports'
+import { billingPeriodLockDate } from './cycle-exchange-rate'
 import { buildPurchaseShareMap } from './purchase-share-map'
 
 type Viewer = { billingPeriod: string; memberId: string }
-type Decision = Pick<
+export type PurchaseReviewDecision = Pick<
   SavePurchaseReviewInput,
   'billingPeriod' | 'memberId' | 'purchaseId' | 'expectedCoreVersion' | 'expectedShareMinor'
 >
-type Approval = Viewer & { fingerprint: string; totalShareMinor: bigint; currency: string }
+export type PurchaseReviewApproval = Viewer & {
+  fingerprint: string
+  totalShareMinor: bigint
+  currency: string
+}
+
+/**
+ * Whether a purchase can be charged without waiting for anyone else: nobody objects, and
+ * everyone who pays a part of it has confirmed that part. A member with no share has
+ * nothing to agree to; only an admin who stops waiting relies on this.
+ */
+function agreedByPayingMembers(
+  purchase: Pick<PurchaseReviewBillItem, 'shares'>,
+  states: ReadonlyMap<string, PurchaseReviewState>,
+  reviewerIds: readonly string[]
+) {
+  if ([...states.values()].includes('disputed')) return false
+  return reviewerIds.every(
+    (id) => (purchase.shares?.get(id) ?? 0n) === 0n || states.get(id) === 'confirmed'
+  )
+}
 
 /** Called under the bill lock. No network requests or second database connection. */
 async function readList(
@@ -41,7 +63,18 @@ async function readList(
   if (context.closed) return { status: 'closed' } as const
 
   const currency = CURRENCIES.find((c) => c === context.currency)
-  if (!currency) return { status: 'invalid' } as const
+  if (!currency) return { status: 'invalid', purchase: null } as const
+  // The day later purchases start going into the next bill.
+  const closesOn = billingPeriodLockDate(
+    BillingPeriod.fromString(viewer.billingPeriod),
+    context.closeDay
+  ).toString()
+  const closedForPurchases =
+    purchaseBillingPeriod({
+      recordedAt: at,
+      timezone: context.timezone,
+      closeDay: context.closeDay
+    }).compare(BillingPeriod.fromString(viewer.billingPeriod)) > 0
   const purchases = await scope.listPurchases()
   const fingerprint = purchaseReviewFingerprint(purchases)
   const reviews = await scope.listReviews(purchases.map((p) => p.purchaseId))
@@ -58,9 +91,23 @@ async function readList(
   for (const purchase of purchases) {
     const source = CURRENCIES.find((c) => c === purchase.currency)
     if (!purchase.shares || !source || !purchase.payerMemberId)
-      return { status: 'invalid' } as const
+      return {
+        status: 'invalid',
+        kind: context.kind,
+        reviewerIds,
+        closedForPurchases,
+        closesOn,
+        purchase: {
+          purchaseId: purchase.purchaseId,
+          description: purchase.description,
+          payerMemberId: purchase.payerMemberId
+        }
+      } as const
     const states = new Map<string, PurchaseReviewState>()
     const objections = []
+    const own = byItem
+      .get(purchase.purchaseId)
+      ?.find((review) => review.memberId === viewer.memberId)
     for (const review of byItem.get(purchase.purchaseId) ?? []) {
       const state = purchaseReviewState(review, {
         coreVersion: purchase.coreVersion,
@@ -89,7 +136,15 @@ async function readList(
       ...purchase,
       states,
       objections,
+      agreed: agreedByPayingMembers(purchase, states, reviewerIds),
       state: states.get(viewer.memberId) ?? ('to_review' as const),
+      // Why it is back in front of the member: the purchase itself changed, or only
+      // their share rose from the one they agreed to.
+      changedSinceReview: own !== undefined && own.coreVersion !== purchase.coreVersion,
+      agreedShareMinor:
+        own?.coreVersion === purchase.coreVersion && own.status === 'confirmed'
+          ? own.seenShareMinor
+          : null,
       shareMinor: purchase.shares.get(viewer.memberId) ?? 0n,
       billShareMinor: billShares ? (billShares.get(viewer.memberId)?.amountMinor ?? 0n) : null
     })
@@ -102,12 +157,6 @@ async function readList(
         signedOffIds.add(row.memberId)
     }
   }
-  const closedForPurchases =
-    purchaseBillingPeriod({
-      recordedAt: at,
-      timezone: context.timezone,
-      closeDay: context.closeDay
-    }).compare(BillingPeriod.fromString(viewer.billingPeriod)) > 0
   const gate = purchaseReviewGate({
     reviewerIds,
     items,
@@ -117,6 +166,7 @@ async function readList(
   const totalShareMinor = awaitingRate ? null : totals.get(viewer.memberId)!
   return {
     status: 'pending' as const,
+    kind: context.kind,
     billingPeriod: viewer.billingPeriod,
     currency,
     fingerprint,
@@ -127,6 +177,7 @@ async function readList(
     signedOffIds,
     reviewerIds,
     closedForPurchases,
+    closesOn,
     gate,
     canSignOff:
       items.length > 0 && !awaitingRate && items.every((item) => item.state === 'confirmed')
@@ -141,15 +192,20 @@ export function createPurchaseReviewService(
     const period = BillingPeriod.fromString(viewer.billingPeriod).toString()
     return repository.withBillReview(period, work)
   }
-  function decide(input: Decision, status: 'confirmed' | 'disputed', note: string | null) {
+  function decide(
+    input: PurchaseReviewDecision,
+    status: 'confirmed' | 'disputed',
+    note: string | null
+  ) {
     BillingPeriod.fromString(input.billingPeriod)
     return repository.saveReview({ ...input, memberDecision: true, status, note })
   }
   return {
     list: (viewer: Viewer) => locked(viewer, (scope) => readList(scope, viewer, now())),
-    confirm: (input: Decision) => decide(input, 'confirmed', null),
-    object: (input: Decision, note?: string) => decide(input, 'disputed', note?.trim() || null),
-    signOff: (input: Approval) =>
+    confirm: (input: PurchaseReviewDecision) => decide(input, 'confirmed', null),
+    object: (input: PurchaseReviewDecision, note?: string) =>
+      decide(input, 'disputed', note?.trim() || null),
+    signOff: (input: PurchaseReviewApproval) =>
       locked(input, async (scope) => {
         const list = await readList(scope, input, now())
         if (list.status !== 'pending') return list
@@ -181,8 +237,53 @@ export function createPurchaseReviewService(
             await scope.releaseBill({ at: now(), publishPending: true })
         }
         return saved
+      }),
+    /**
+     * Sends the bill out without waiting for the missing approvals, once every purchase
+     * left in it is agreed by the members who pay for it. The caller has already moved
+     * the others to the next bill; anything that changed meanwhile refuses here.
+     */
+    releaseAgreed: (viewer: Viewer) =>
+      locked(viewer, async (scope) => {
+        const list = await readList(scope, viewer, now())
+        if (list.status !== 'pending') return list
+        if (!list.closedForPurchases) return { status: 'too_early' } as const
+        if (list.totalShareMinor === null) return { status: 'rate_pending' } as const
+        if (!list.items.every((item) => item.agreed)) return { status: 'stale' } as const
+        await scope.releaseBill({ at: now(), publishPending: true })
+        return { status: 'saved' } as const
       })
   }
+}
+
+export type PurchaseReviewList = Awaited<
+  ReturnType<ReturnType<typeof createPurchaseReviewService>['list']>
+>
+export type PendingPurchaseReviewList = Extract<PurchaseReviewList, { status: 'pending' }>
+
+/** Where one person the bill waits for stands on it. */
+export interface PurchaseReviewerProgress {
+  memberId: string
+  toReview: number
+  signOffOwed: boolean
+  objections: number
+}
+
+/**
+ * Everyone's progress, in the reviewers' order. An objection stands after its author went
+ * away and still holds the bill, so whoever made one is listed too.
+ */
+export function reviewersProgress(
+  list: Pick<PendingPurchaseReviewList, 'reviewerIds' | 'gate'>
+): readonly PurchaseReviewerProgress[] {
+  const { pending, disputes } = list.gate
+  const ids = new Set([...list.reviewerIds, ...disputes.map((dispute) => dispute.memberId)])
+  return [...ids].map((memberId) => ({
+    memberId,
+    toReview: pending.get(memberId)?.toReview ?? 0,
+    signOffOwed: pending.get(memberId)?.signOffOwed ?? false,
+    objections: disputes.filter((dispute) => dispute.memberId === memberId).length
+  }))
 }
 
 export interface PendingPurchaseReview {

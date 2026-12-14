@@ -94,6 +94,7 @@ export interface MiniAppAdminService {
     householdName?: string
     settlementCurrency?: string
     paymentBalanceAdjustmentPolicy?: string
+    purchaseReviewEnabled?: boolean
     rentAmountMajor?: string
     rentCurrency?: string
     rentDueDay: number
@@ -551,6 +552,17 @@ export function createMiniAppAdminService(
         }
       }
 
+      // No bill carries the purchase balance under "separate", so there is nothing to
+      // review before one (HOUSEBOT-101): the setting is off and stays off.
+      let purchaseReviewEnabled = input.purchaseReviewEnabled
+      if (purchaseReviewEnabled || paymentBalanceAdjustmentPolicy === 'separate') {
+        const policy =
+          paymentBalanceAdjustmentPolicy ??
+          (await repository.getHouseholdBillingSettings(input.householdId))
+            .paymentBalanceAdjustmentPolicy
+        if (policy === 'separate') purchaseReviewEnabled = false
+      }
+
       const shouldUpdateAssistantConfig =
         assistantContext !== undefined || assistantTone !== undefined
 
@@ -567,6 +579,7 @@ export function createMiniAppAdminService(
                 paymentBalanceAdjustmentPolicy
               }
             : {}),
+          ...(purchaseReviewEnabled !== undefined ? { purchaseReviewEnabled } : {}),
           ...(rentAmountMinor !== undefined
             ? {
                 rentAmountMinor

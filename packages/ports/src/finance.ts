@@ -394,6 +394,12 @@ export interface FinanceRepository
     purchaseId: string
     billingPeriodOverride: string | null
     openPeriod: string
+    /**
+     * Postpones a purchase that holds up its bill's review (HOUSEBOT-101). It moves only
+     * while it is still the purchase the admin saw, in `openPeriod`'s pending review, with
+     * nothing paid for it, and into a bill that has not gone out.
+     */
+    postponeReview?: { coreVersion: number }
   }): Promise<boolean>
   updateParsedPurchase(input: {
     chipInWrite?: ChipInWrite

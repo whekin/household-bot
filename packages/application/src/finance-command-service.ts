@@ -1,6 +1,9 @@
 import { pendingPurchaseReview, type PendingPurchaseReview } from './purchase-review-service'
+import { createPurchaseReviewDesk, type PurchaseReviewDesk } from './purchase-review-desk'
 import {
   calculatePurchasePosition,
+  PurchasePositionError,
+  purchasePositionOptions,
   type PurchasePositionRequest,
   type PurchasePositionPreview
 } from './purchase-position'
@@ -4895,6 +4898,7 @@ export interface FinanceCommandService {
   changePurchasePosition(
     input: PurchasePositionRequest & { revision: string }
   ): Promise<PurchasePositionPreview>
+  purchaseReviews: PurchaseReviewDesk
   chipIns: ReturnType<typeof createChipInService>
   getMemberByTelegramUserId(telegramUserId: string): Promise<FinanceMemberRecord | null>
   listMembers(): Promise<readonly FinanceMemberRecord[]>
@@ -5899,7 +5903,7 @@ export function createFinanceCommandService(
     }
   }
 
-  async function positionChange(input: PurchasePositionRequest) {
+  async function positionSource(input: Omit<PurchasePositionRequest, 'position'>) {
     const [purchase, members, settings, chipIn] = await Promise.all([
       repository.getParsedPurchase(input.purchaseId),
       householdConfigurationRepository.listHouseholdMembers(dependencies.householdId),
@@ -5907,7 +5911,7 @@ export function createFinanceCommandService(
       repository.getChipIn(input.purchaseId)
     ])
     if (!settings.purchaseReviewEnabled || settings.paymentBalanceAdjustmentPolicy === 'separate')
-      throw new Error('Purchase review disabled')
+      throw new PurchasePositionError('disabled')
     if (
       !purchase ||
       (purchase.billingPeriodOverride ??
@@ -5919,6 +5923,11 @@ export function createFinanceCommandService(
         }).toString()) !== input.billingPeriod
     )
       throw new FinanceWriteRefusedError('Purchase changed', 'state_changed')
+    return { purchase, members, chipIn }
+  }
+
+  async function positionChange(input: PurchasePositionRequest) {
+    const { purchase, members, chipIn } = await positionSource(input)
     const { preview, preserved, answer, activeIds, split } = calculatePurchasePosition(
       input,
       purchase,
@@ -6041,6 +6050,67 @@ export function createFinanceCommandService(
       await reconcilePurchaseEdit(purchase, updated)
       return preview
     },
+    purchaseReviews: createPurchaseReviewDesk({
+      reviews: rawDependencies.repository.purchaseReviews,
+      async context() {
+        const [members, cycle, settings] = await Promise.all([
+          rawDependencies.householdConfigurationRepository.listHouseholdMembers(
+            dependencies.householdId
+          ),
+          getDefaultOpenCycle(rawDependencies),
+          rawDependencies.householdConfigurationRepository.getHouseholdBillingSettings(
+            dependencies.householdId
+          )
+        ])
+        return {
+          enabled:
+            settings.purchaseReviewEnabled === true &&
+            resolvedPaymentBalanceAdjustmentPolicy(settings) !== 'separate',
+          openPeriod: cycle?.period ?? null,
+          acceptingPeriod: purchaseBillingPeriod({
+            recordedAt: nowInstant(),
+            timezone: settings.timezone,
+            closeDay: settings.utilitiesReminderDay
+          }).toString(),
+          members
+        }
+      },
+      async refreshBill(billingPeriod) {
+        await publicService.generateDashboard(billingPeriod)
+      },
+      async positionOptions(input) {
+        const { purchase, members, chipIn } = await positionSource(input)
+        return purchasePositionOptions(input, purchase, members, chipIn)
+      },
+      previewPosition: (input) => publicService.previewPurchasePosition(input),
+      changePosition: (input) => publicService.changePurchasePosition(input),
+      settledPurchaseIds: async () =>
+        new Set(
+          (await rawDependencies.repository.listPaymentPurchaseAllocations()).map(
+            (allocation) => allocation.purchaseId
+          )
+        ),
+      async postpone(input) {
+        const before = await rawDependencies.repository.getParsedPurchase(input.purchaseId)
+        if (!before) return false
+        const settings =
+          await rawDependencies.householdConfigurationRepository.getHouseholdBillingSettings(
+            dependencies.householdId
+          )
+        const moved = await rawDependencies.repository.setPurchaseBillingPeriodOverride({
+          purchaseId: input.purchaseId,
+          // Going back to the bill it was confirmed into needs no override.
+          billingPeriodOverride:
+            assignedBillingPeriod(before, settings) === input.to ? null : input.to,
+          openPeriod: input.from,
+          postponeReview: { coreVersion: input.coreVersion }
+        })
+        if (!moved) return false
+        const after = await rawDependencies.repository.getParsedPurchase(input.purchaseId)
+        if (after) await reconcilePurchaseEdit(before, after)
+        return true
+      }
+    }),
     chipIns: createChipInService({
       repository: rawDependencies.repository,
       async context() {
@@ -7150,9 +7220,11 @@ export function createFinanceCommandService(
       const current = purchase.billingPeriodOverride ?? assigned
       // Only a purchase waiting for a later bill can be pulled into the open one, and
       // only one pulled in can go back, while nothing has paid for it yet. Asking
-      // again for where it already is redraws the bill once more (a retry).
+      // again for where it already is redraws the bill once more (a retry). One postponed
+      // out of the open bill's review can come back the same way.
       const movable = intoOpenBill
-        ? current >= openCycle.period && assigned > openCycle.period
+        ? current > openCycle.period ||
+          (current === openCycle.period && assigned > openCycle.period)
         : assigned > openCycle.period &&
           (purchase.billingPeriodOverride === null ||
             purchase.billingPeriodOverride === openCycle.period) &&
@@ -7162,7 +7234,8 @@ export function createFinanceCommandService(
       const billingPeriod = intoOpenBill ? openCycle.period : assigned
       const written = await repository.setPurchaseBillingPeriodOverride({
         purchaseId,
-        billingPeriodOverride: intoOpenBill ? openCycle.period : null,
+        billingPeriodOverride:
+          intoOpenBill && assigned !== openCycle.period ? openCycle.period : null,
         openPeriod: openCycle.period
       })
       if (!written) return { status: 'not_found' }
@@ -8199,5 +8272,6 @@ export function createFinanceCommandService(
     }
   }
 
-  return withOperationBoundary(service, operationCache)
+  const publicService = withOperationBoundary(service, operationCache)
+  return publicService
 }

@@ -585,6 +585,54 @@ function bindFinance(
     await shareLockPurchaseReviewBills(tx, householdId, [...periods, ...alsoPeriods], options)
   }
 
+  /** Whether an admin may postpone a purchase held in review; its bills are locked. */
+  async function reviewPurchaseCanMove(
+    tx: FinanceTransaction,
+    input: {
+      purchase: { id: string; coreVersion: number; processingStatus: string }
+      expectedCoreVersion: number
+      from: string
+      leaving: string | null
+      entering: string | null
+    }
+  ): Promise<boolean> {
+    const { purchase, from, leaving, entering } = input
+    if (
+      purchase.processingStatus !== 'confirmed' ||
+      purchase.coreVersion !== input.expectedCoreVersion ||
+      leaving !== from ||
+      !entering ||
+      entering <= from
+    )
+      return false
+    const bills = await tx
+      .select({ status: schema.purchaseReviewBills.status })
+      .from(schema.purchaseReviewBills)
+      .where(
+        and(
+          eq(schema.purchaseReviewBills.householdId, householdId),
+          inArray(schema.purchaseReviewBills.billingPeriod, [from, entering])
+        )
+      )
+    if (bills.length !== 2 || bills.some((bill) => bill.status !== 'pending')) return false
+    const [target] = await tx
+      .select({ closedAt: schema.billingCycles.closedAt })
+      .from(schema.billingCycles)
+      .where(
+        and(
+          eq(schema.billingCycles.householdId, householdId),
+          eq(schema.billingCycles.period, entering)
+        )
+      )
+    if (target?.closedAt) return false
+    const [paid] = await tx
+      .select({ id: schema.paymentPurchaseAllocations.id })
+      .from(schema.paymentPurchaseAllocations)
+      .where(eq(schema.paymentPurchaseAllocations.purchaseId, purchase.id))
+      .limit(1)
+    return !paid
+  }
+
   async function markOpenPaymentBalancesPending(tx: FinanceTransaction) {
     const cycles = await tx
       .select({ id: schema.billingCycles.id })
@@ -1250,7 +1298,22 @@ function bindFinance(
           ...locked,
           billingPeriodOverride: input.billingPeriodOverride
         })
-        await shareLockPurchaseReviewBills(tx, householdId, [leaving, entering])
+        // A postponed purchase may go to a bill with no review row yet: created here, so
+        // that bill cannot go out between this check and the move.
+        await shareLockPurchaseReviewBills(tx, householdId, [leaving, entering], {
+          ensure: input.postponeReview !== undefined
+        })
+        if (
+          input.postponeReview &&
+          !(await reviewPurchaseCanMove(tx, {
+            purchase: locked,
+            expectedCoreVersion: input.postponeReview.coreVersion,
+            from: input.openPeriod,
+            leaving,
+            entering
+          }))
+        )
+          return false
         // Locks the open cycles, so the month cannot close under this write.
         const open = await tx
           .select({ id: schema.billingCycles.id })

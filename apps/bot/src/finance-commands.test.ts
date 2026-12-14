@@ -12,6 +12,7 @@ import { InputFile } from 'grammy'
 import { createTelegramBot } from './bot'
 import { createFinanceCommandsService } from './finance-commands'
 import type { LivePaymentCardService } from './live-payment-cards'
+import { purchaseReviewsOff } from './purchase-review-test-desk'
 
 type SentMessagePayload = {
   text?: string
@@ -400,6 +401,7 @@ function sameCurrencyRentConversion() {
 
 function createFinanceService(): FinanceCommandService {
   return {
+    purchaseReviews: purchaseReviewsOff(),
     previewPurchasePosition: async () => {
       throw new Error('Unexpected purchase review')
     },

@@ -35,6 +35,7 @@ import {
 import type { LivePaymentCardService } from './live-payment-cards'
 import type { PurchaseTopicNoticeService } from './purchase-topic-notices'
 import { buildMiniAppInitData } from './telegram-miniapp-test-helpers'
+import { purchaseReviewsOff } from './purchase-review-test-desk'
 
 function onboardingRepository(): HouseholdConfigurationRepository {
   const household = {
@@ -384,6 +385,7 @@ function createFinanceServiceStub(): FinanceCommandService & {
     deletedVendorPaymentFactIds,
     resolvedUtilityPlans: [],
     utilityVendorPayments: [],
+    purchaseReviews: purchaseReviewsOff(),
     previewPurchasePosition: async () => {
       throw new Error('Unexpected purchase review')
     },

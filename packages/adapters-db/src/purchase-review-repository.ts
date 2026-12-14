@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull, or, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNotNull, isNull, or, sql } from 'drizzle-orm'
 import { createDbClient, schema } from '@household/db'
 import {
   DomainError,
@@ -407,6 +407,21 @@ export function createPurchaseReviewRepository(
       items.map((row) => row.id)
     )
     const activeIds = await activeMemberIds(tx, householdId)
+    const chipIns = new Set(
+      items.length === 0
+        ? []
+        : (
+            await tx
+              .select({ id: schema.purchaseChipIns.purchaseMessageId })
+              .from(schema.purchaseChipIns)
+              .where(
+                inArray(
+                  schema.purchaseChipIns.purchaseMessageId,
+                  items.map((row) => row.id)
+                )
+              )
+          ).map((row) => row.id)
+    )
     return items.flatMap((row) => {
       if (row.amountMinor === null || row.currency === null) return []
       const own = participants.filter((participant) => participant.purchaseId === row.id)
@@ -429,7 +444,12 @@ export function createPurchaseReviewRepository(
             { amountMinor: row.amountMinor, currency: row.currency },
             own,
             activeIds
-          )
+          ),
+          chipIn: chipIns.has(row.id),
+          movedFrom:
+            row.billingPeriodOverride && row.billingPeriod !== billingPeriod
+              ? row.billingPeriod
+              : null
         }
       ]
     })
@@ -578,6 +598,14 @@ export function createPurchaseReviewRepository(
         )
         .orderBy(bills.billingPeriod)
       return rows.map((row) => billOf(row.bill))
+    },
+    async listBillsWithCard() {
+      const rows = await db
+        .select()
+        .from(bills)
+        .where(and(eq(bills.householdId, householdId), isNotNull(bills.cardMessageId)))
+        .orderBy(bills.billingPeriod)
+      return rows.map(billOf)
     },
     async getBill(billingPeriod) {
       const [row] = await db.select().from(bills).where(billKey(billingPeriod)).limit(1)

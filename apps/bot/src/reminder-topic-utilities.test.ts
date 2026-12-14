@@ -10,6 +10,7 @@ import {
   REMINDER_UTILITY_GUIDED_CALLBACK,
   REMINDER_UTILITY_TEMPLATE_CALLBACK
 } from './reminder-topic-utilities'
+import { purchaseReviewsOff } from './purchase-review-test-desk'
 
 function reminderCallbackUpdate(
   data: string,
@@ -218,6 +219,7 @@ function createFinanceService(): FinanceCommandService & {
 } {
   return {
     addedUtilityBills: [],
+    purchaseReviews: purchaseReviewsOff(),
     previewPurchasePosition: async () => {
       throw new Error('Unexpected purchase review')
     },

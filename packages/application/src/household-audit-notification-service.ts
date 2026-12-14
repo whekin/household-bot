@@ -90,6 +90,10 @@ const copy = {
     purchaseRemoved: 'покупка удалена',
     purchaseMoved: (month: string | null) =>
       month ? `покупка перенесена в счёт за ${month}` : 'покупка перенесена в другой счёт',
+    reviewReleased: (month: string | null) =>
+      month ? `счёт за ${month} — не ждём остальных` : 'счёт — не ждём остальных',
+    purchasesPostponed: (count: string, month: string) =>
+      `покупок перенесено в счёт за ${month}: ${count}`,
     billAdded: (month: string | null) => (month ? `новый счёт за ${month}` : 'новый счёт'),
     billChanged: (month: string | null) => (month ? `счёт за ${month} изменён` : 'счёт изменён'),
     billRemoved: (month: string | null) => (month ? `счёт за ${month} удалён` : 'счёт удалён'),
@@ -139,6 +143,10 @@ const copy = {
     purchaseRemoved: 'purchase removed',
     purchaseMoved: (month: string | null) =>
       month ? `purchase moved to the ${month} bill` : 'purchase moved to another bill',
+    reviewReleased: (month: string | null) =>
+      month ? `${month} bill: not waiting for the rest` : 'bill: not waiting for the rest',
+    purchasesPostponed: (count: string, month: string) =>
+      `purchases moved to the ${month} bill: ${count}`,
     billAdded: (month: string | null) => (month ? `new bill for ${month}` : 'new bill'),
     billChanged: (month: string | null) => (month ? `bill for ${month} edited` : 'bill edited'),
     billRemoved: (month: string | null) => (month ? `bill for ${month} removed` : 'bill removed'),
@@ -466,6 +474,16 @@ function renderLine(context: RenderContext, fallback: string): string {
         `${actor}: ${t.purchaseMoved(target ? formatMonthDisplay(target, locale) : null)}`,
         description,
         money
+      ])
+    }
+    case 'purchase.review_released': {
+      const target = metadataString(metadata, 'movedTo')
+      const moved = metadataString(metadata, 'moved')
+      return joinParts([
+        `${actor}: ${t.reviewReleased(month)}`,
+        target && moved && moved !== '0'
+          ? t.purchasesPostponed(moved, formatMonthDisplay(target, locale))
+          : null
       ])
     }
     case 'utility_bill.added':

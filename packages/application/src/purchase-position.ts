@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import {
   changeOwnPurchasePosition,
   chipInShares,
+  DomainError,
   Money,
   percentOfMinor,
   purchaseSplitShares,
@@ -30,6 +31,68 @@ export interface PurchasePositionPreview {
   currency: FinanceParsedPurchaseRecord['currency']
 }
 
+/** Why the share cannot be changed from the review at all; an amount out of range is a `DomainError`. */
+export class PurchasePositionError extends Error {
+  constructor(readonly code: 'disabled' | 'payer' | 'inactive_member' | 'inactive_payer') {
+    super(`This member cannot change the share (${code})`)
+  }
+}
+
+/** The answers the share sheet offers before anything is typed. */
+export interface PurchasePositionOptions {
+  currency: FinanceParsedPurchaseRecord['currency']
+  priceMinor: bigint
+  shareMinor: bigint
+  /** Null when there is no even part left to take. */
+  equal: PurchasePositionPreview | null
+  out: PurchasePositionPreview
+  /** The most this member can take without touching amounts others agreed to. */
+  maxMinor: bigint
+}
+
+export function purchasePositionOptions(
+  request: Omit<PurchasePositionRequest, 'position'>,
+  purchase: FinanceParsedPurchaseRecord,
+  members: readonly HouseholdMemberRecord[],
+  chipIn: PurchaseChipIn | null
+): PurchasePositionOptions {
+  const previewOf = (position: PurchasePosition) =>
+    calculatePurchasePosition({ ...request, position }, purchase, members, chipIn)
+  const out = previewOf({ kind: 'out' })
+  // With this member out, whatever the others hold on fixed amounts is theirs; the
+  // rest, however it is split now, is what this member could take.
+  const { payerMemberId: payerId } = purchase
+  let takenMinor = 0n
+  if (chipIn) {
+    const choices = countedChoices(
+      purchase,
+      members,
+      chipIn.choices.filter((choice) => choice.memberId !== request.memberId),
+      true
+    )
+    for (const choice of choices.values())
+      if (choice.kind === 'amount') takenMinor += choice.amountMinor
+  } else if (out.beforeMode === 'custom_amounts') {
+    for (const [id, share] of out.preview.shares) if (id !== payerId) takenMinor += share
+  } else {
+    for (const share of out.preserved.values()) takenMinor += share
+  }
+  let equal: PurchasePositionPreview | null = null
+  try {
+    equal = previewOf({ kind: 'equal' }).preview
+  } catch (error) {
+    if (!(error instanceof DomainError)) throw error
+  }
+  return {
+    currency: purchase.currency,
+    priceMinor: purchase.amountMinor,
+    shareMinor: out.beforeMinor,
+    equal,
+    out: out.preview,
+    maxMinor: purchase.amountMinor > takenMinor ? purchase.amountMinor - takenMinor : 0n
+  }
+}
+
 export function calculatePurchasePosition(
   request: PurchasePositionRequest,
   purchase: FinanceParsedPurchaseRecord,
@@ -42,8 +105,9 @@ export function calculatePurchasePosition(
     .filter((m) => m.status === 'active')
     .map((m) => m.id)
     .sort()
-  if (memberId === payerId || !activeIds.includes(memberId) || !activeIds.includes(payerId))
-    throw new Error('This member cannot change the share')
+  if (memberId === payerId) throw new PurchasePositionError('payer')
+  if (!activeIds.includes(memberId)) throw new PurchasePositionError('inactive_member')
+  if (!activeIds.includes(payerId)) throw new PurchasePositionError('inactive_payer')
   const total = Money.fromMinor(purchase.amountMinor, purchase.currency)
   const included = (purchase.participants ?? []).filter((p) => p.included !== false)
   const fixed = included.filter((p) => p.shareAmountMinor !== null)
@@ -138,6 +202,8 @@ export function calculatePurchasePosition(
   }
   return {
     preview,
+    beforeMinor: before.get(memberId) ?? 0n,
+    beforeMode: split.mode,
     preserved,
     answer,
     activeIds,

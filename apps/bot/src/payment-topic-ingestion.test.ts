@@ -17,6 +17,7 @@ import {
   type PaymentTopicCandidate
 } from './payment-topic-ingestion'
 import { createAgentPaymentProposal } from './payment-proposals'
+import { purchaseReviewsOff } from './purchase-review-test-desk'
 
 function candidate(overrides: Partial<PaymentTopicCandidate> = {}): PaymentTopicCandidate {
   return {
@@ -155,6 +156,7 @@ function createPromptRepository(): TelegramPendingActionRepository {
 
 function createFinanceService(): FinanceCommandService {
   return {
+    purchaseReviews: purchaseReviewsOff(),
     previewPurchasePosition: async () => {
       throw new Error('Unexpected purchase review')
     },

@@ -453,6 +453,37 @@ describe('createMiniAppAdminService', () => {
     })
   })
 
+  test('keeps purchase review off while no bill carries the purchase balance', async () => {
+    const updates: (boolean | undefined)[] = []
+    const repo = repository()
+    const service = createMiniAppAdminService({
+      ...repo,
+      updateHouseholdBillingSettings: async (input) => {
+        updates.push(input.purchaseReviewEnabled)
+        return repo.updateHouseholdBillingSettings(input)
+      }
+    })
+    const save = (input: {
+      purchaseReviewEnabled?: boolean
+      paymentBalanceAdjustmentPolicy?: string
+    }) =>
+      service.updateSettings({
+        householdId: 'household-1',
+        actorIsAdmin: true,
+        rentDueDay: 21,
+        rentWarningDay: 18,
+        utilitiesDueDay: 5,
+        utilitiesReminderDay: 4,
+        timezone: 'Asia/Tbilisi',
+        ...input
+      })
+    await save({ purchaseReviewEnabled: true, paymentBalanceAdjustmentPolicy: 'utilities' })
+    await save({ purchaseReviewEnabled: true, paymentBalanceAdjustmentPolicy: 'separate' })
+    await save({ paymentBalanceAdjustmentPolicy: 'separate' })
+    await save({})
+    expect(updates).toEqual([true, false, false, undefined])
+  })
+
   test('accepts multiline custom assistant instructions', async () => {
     const service = createMiniAppAdminService(repository())
     const assistantTone = [

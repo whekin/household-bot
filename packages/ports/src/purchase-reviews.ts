@@ -106,6 +106,10 @@ export interface PurchaseReviewBillItem {
    * it; members with no share are left out. Null when a stored share is negative.
    */
   shares: ReadonlyMap<string, bigint> | null
+  /** Members answer for their own part of it (chip-in); changes go through the answer. */
+  chipIn: boolean
+  /** The bill it was confirmed into, when an admin has since moved it here. */
+  movedFrom: string | null
 }
 
 /**
@@ -195,6 +199,8 @@ export interface PurchaseReviewRepository {
     ReadonlyMap<string, NonNullable<PurchaseReviewBillRow['purchaseRate']>>
   >
   listOutstandingBills(): Promise<readonly PurchaseReviewBillRow[]>
+  /** Bills whose live card in the group is not finished yet, released ones included. */
+  listBillsWithCard(): Promise<readonly PurchaseReviewBillRow[]>
   getBill(billingPeriod: string): Promise<PurchaseReviewBillRow | null>
   /** The bill's row, created pending when there is none yet. */
   ensureBill(billingPeriod: string): Promise<PurchaseReviewBillRow>

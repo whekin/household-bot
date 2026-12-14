@@ -130,5 +130,21 @@ export {
 } from './payment-amounts'
 export { billingPeriodLockDate } from './cycle-exchange-rate'
 
-export { createPurchaseReviewService } from './purchase-review-service'
-export type { PurchasePositionRequest, PurchasePositionPreview } from './purchase-position'
+export { createPurchaseReviewDesk } from './purchase-review-desk'
+export { createPurchaseReviewService, reviewersProgress } from './purchase-review-service'
+export type {
+  PendingPurchaseReview,
+  PendingPurchaseReviewList,
+  PurchaseReviewList,
+  PurchaseReviewerProgress
+} from './purchase-review-service'
+export type {
+  PurchaseReviewDesk,
+  PurchaseReviewOutcome,
+  PurchaseReviewSummary
+} from './purchase-review-desk'
+export type {
+  PurchasePositionOptions,
+  PurchasePositionRequest,
+  PurchasePositionPreview
+} from './purchase-position'
