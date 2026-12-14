@@ -155,6 +155,14 @@ Spec: [HOUSEBOT-099](specs/HOUSEBOT-099-household-chores.md). Replaces the share
 - Trial: the sponge as the only live chore for two cycles; if it helps nobody act and
   answers no question, delete the feature before 1.0.
 
+## Purchase review — ready, off by default
+
+Spec: [HOUSEBOT-101](specs/HOUSEBOT-101-purchase-review.md).
+
+- Members check every shared purchase and approve the total before the bill goes out.
+- An admin turns it on in the mini app: «Аренда, даты и платежи» → «Проверка покупок перед
+  счётом». Try it for one bill, then decide whether it becomes the default.
+
 ## Deferred (Post-v1)
 
 - House wiki pages (Wi-Fi, rules, how-to).

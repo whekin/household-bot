@@ -41,10 +41,15 @@ A household setting turns this on: «Проверка покупок перед 
   evenly between everyone still ticked (the payer when ticked). Anyone whose share rises
   sees the purchase again.
 - With no answer, the bill waits, even after the due day. An objection holds the bill.
-- An admin may move a stuck purchase to the next bill. This is the only way out, and it
-  accepts nothing without a review. Today «перенести в другой счёт» (`setPurchaseBill`)
-  only pulls a purchase from a later bill into the open one and back, so phase 4 adds
-  "postpone to the next bill" for a purchase that belongs to the waiting bill.
+- The way out is an admin's, works only after the close day, and accepts nothing on
+  anyone's behalf:
+  - «Перенести в следующий счёт» moves one purchase; everyone reviews it there.
+  - «Не ждать остальных» moves every purchase that is not agreed and releases the bill
+    with the rest. A purchase is agreed when nobody objects to it and everyone whose share
+    in it is above zero has confirmed it: a missing check by someone who pays nothing for
+    it does not move it.
+  - A purchase already partly paid back cannot move. The release says which one before it
+    moves anything; that purchase has to be checked in this bill.
 - Cards, not a list, for reviewing (2026-12-12): one purchase per screen, so each gets
   attention; moving on always takes a decision. The whole list follows for the final
   approval (see Mini App).
@@ -103,8 +108,8 @@ A household setting turns this on: «Проверка покупок перед 
 - A split names the payer, and the finance service refuses a split whose payer is not
   active. When the payer is away or has left, members can only confirm or object; an
   admin moves the purchase if it holds the bill.
-- The payer has no share editor in the review. They confirm, or object and edit the
-  purchase as today.
+- The payer has no share editor in the review. They confirm, or edit the purchase as
+  today.
 
 ### What a review is tied to
 
@@ -138,12 +143,15 @@ A household setting turns this on: «Проверка покупок перед 
 
 ### Objections
 
-- «Не согласен» stores a review with status `disputed` and an optional note.
+- «Не согласен(а)» stores a review with status `disputed` and an optional note.
 - It holds the bill until one of these happens:
   - the member confirms;
   - the member withdraws the objection;
   - a core edit happens, which resets every review of the purchase;
-  - an admin moves the purchase to another bill.
+  - an admin moves the purchase to another bill, or stops waiting (see Decisions).
+- An objection stands when its author goes away or leaves; they are then listed among those
+  the bill waits for, and an admin has the way out.
+- On a purchase the viewer paid for, the mini app offers editing instead of an objection.
 
 ### Sign-off
 
@@ -262,66 +270,80 @@ A household setting turns this on: «Проверка покупок перед 
   uncommitted insert of the row while that check waits on the cycles. In that mode
   `writePurchaseReview` never inserts the row and fails when it is missing.
 
+## API
+
+`POST /api/miniapp/purchase-review`, one endpoint with an `action`: `get`, `confirm`,
+`object`, `approve`, `options`, `preview`, `change`, `postpone`, `release`.
+
+- The member comes from the Telegram session, never from the body. The desk
+  (`purchase-review-desk.ts`) checks the setting, the active membership, and that the
+  bill is one being reviewed: a waiting one, the open one, or the next one.
+- A request carries what the client showed (`version`, share, fingerprint, revision,
+  the purchases an admin saw as moving).
+  Those are compared under the locks; they never become stored amounts.
+- Every answer is the review as it is now plus an `outcome`, so a stale or repeated press
+  redraws the screen and the client never works out a result itself.
+- Exact share changes come from `preview`: new share, everyone else's change, and the
+  `revision` that `change` must repeat.
+
 ## Mini App
 
-- **Cards first, then the list.** The point is that each member looks at every purchase,
-  its split and their own share, quickly and with a little fun. A list puts too much on
-  one screen; reels-style scrolling lets a purchase go by unseen. So:
-  - Opening the review shows a stack of the purchases the viewer still has to check:
-    new ones, and ones that changed since («Доля изменилась», an edit, an objection
-    resolved).
-  - One purchase fills the screen: title, price, payer and date, the receipt photo if any,
-    every member's share, and in large type what it means for the viewer: «Вы должны Диме
-    3,25 ₾» or, on the viewer's own purchase, «Вам вернут 13,80 ₾».
-  - A segmented progress bar at the top, like stories, shows how many there are and which
-    one this is, so the stack never feels endless.
-  - Moving on always takes a decision. Swipe right, or «✓», confirms; the card leaves
-    with a «ВЕРНО» stamp. Swipe left, or «✎», opens the share sheet at once. The sheet's
-    «Позже» puts the card at the end of the stack; «Не согласен…» objects with a note.
-    «↶» brings the last card back.
-  - The first card ever wobbles left and right once with «← изменить · верно →»; the
-    buttons work without the gesture.
-  - Telegram's vertical swipe-to-close is turned off while the stack is open
-    (`disableVerticalSwipes`).
-- **The final list:** after the last card, the whole list for the bill:
-  - a summary that builds the purchase balance: «Вы оплатили 180,00 ₾ · ваша доля 245,00 ₾
-    · итог −65,00 ₾ в счёт». The same figure appears as the purchase line of the bill, so
-    the two always agree;
-  - every purchase as a row with the viewer's share, opening to the full split; any row
-    can still be changed;
-  - progress for the house: «Проверили 2 из 3 · ждём: Аня», and open objections;
-  - «Всё верно» approves the list (see Sign-off).
-  - The list is also where a member looks things up or compares purchases at any time.
-- **Entry points:**
-  - a banner on Home while something waits for the viewer;
-  - the Month tab;
-  - the bot button `startapp=review_<period>`.
-- **Share sheet:**
-  - modes «Поровну / Сумма / % / Не участвую», reusing `Segmented`, `AmountInput` and
-    `Slider` from the chip-in sheet;
-  - a live line «Остальным: Аня +2,50 ₾, Боб (оплатил) +2,50 ₾»;
-  - «Сохранить» saves and confirms.
-  - The payer's own purchase shows «✓» and «Не согласен» only.
+Code: `apps/miniapp/src/features/purchase-review/`.
+
+- **Cards first, then the list.** A list puts too much on one screen, and reels-style
+  scrolling lets a purchase go by unseen. One purchase is one till receipt on a dark
+  stage, with a segmented progress bar on top:
+  - title, payer and date, price, the viewer's share in large type, and one line that says
+    how the share came out; everyone's shares are on the receipt;
+  - «Всё верно» and «Изменить долю» are the main buttons; «Не согласен(а)» and «Позже» are
+    secondary. Swiping right confirms, left opens the share sheet; a short drag returns.
+    «Назад» reopens the previous card, and its decision can be changed;
+  - a purchase that came back says why: the share rose (with the old one), the purchase
+    changed, or it moved here from another bill;
+  - the viewer's own purchase offers «Всё верно» and «Изменить покупку» only.
+- Progress is the stored reviews, so closing the app loses nothing.
+- **The final list** has every purchase with its state, the viewer's total share, what they
+  paid, and the balance that goes into the bill. «Всё верно» approves it. Objections and
+  who is still to finish are shown below; an admin sees the two ways out after the close
+  day, each with a confirmation that says what will happen.
+- Separate states: nothing to review, approved and waiting for others, bill already out,
+  setting off, month closed, a broken split, no connection.
+- **Share sheet:** «Поровну / Сумма / % / Не участвую», the server's preview of the new
+  share and of who covers the difference, and a warning when someone else has to review
+  again. A change that arrives meanwhile reloads the sheet and says so.
+- **Entry points:** a banner on Home while something waits for the viewer, the held bill on
+  the Month tab, and `startapp=review_<period>`.
 - **Settings:** «Проверка покупок перед счётом» (admin), disabled under `separate`.
-- Copy: impersonal «вы», gender-neutral, terse.
+- Buttons do everything gestures do. Reduced motion, light and dark, and 320 px are
+  supported. Vertical swipe-to-close is off while the review is open.
+- Demo: `?scenario=review`, `review-early`, `review-waiting`.
 
 ## Bot
 
-- **A live card in the payments topic, edited in place:**
-  - posted on the close day while the bill waits;
-  - «Счёт за декабрь ждёт проверки покупок. Проверили 1 из 3. Ждём: Аня, Боб.»
-  - with an objection: «Возражение: «Пицца» — Боб»;
-  - button «Проверить покупки».
-- **Nudges:** a scheduled kind `purchase_review_nudge`.
-  - It runs daily at 10:00 local after the close day while the bill waits, and keeps going
-    after the due day.
-  - It mentions only the members who still owe a review or sign-off. It stops on release.
-- **Release:** the card becomes «Все проверили — вот счёт», followed by the plan and
-  payment card.
-- **Assistant:**
-  - `get_purchase_review_status` reports progress, who is waiting, any objections, and a
-    link.
-  - `get_bill_status` says the bill is waiting.
+Code: `purchase-review-notifier.ts`, run every minute as `purchase_review_messages` and
+after each review action. Every message is claimed in `processed_bot_messages`, so a
+restart neither repeats nor loses one; what Telegram refused is tried on the next tick.
+
+- **One live card in the payments topic, edited in place.**
+  - Posted from 9:00 to 21:00 on or after the close day while the bill waits. If deleted,
+    it is replaced once there is news.
+  - It shows each member with ✅ or ⏳ and the count. It never shows shares, and says only
+    that there is an objection, not whose or to what.
+  - After the release it is edited to «Покупки в счёте проверены» and left alone.
+- **Nudges are private**, between 10:00 and 21:00, only to members whose action is needed:
+  on days 1, 2 and 3 after the close day, then every third day. When the bot cannot write
+  to someone, the payments topic mentions them once per bill.
+- **An objection** reaches the payer in private once, with the note; silently at night.
+- **A broken split** (shares that do not add up) holds the bill too. The card and the Home
+  banner say so, and the nudge goes to whoever paid for it and to the admins.
+- **From the third day** each admin is told once who is not done and that they can stop
+  waiting.
+- **Nothing else about the held bill:** its scheduled reminder sends nothing. The exception
+  is utilities with no bills entered yet, where the reminder to enter them still goes out.
+  `/bill` and the personal bill say the bill waits, with a button to the review.
+- **Release:** the plan and payment card come as usual.
+- **Assistant:** `get_purchase_review` gives progress and a link; in a private chat also the
+  member's own unchecked purchases and shares. `get_bill_status` says the bill is waiting.
 - All messages use HTML with escaped names.
 
 ## Fix First
@@ -370,17 +392,9 @@ the plan explicitly.
 - The existing financial-consistency, utilities-plan, chip-in and history suites must
   still pass unchanged.
 
-## Phases
+## Status
 
-0. Fix plan invalidation to target the purchase's own bill.
-1. Domain: `purchase-review.ts`.
-2. DB: migration, repository, `core_version` bumps.
-3. Application: review service (list, confirm, object, change share, sign off) and
-   gate status on the dashboard.
-4. Gate wiring: dashboard `readOnly`, publisher skip, dispatch text, rent hold,
-   release and publish.
-5. Mini app: review screen, share sheet, sign-off, settings toggle.
-6. Bot: live card, nudges, assistant status tool.
+All phases are implemented. The setting is off everywhere by default.
 
 ## Rollout
 
