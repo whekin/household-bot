@@ -2,16 +2,16 @@ export const en = {
   loadingTitle: 'Opening your house',
   loadingBody: 'Checking it’s you…',
   joinTitle: 'Welcome to your household',
-  joinBody:
-    'You are not a member of {household} yet. Send a join request and wait for admin approval.',
+  joinBody: 'You’re not in {household} yet. Send a request and an admin will approve it.',
   pendingTitle: 'Join request sent',
-  pendingBody: 'Your request for {household} is pending admin approval.',
+  pendingBody:
+    '{household}: an admin still has to approve your request. The bot will write when it’s done.',
   openFromGroupTitle: 'Open this from your household group',
   openFromGroupBody:
-    'Use the join button from the household group setup message so the app knows which household you want to join.',
+    'The bot’s message in the household group has a “Join” button: it tells the app which household to open.',
   unexpectedErrorTitle: 'Unable to load the household app',
   unexpectedErrorBody:
-    'Retry in Telegram. If this keeps failing, ask the household admin to resend the join button.',
+    'Open it again from Telegram. If that doesn’t help, ask an admin for a new invite link.',
   dashboardLoadErrorTitle: 'Unable to load household data',
   viewLoadErrorTitle: 'Unable to load this screen',
   dashboardLoadErrorBody: 'Check your connection and try again.',
@@ -20,37 +20,33 @@ export const en = {
   joining: 'Sending request…',
   botLinkAction: 'Open bot chat',
   telegramOnlyTitle: 'Open this app from Telegram',
-  telegramOnlyBody:
-    'The real session gate needs Telegram mini app data. Local development falls back to a preview shell.',
+  telegramOnlyBody: 'That’s how it knows who you are and which household to show.',
   sessionExpiredTitle: 'Session expired',
-  sessionExpiredBody:
-    'Reload the mini app from Telegram to get a fresh secure session, then try again.'
+  sessionExpiredBody: 'Close the app and open it again from Telegram.'
 }
 
 export const ru: Record<keyof typeof en, string> = {
   loadingTitle: 'Открываем ваш дом',
   loadingBody: 'Проверяем, что это вы…',
   joinTitle: 'Добро пожаловать домой',
-  joinBody: 'Ты пока не в {household}. Отправь заявку и подожди, пока админ её одобрит.',
+  joinBody: 'Вы пока не в доме {household}. Отправьте заявку — админ её подтвердит.',
   pendingTitle: 'Заявка отправлена',
-  pendingBody: 'Твоя заявка в {household} ждёт подтверждения админа.',
-  openFromGroupTitle: 'Открой приложение из чата дома',
+  pendingBody: '{household}: заявка ждёт подтверждения админа. Бот напишет, когда всё готово.',
+  openFromGroupTitle: 'Откройте приложение из чата дома',
   openFromGroupBody:
-    'Нажми кнопку вступления в сообщении бота в группе дома — так приложение поймёт, куда ты вступаешь.',
+    'В группе дома есть сообщение бота с кнопкой «Вступить в дом» — через неё приложение узнает, какой дом открыть.',
   unexpectedErrorTitle: 'Не удалось загрузить приложение',
   unexpectedErrorBody:
-    'Попробуй ещё раз из Telegram. Если не помогает, попроси админа заново прислать кнопку вступления.',
+    'Откройте его ещё раз из Telegram. Не помогло — попросите у админа новую ссылку-приглашение.',
   dashboardLoadErrorTitle: 'Не удалось загрузить данные дома',
   viewLoadErrorTitle: 'Не удалось загрузить этот экран',
-  dashboardLoadErrorBody: 'Проверь подключение и попробуй ещё раз.',
+  dashboardLoadErrorBody: 'Проверьте подключение и попробуйте ещё раз.',
   householdFallback: 'этот дом',
   joinAction: 'Вступить в дом',
   joining: 'Отправляем заявку…',
   botLinkAction: 'Открыть чат с ботом',
-  telegramOnlyTitle: 'Открой приложение из Telegram',
-  telegramOnlyBody:
-    'Для настоящей проверки нужны данные Telegram Mini App, поэтому локально показываем демо-оболочку.',
+  telegramOnlyTitle: 'Откройте приложение из Telegram',
+  telegramOnlyBody: 'Так оно поймёт, кто вы и какой дом показать.',
   sessionExpiredTitle: 'Сессия истекла',
-  sessionExpiredBody:
-    'Перезапусти мини-приложение из Telegram, чтобы обновить сессию, и попробуй ещё раз.'
+  sessionExpiredBody: 'Закройте приложение и откройте его заново из Telegram.'
 }

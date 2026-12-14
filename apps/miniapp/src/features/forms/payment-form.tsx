@@ -214,8 +214,8 @@ export function PaymentEditor({
           </div>
         </section>
 
-        <div className="grid grid-cols-2 gap-3">
-          <Field label={copy.formPaymentWhat}>
+        <div className="flex flex-wrap gap-3">
+          <Field label={copy.formPaymentWhat} className="flex-[1_1_200px]">
             <Segmented
               value={draft.kind}
               onChange={(kind) => choose({ kind })}
@@ -226,7 +226,7 @@ export function PaymentEditor({
             />
           </Field>
           {entry ? null : (
-            <Field label={copy.formPaymentMonth}>
+            <Field label={copy.formPaymentMonth} className="flex-[1_1_110px]">
               <Select
                 value={draft.period}
                 onChange={(event) => choose({ period: event.target.value })}

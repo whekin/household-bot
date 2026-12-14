@@ -13,12 +13,14 @@
  */
 @theme {
   --color-*: initial;
+  --color-white: #ffffff;
 
   /* ── Light (default) ───────────────────────────────── */
 
   --color-background: #f3f1ec;
   --color-card: #ffffff;
   --color-elevated: #ece9e2;
+  --color-avatar: #dfdbd1;
   --color-overlay: rgb(23 23 27 / 0.45);
   --color-field: #f0ede7;
   --color-field-hover: #e6e2da;
@@ -44,6 +46,14 @@
   --color-hero-foreground: #ffffff;
   --color-hero-muted: #a9a69e;
   --color-hero-line: rgb(255 255 255 / 0.12);
+
+  /* Full-screen cards: a paper receipt on a dark stage, in both themes. */
+  --color-stage: #17171b;
+  --color-stage-foreground: #ffffff;
+  --color-stage-muted: #a9a69e;
+  --color-stage-line: rgb(255 255 255 / 0.14);
+  --color-paper: #ffffff;
+  --color-paper-line: rgb(23 23 27 / 0.16);
 
   /* Money and chore hues. */
   --color-util: #ffb547;
@@ -95,6 +105,8 @@
   --animate-rise: rise 420ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
   --animate-sheet-in: sheet-in 320ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
   --animate-fade-in: fade-in 200ms ease-out both;
+  --animate-deal: deal 340ms cubic-bezier(0.2, 0.9, 0.3, 1.15) both;
+  --animate-wobble: wobble 1500ms ease-in-out 500ms;
 
   @keyframes rise {
     from {
@@ -116,6 +128,32 @@
     }
   }
 
+  /* The next receipt comes up from the stack. */
+  @keyframes deal {
+    from {
+      opacity: 0.4;
+      transform: translateY(14px) scale(0.96);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+
+  /* Shows once that the card moves both ways. */
+  @keyframes wobble {
+    0%,
+    100% {
+      transform: none;
+    }
+    25% {
+      transform: translateX(34px) rotate(2.5deg);
+    }
+    65% {
+      transform: translateX(-30px) rotate(-2.2deg);
+    }
+  }
+
   @keyframes fade-in {
     from {
       opacity: 0;
@@ -131,6 +169,7 @@
   --color-background: #0f0f12;
   --color-card: #1a1a1f;
   --color-elevated: #24242b;
+  --color-avatar: #3a3a45;
   --color-overlay: rgb(0 0 0 / 0.6);
   --color-field: #24242b;
   --color-field-hover: #2e2e36;
@@ -154,6 +193,13 @@
   --color-hero-foreground: #f4f2ec;
   --color-hero-muted: #9c9991;
   --color-hero-line: rgb(255 255 255 / 0.1);
+
+  --color-stage: #08080a;
+  --color-stage-foreground: #f4f2ec;
+  --color-stage-muted: #9c9991;
+  --color-stage-line: rgb(255 255 255 / 0.12);
+  --color-paper: #212128;
+  --color-paper-line: rgb(255 255 255 / 0.18);
 
   --color-util: #ffb547;
   --color-util-soft: #3a2c12;
@@ -214,6 +260,20 @@ body {
 
 #root {
   min-height: 100dvh;
+}
+
+/* A torn till receipt: small teeth along the bottom edge. */
+@utility receipt-edge {
+  --tooth: 12px;
+  mask:
+    linear-gradient(#000 0 0) top / 100% calc(100% - var(--tooth) / 2) no-repeat,
+    conic-gradient(from -45deg at bottom, #000 90deg, #0000 0) bottom / var(--tooth)
+      calc(var(--tooth) / 2) repeat-x;
+}
+
+/* Dots between a name and its amount, the way a receipt prints them. */
+@utility receipt-leader {
+  background: radial-gradient(circle, currentColor 0.8px, #0000 1px) bottom / 6px 3px repeat-x;
 }
 
 @media (prefers-reduced-motion: reduce) {

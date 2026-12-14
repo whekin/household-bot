@@ -1,4 +1,4 @@
-import { Play, Square } from 'lucide-react'
+import { Lock, Play } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
@@ -38,6 +38,8 @@ export function CycleSheet({
   const { showToast } = useToast()
 
   const cycle = cycleState?.cycle ?? null
+  // The server refuses to close a month whose bill still waits for the purchase review.
+  const held = Boolean(cycle && dashboard?.purchaseReview?.period === cycle.period)
   const rentRule = cycleState?.rentRule ?? null
   const defaultPeriod = effectivePeriod ?? dashboard?.period ?? ''
   const defaultCurrency = adminSettings?.settings.settlementCurrency ?? 'GEL'
@@ -63,10 +65,7 @@ export function CycleSheet({
       await refresh()
     } catch (error) {
       if (!handleMiniAppRequestError(error)) {
-        showToast(
-          locale === 'ru' ? 'Не получилось открыть цикл.' : 'Failed to open billing cycle.',
-          'error'
-        )
+        showToast(copy.openCycleFailed, 'error')
       }
     } finally {
       setOpening(false)
@@ -76,9 +75,7 @@ export function CycleSheet({
   async function handleCloseCycle() {
     if (!initData || closing || !cycle) return
     const ok = await confirmDialog(
-      locale === 'ru'
-        ? `Закрыть расчётный цикл ${formatCyclePeriod(cycle.period, locale)}?`
-        : `Close the ${formatCyclePeriod(cycle.period, locale)} billing cycle?`
+      copy.closeCycleConfirm.replace('{period}', formatCyclePeriod(cycle.period, locale))
     )
     if (!ok) return
 
@@ -88,10 +85,7 @@ export function CycleSheet({
       await refresh()
     } catch (error) {
       if (!handleMiniAppRequestError(error)) {
-        showToast(
-          locale === 'ru' ? 'Не получилось закрыть цикл.' : 'Failed to close billing cycle.',
-          'error'
-        )
+        showToast(copy.closeCycleFailed, 'error')
       }
     } finally {
       setClosing(false)
@@ -107,10 +101,7 @@ export function CycleSheet({
               label={copy.billingCyclePeriod}
               value={formatCyclePeriod(cycle.period, locale)}
             />
-            <InfoRow
-              label={copy.currencyLabel}
-              value={copy.billingCycleStatus.replace('{currency}', cycle.currency)}
-            />
+            <InfoRow label={copy.currencyLabel} value={cycle.currency} />
             <InfoRow
               label={copy.currentCycleRentLabel}
               value={
@@ -121,13 +112,17 @@ export function CycleSheet({
             />
           </section>
 
+          <p className="text-sm text-muted-foreground">
+            {held ? copy.closeCycleHeld : copy.closeCycleHint}
+          </p>
           <Button
             variant="destructive"
             className="w-full"
             loading={closing}
+            disabled={held}
             onClick={() => void handleCloseCycle()}
           >
-            <Square className="size-4" aria-hidden />
+            <Lock className="size-4" aria-hidden />
             {closing ? copy.closingCycle : copy.closeCycleAction}
           </Button>
         </div>

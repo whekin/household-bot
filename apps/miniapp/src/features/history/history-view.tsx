@@ -13,7 +13,7 @@ import { UtilityEditor } from '@/features/forms/bill-form'
 import { useBalanceStatement } from '@/features/statement/use-balance-statement'
 import { useI18n } from '@/i18n/context'
 import { cn } from '@/lib/cn'
-import { formatFriendlyDate, formatTodayParts } from '@/lib/dates'
+import { formatFriendlyDate, formatPeriodWithYear, formatTodayParts } from '@/lib/dates'
 import { majorStringToMinor } from '@/lib/money'
 import { haptics } from '@/telegram/webapp'
 import {
@@ -27,7 +27,7 @@ import {
 } from './entries'
 import { EntrySheet } from './entry-sheet'
 import { PastMonthSheet } from './past-month-sheet'
-import { cycleHistoryStatus, formatHistoryPeriod, type CycleHistoryEntry } from './past-months'
+import { cycleHistoryStatus, type CycleHistoryEntry } from './past-months'
 
 type Filter = 'all' | 'buys' | 'bills' | 'payments'
 
@@ -185,7 +185,7 @@ export function HistoryView() {
                         <span className="block truncate text-[15px] font-medium">
                           {entryTitle(entry, copy)}
                         </span>
-                        <span className="block truncate text-xs text-faint">{sub}</span>
+                        <span className="block text-pretty text-xs text-faint">{sub}</span>
                       </span>
                       <span className="shrink-0 text-right">
                         <span className="block text-[15px] font-semibold tabular-nums">
@@ -225,7 +225,7 @@ export function HistoryView() {
                   >
                     <span className="min-w-0 flex-1">
                       <span className="block text-[15px] font-medium first-letter:uppercase">
-                        {formatHistoryPeriod(cycle.period, locale)}
+                        {formatPeriodWithYear(cycle.period, locale)}
                       </span>
                       <span
                         className={cn(

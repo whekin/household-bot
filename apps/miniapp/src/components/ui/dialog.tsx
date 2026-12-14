@@ -2,6 +2,7 @@ import * as DialogPrimitive from '@radix-ui/react-dialog'
 import { X } from 'lucide-react'
 import type { ReactNode } from 'react'
 
+import { useI18n } from '@/i18n/context'
 import { cn } from '@/lib/cn'
 
 /**
@@ -23,6 +24,7 @@ export function Sheet({
   children: ReactNode
   footer?: ReactNode
 }) {
+  const { copy } = useI18n()
   return (
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
       <DialogPrimitive.Portal>
@@ -60,7 +62,7 @@ export function Sheet({
             </div>
             <DialogPrimitive.Close
               className="flex size-8 shrink-0 items-center justify-center rounded-full bg-elevated text-muted-foreground transition-colors active:bg-field-hover"
-              aria-label="Close"
+              aria-label={copy.closeEditorAction}
             >
               <X className="size-4" />
             </DialogPrimitive.Close>

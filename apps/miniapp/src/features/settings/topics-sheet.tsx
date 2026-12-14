@@ -16,12 +16,10 @@ export function topicRoleLabel(role: MiniAppTopicBinding['role'], copy: Copy): s
 }
 
 function TopicGroup({
-  label,
   topics,
   copy,
   bound
 }: {
-  label: string
   topics: readonly MiniAppTopicBinding[]
   copy: Copy
   bound: boolean
@@ -30,7 +28,6 @@ function TopicGroup({
 
   return (
     <div className="space-y-2">
-      <p className="text-[13px] font-semibold text-muted-foreground">{label}</p>
       {topics.map((topic) => (
         <div
           key={topic.role}
@@ -42,9 +39,9 @@ function TopicGroup({
             <p className="truncate text-sm font-semibold text-foreground">
               {topicRoleLabel(topic.role, copy)}
             </p>
-            <p className="truncate text-xs text-faint">
-              {bound ? topic.topicName || copy.topicBound : copy.topicUnbound}
-            </p>
+            {bound && topic.topicName ? (
+              <p className="truncate text-xs text-faint">{topic.topicName}</p>
+            ) : null}
           </div>
           <Badge tone={bound ? 'primary' : 'neutral'}>
             {bound ? copy.topicBound : copy.topicUnbound}
@@ -63,7 +60,7 @@ export function TopicsSheet({
   onOpenChange: (open: boolean) => void
 }) {
   const { adminSettings } = useDashboard()
-  const { copy, locale } = useI18n()
+  const { copy } = useI18n()
 
   const topics = adminSettings?.topics ?? []
   const connectedTopics = topics.filter((topic) => Boolean(topic.telegramThreadId))
@@ -74,13 +71,13 @@ export function TopicsSheet({
       <div className="space-y-4">
         <p className="text-sm text-muted-foreground">{copy.topicBindingsBody}</p>
         <p className="text-xs text-faint">
-          {locale === 'ru'
-            ? `${connectedTopics.length} из ${topics.length} подключены`
-            : `${connectedTopics.length} of ${topics.length} connected`}
+          {copy.houseTopicsHint
+            .replace('{connected}', String(connectedTopics.length))
+            .replace('{total}', String(topics.length))}
         </p>
 
-        <TopicGroup label={copy.topicBound} topics={connectedTopics} copy={copy} bound />
-        <TopicGroup label={copy.topicUnbound} topics={unboundTopics} copy={copy} bound={false} />
+        <TopicGroup topics={connectedTopics} copy={copy} bound />
+        <TopicGroup topics={unboundTopics} copy={copy} bound={false} />
       </div>
     </Sheet>
   )

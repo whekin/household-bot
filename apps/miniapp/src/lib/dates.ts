@@ -6,6 +6,11 @@ function localeTag(locale: Locale): string {
   return locale === 'ru' ? 'ru-RU' : 'en-US'
 }
 
+/** «январь 2027», not «январь 2027 г.»: dates go inside sentences, next to full stops. */
+function formatDate(date: Date, locale: Locale, options: Intl.DateTimeFormatOptions): string {
+  return new Intl.DateTimeFormat(localeTag(locale), options).format(date).replace(/\s*г\.$/, '')
+}
+
 function formatCalendarDate(
   year: number,
   month: number,
@@ -26,12 +31,12 @@ function formatCalendarDate(
 
   const includeYear = year !== new Date().getUTCFullYear()
 
-  return new Intl.DateTimeFormat(localeTag(locale), {
+  return formatDate(new Date(Date.UTC(year, month - 1, day)), locale, {
     month: 'long',
     day: 'numeric',
     ...(includeYear ? { year: 'numeric' } : {}),
     timeZone: 'UTC'
-  }).format(new Date(Date.UTC(year, month - 1, day)))
+  })
 }
 
 export function parsePeriod(period: string): { year: number; month: number } | null {
@@ -164,11 +169,11 @@ export function formatFriendlyDate(value: string, locale: Locale): string {
 
   const includeYear = date.getFullYear() !== new Date().getFullYear()
 
-  return new Intl.DateTimeFormat(localeTag(locale), {
+  return formatDate(date, locale, {
     month: 'long',
     day: 'numeric',
     ...(includeYear ? { year: 'numeric' } : {})
-  }).format(date)
+  })
 }
 
 export function formatCyclePeriod(period: string, locale: Locale): string {
@@ -180,8 +185,20 @@ export function formatCyclePeriod(period: string, locale: Locale): string {
   const date = new Date(Date.UTC(parsed.year, parsed.month - 1, 1))
   const includeYear = parsed.year !== new Date().getUTCFullYear()
 
-  return new Intl.DateTimeFormat(localeTag(locale), {
+  return formatDate(date, locale, {
     month: 'long',
-    ...(includeYear ? { year: 'numeric' } : {})
-  }).format(date)
+    ...(includeYear ? { year: 'numeric' } : {}),
+    timeZone: 'UTC'
+  })
+}
+
+/** The same with the year always shown, for lists of past months. */
+export function formatPeriodWithYear(period: string, locale: Locale): string {
+  const parsed = parsePeriod(period)
+  if (!parsed) return period
+  return formatDate(new Date(Date.UTC(parsed.year, parsed.month - 1, 1)), locale, {
+    month: 'long',
+    year: 'numeric',
+    timeZone: 'UTC'
+  })
 }

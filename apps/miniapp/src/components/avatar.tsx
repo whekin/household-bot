@@ -26,7 +26,7 @@ export function Avatar({
       aria-hidden
       className={cn(
         'flex size-9 shrink-0 items-center justify-center rounded-full text-xs font-bold',
-        me ? 'bg-primary text-primary-foreground' : 'bg-elevated text-foreground',
+        me ? 'bg-primary text-primary-foreground' : 'bg-avatar text-foreground',
         className
       )}
     >

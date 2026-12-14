@@ -54,7 +54,7 @@ export function MembersSheet({
 }) {
   const { initData, handleMiniAppRequestError } = useSession()
   const { dashboard, adminSettings, effectivePeriod, refresh } = useDashboard()
-  const { copy, locale } = useI18n()
+  const { copy } = useI18n()
   const { showToast } = useToast()
 
   const [editMemberId, setEditMemberId] = useState<string | null>(null)
@@ -115,9 +115,7 @@ export function MembersSheet({
     }
     if (form.status === 'left' && currentMember.status !== 'left') {
       const ok = await confirmDialog(
-        locale === 'ru'
-          ? `Отметить участника ${currentMember.displayName} как выехавшего?`
-          : `Mark ${currentMember.displayName} as left?`
+        copy.memberLeftConfirm.replace('{name}', currentMember.displayName)
       )
       if (!ok) return
     }
@@ -136,11 +134,7 @@ export function MembersSheet({
       )
       if (form.daysPresent !== currentDaysPresent) {
         if (!period) {
-          throw new Error(
-            locale === 'ru'
-              ? 'Нет активного расчетного периода для сохранения дней присутствия.'
-              : 'No billing period available to save presence days.'
-          )
+          throw new Error(copy.houseCycleNone)
         }
         await updateMiniAppMemberPresenceDays(initData, currentMember.id, period, form.daysPresent)
       }
@@ -158,10 +152,7 @@ export function MembersSheet({
       setEditMemberId(null)
     } catch (error) {
       if (!handleMiniAppRequestError(error)) {
-        showToast(
-          locale === 'ru' ? 'Не получилось сохранить участника.' : 'Failed to save member.',
-          'error'
-        )
+        showToast(copy.memberSaveFailed, 'error')
       }
     } finally {
       setSaving(false)
@@ -172,7 +163,7 @@ export function MembersSheet({
     <Sheet
       open={open}
       onOpenChange={handleSheetOpenChange}
-      title={editingMember ? copy.inspectMemberTitle : copy.membersTitle}
+      title={editingMember ? editingMember.displayName : copy.membersTitle}
       footer={
         editingMember ? (
           <div className="flex justify-end gap-2">
@@ -267,11 +258,6 @@ export function MembersSheet({
 
           <section className="space-y-2 rounded-xl bg-elevated p-3">
             <p className="text-xs font-medium text-muted-foreground">{copy.presenceSummaryLabel}</p>
-            <SummaryRow
-              label={copy.memberStatusLabel}
-              value={memberStatusLabel(form.status, copy)}
-            />
-            <SummaryRow label={copy.presenceDaysLabel} value={String(form.daysPresent)} />
             <SummaryRow
               label={copy.presenceDefaultLabel}
               value={String(defaultPresenceDaysForStatus(form.status, period))}

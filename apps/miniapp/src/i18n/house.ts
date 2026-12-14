@@ -1,6 +1,5 @@
 /** Copy for the House screen. */
 export const en = {
-  houseCount: '{count} housemates',
   houseRequests: 'Waiting to join: {names}',
   houseRequestsAction: 'Review',
   housePeople: 'Housemates',
@@ -31,7 +30,6 @@ export const en = {
 }
 
 export const ru: typeof en = {
-  houseCount: 'Соседей: {count}',
   houseRequests: 'Хотят присоединиться: {names}',
   houseRequestsAction: 'Посмотреть',
   housePeople: 'Соседи',
@@ -56,7 +54,7 @@ export const ru: typeof en = {
   houseCategoriesHint: 'используется: {count}',
   houseCycle: 'Расчётный месяц',
   houseCycleNone: 'Месяц не открыт',
-  houseTopics: 'Темы в Telegram',
+  houseTopics: 'Топики в Telegram',
   houseTopicsHint: 'подключено {connected} из {total}',
   houseLive: 'Подключено к вашей группе в Telegram'
 }

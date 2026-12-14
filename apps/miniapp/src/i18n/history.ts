@@ -1,7 +1,7 @@
 /** Copy for the History screen and its sheets. */
 export const en = {
   historyFilterAll: 'All',
-  historyFilterBuys: 'Shared buys',
+  historyFilterBuys: 'Purchases',
   historyFilterBills: 'Bills',
   historyFilterPayments: 'Payments',
   historyOpenOnly: 'Not paid back',
@@ -29,7 +29,7 @@ export const en = {
   entryPaidBack: 'paid back',
   entryOriginal: 'Entered as {amount}',
   purchaseBillMonthLabel: 'In the bill for',
-  entryBillLater: 'Added after the {month} bill closed, so it goes into the next one.',
+  entryBillLater: 'Goes into the next bill, not the {month} one.',
   entryBillMovedIn: 'An admin counted it in the {month} bill.',
   entryBillMoveIn: 'Count it in the {month} bill',
   entryBillMoveInConfirm:
@@ -44,12 +44,12 @@ export const en = {
   pastMonthLeft: 'Left',
   pastMonthRent: 'Rent',
   pastMonthUtilities: 'Utilities',
-  pastMonthBuys: 'Shared buys',
+  pastMonthBuys: 'Purchases',
   pastMonthPeople: 'Everyone',
   pastMonthBuyers: 'Who bought for the house',
   pastMonthPersonLine: 'rent {rent} · utilities {utilities}',
   pastMonthPeopleHint:
-    'On the right, what each person paid. Shared buys follow the statement; tap a person to open it.',
+    'On the right, what each person paid. Purchases follow the statement; tap a person to open it.',
   pastMonthEarlier: 'Saved before detailed history existed, so some numbers are estimates.'
 }
 
@@ -78,12 +78,12 @@ export const ru: typeof en = {
   entrySplitEqual: 'Поровну',
   entrySplitCustom: 'Свои суммы',
   entryShares: 'Кто сколько должен',
-  entryBought: 'купил(а)',
-  entryOwes: 'должен(а) {amount}',
-  entryPaidBack: 'вернул(а)',
+  entryBought: 'оплачено',
+  entryOwes: 'долг {amount}',
+  entryPaidBack: 'возвращено',
   entryOriginal: 'Внесено как {amount}',
   purchaseBillMonthLabel: 'В счёте за',
-  entryBillLater: 'Внесена после закрытия счёта за {month}, поэтому войдёт в следующий.',
+  entryBillLater: 'Войдёт в следующий счёт, а не в счёт за {month}.',
   entryBillMovedIn: 'Админ засчитал её в счёт за {month}.',
   entryBillMoveIn: 'Засчитать в счёт за {month}',
   entryBillMoveInConfirm:

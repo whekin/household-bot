@@ -85,7 +85,7 @@ export function CategoriesSheet({
 }) {
   const { initData, handleMiniAppRequestError } = useSession()
   const { adminSettings, refresh } = useDashboard()
-  const { copy, locale } = useI18n()
+  const { copy } = useI18n()
   const { showToast } = useToast()
 
   const [editingSlug, setEditingSlug] = useState<string | null>(null)
@@ -148,10 +148,7 @@ export function CategoriesSheet({
       closeCategoryEditor()
     } catch (error) {
       if (!handleMiniAppRequestError(error)) {
-        showToast(
-          locale === 'ru' ? 'Не получилось сохранить категорию.' : 'Failed to save category.',
-          'error'
-        )
+        showToast(copy.categorySaveFailed, 'error')
       }
     } finally {
       setSaving(false)
@@ -159,7 +156,7 @@ export function CategoriesSheet({
   }
 
   const editorTitle =
-    editingSlug === NEW_CATEGORY_SLUG ? copy.addCategoryAction : copy.editCategoryAction
+    editingSlug === NEW_CATEGORY_SLUG ? copy.newCategoryTitle : copy.editCategoryTitle
 
   return (
     <Sheet
@@ -197,7 +194,7 @@ export function CategoriesSheet({
               onChange={(event) => setForm((prev) => ({ ...prev, name: event.target.value }))}
             />
           </Field>
-          <Field label="Provider">
+          <Field label={copy.categoryProviderLabel}>
             <Input
               value={form.providerName}
               onChange={(event) =>
@@ -205,7 +202,7 @@ export function CategoriesSheet({
               }
             />
           </Field>
-          <Field label="Customer / account number">
+          <Field label={copy.categoryAccountLabel}>
             <Input
               value={form.customerNumber}
               onChange={(event) =>
@@ -213,7 +210,7 @@ export function CategoriesSheet({
               }
             />
           </Field>
-          <Field label="Payment link">
+          <Field label={copy.categoryPaymentLinkLabel}>
             <Input
               value={form.paymentLink}
               onChange={(event) =>
@@ -221,13 +218,13 @@ export function CategoriesSheet({
               }
             />
           </Field>
-          <Field label="Note">
+          <Field label={copy.categoryNoteLabel} hint={copy.categoryNoteHint}>
             <Textarea
               value={form.note}
               onChange={(event) => setForm((prev) => ({ ...prev, note: event.target.value }))}
             />
           </Field>
-          <Field label="Sort order">
+          <Field label={copy.categoryOrderLabel}>
             <Input
               type="number"
               value={String(form.sortOrder)}

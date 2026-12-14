@@ -10,7 +10,8 @@ import { cn } from '@/lib/cn'
 import { majorStringToMinor } from '@/lib/money'
 import { formatSignedMoney } from '@/features/statement/signed-money'
 import { monthSummary, statementMonth } from '@/features/statement/statement-model'
-import { cycleHistoryStatus, formatHistoryPeriod, type CycleHistoryEntry } from './past-months'
+import { formatPeriodWithYear } from '@/lib/dates'
+import { cycleHistoryStatus, type CycleHistoryEntry } from './past-months'
 
 /**
  * A closed month as it was settled: totals, each person's shares and payments, and
@@ -39,7 +40,7 @@ export function PastMonthSheet({
       onOpenChange={onOpenChange}
       title={
         <span className="inline-block first-letter:uppercase">
-          {formatHistoryPeriod(cycle.period, locale)}
+          {formatPeriodWithYear(cycle.period, locale)}
         </span>
       }
       description={

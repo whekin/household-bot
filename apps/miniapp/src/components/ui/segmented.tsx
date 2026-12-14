@@ -46,7 +46,7 @@ export function Segmented<T extends string>({
               onChange(option.value)
             }}
             className={cn(
-              'flex flex-1 items-center justify-center gap-1.5 rounded-[10px] px-3 text-[13px] font-semibold transition-colors disabled:opacity-50',
+              'flex flex-1 items-center justify-center gap-1.5 rounded-[10px] px-1.5 text-[13px] font-semibold transition-colors disabled:opacity-50',
               active ? 'bg-card text-foreground shadow-sm' : 'text-faint'
             )}
           >

@@ -18,7 +18,7 @@ export function PendingMembersSheet({
 }) {
   const { initData, handleMiniAppRequestError } = useSession()
   const { pendingMembers, refresh } = useDashboard()
-  const { copy, locale } = useI18n()
+  const { copy } = useI18n()
   const { showToast } = useToast()
 
   const [approvingId, setApprovingId] = useState<string | null>(null)
@@ -32,10 +32,7 @@ export function PendingMembersSheet({
       await refresh()
     } catch (error) {
       if (!handleMiniAppRequestError(error)) {
-        showToast(
-          locale === 'ru' ? 'Не получилось подтвердить участника.' : 'Failed to approve member.',
-          'error'
-        )
+        showToast(copy.approveMemberFailed, 'error')
       }
     } finally {
       setApprovingId(null)
@@ -50,10 +47,7 @@ export function PendingMembersSheet({
       await refresh()
     } catch (error) {
       if (!handleMiniAppRequestError(error)) {
-        showToast(
-          locale === 'ru' ? 'Не получилось отклонить участника.' : 'Failed to reject member.',
-          'error'
-        )
+        showToast(copy.rejectMemberFailed, 'error')
       }
     } finally {
       setRejectingId(null)

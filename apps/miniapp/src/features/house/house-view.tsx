@@ -141,10 +141,7 @@ export function HouseView() {
         </button>
       ) : null}
 
-      <Group
-        title={copy.housePeople}
-        hint={copy.houseCount.replace('{count}', String(people.length))}
-      >
+      <Group title={copy.housePeople}>
         <ul>
           {people.map((member) => {
             const settings = weights.get(member.memberId)
