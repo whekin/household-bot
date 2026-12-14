@@ -178,7 +178,10 @@ const SCENARIO_LABELS: Record<string, string> = {
   'utilities-due': 'Utilities due',
   'rent-due': 'Rent due',
   'all-set': 'All paid up',
-  overdue: 'Overdue'
+  overdue: 'Overdue',
+  review: 'Review: the bill waits',
+  'review-early': 'Review: list still open',
+  'review-waiting': 'Review: waiting for others'
 }
 
 function TestingSheet({

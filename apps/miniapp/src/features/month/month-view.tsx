@@ -13,6 +13,7 @@ import {
 import { useMemo, useState, type ReactNode } from 'react'
 
 import { closeMiniAppPaymentPeriod } from '@/api'
+import { useAppNav } from '@/app/app-nav'
 import { useDashboard } from '@/app/dashboard-context'
 import { useReadySession, useSession } from '@/app/session-context'
 import { Avatar } from '@/components/avatar'
@@ -132,7 +133,8 @@ export function MonthView() {
 
   const utilities = model.utilities
   const rent = model.rent
-  const waiting = dashboard.purchaseReview?.kind
+  const held = dashboard.purchaseReview ?? null
+  const waiting = held?.kind
   const activeCount = utilities.members.length
   const rate = fxRateFromMicros(dashboard.rentFxRateMicros)
 
@@ -144,13 +146,13 @@ export function MonthView() {
         </h2>
         <p className="text-sm text-muted-foreground">
           {waiting === 'utilities'
-            ? copy.reviewUtilities
+            ? copy.reviewHeldUtilities
             : copy.monthUtilitiesProgress
                 .replace('{paid}', String(utilities.paidCount))
                 .replace('{count}', String(activeCount))}
           {' · '}
           {waiting === 'rent'
-            ? copy.reviewRent
+            ? copy.reviewHeldRent
             : rent.opened
               ? copy.monthRentProgress
                   .replace('{paid}', String(rent.paidCount))
@@ -162,7 +164,11 @@ export function MonthView() {
         </p>
       </header>
 
-      <KindCard status={utilities} currency={currency} waiting={waiting === 'utilities'}>
+      <KindCard
+        status={utilities}
+        currency={currency}
+        heldFor={held?.kind === 'utilities' ? held.period : null}
+      >
         <div className="mt-4">
           <SubHeading>{copy.monthBills}</SubHeading>
           {model.bills.length === 0 && model.missingBills.length === 0 ? (
@@ -184,11 +190,13 @@ export function MonthView() {
                         </span>
                       ) : null}
                     </span>
-                    <span className="flex -space-x-1.5">
-                      {entry.assignees.map((assignee) => (
+                    <span className="isolate flex -space-x-1.5">
+                      {entry.assignees.map((assignee, index) => (
                         <span
                           key={`${assignee.memberId}:${assignee.amountMajor}`}
                           className="relative"
+                          // Earlier avatars lie on top, so the next one never hides a paid mark.
+                          style={{ zIndex: entry.assignees.length - index }}
                         >
                           <Avatar
                             name={assignee.displayName}
@@ -264,28 +272,29 @@ export function MonthView() {
         </div>
       </KindCard>
 
-      {waiting !== 'rent' && (
-        <KindCard
-          status={rent}
-          currency={currency}
-          extra={
-            dashboard.rentSourceCurrency !== currency && rate
-              ? copy.payRentFx
-                  .replace(
-                    '{source}',
-                    formatMoney(dashboard.rentSourceAmountMajor, dashboard.rentSourceCurrency)
-                  )
-                  .replace('{rate}', rate)
-              : null
-          }
-        >
+      <KindCard
+        status={rent}
+        currency={currency}
+        heldFor={held?.kind === 'rent' ? held.period : null}
+        extra={
+          dashboard.rentSourceCurrency !== currency && rate
+            ? copy.payRentFx
+                .replace(
+                  '{source}',
+                  formatMoney(dashboard.rentSourceAmountMajor, dashboard.rentSourceCurrency)
+                )
+                .replace('{rate}', rate)
+            : null
+        }
+      >
+        {waiting !== 'rent' && (
           <PeopleList
             status={rent}
             currency={currency}
             onSelect={(row) => openMember('rent', rent, row)}
           />
-        </KindCard>
-      )}
+        )}
+      </KindCard>
 
       {model.earlier.length > 0 ? (
         <section className="animate-rise rounded-[24px] bg-danger-soft p-4 text-danger-ink">
@@ -451,19 +460,37 @@ function SubHeading({ children }: { children: ReactNode }) {
 /** One kind of payment for the whole house: dates, progress, and its contents. */
 function KindCard({
   status,
-  waiting = false,
+  heldFor,
   currency,
   extra,
   children
 }: {
-  waiting?: boolean
+  /** The bill whose purchases are still being checked: until then there are no amounts. */
+  heldFor: string | null
   status: KindStatus
   currency: 'USD' | 'GEL'
   extra?: string | null
   children: ReactNode
 }) {
   const { copy, locale } = useI18n()
-  if (waiting) return <section className="rounded-[24px] bg-card p-4">{children}</section>
+  const { openReview } = useAppNav()
+  if (heldFor)
+    return (
+      <section className="animate-rise rounded-[24px] bg-card p-4">
+        <div className="flex items-center gap-3">
+          <KindIcon kind={status.kind} />
+          <div className="min-w-0 flex-1">
+            <h3 className="text-[17px] font-semibold">{kindLabel(status.kind, copy)}</h3>
+            <p className="text-[13px] text-buys-ink">{copy.reviewHeldUtilities}</p>
+          </div>
+        </div>
+        <p className="mt-3 text-sm text-muted-foreground">{copy.reviewHeldBody}</p>
+        <Button size="sm" variant="secondary" className="mt-3" onClick={() => openReview(heldFor)}>
+          {copy.reviewOpenAction}
+        </Button>
+        {children}
+      </section>
+    )
   const due = majorStringToMinor(status.totalDueMajor)
   const paid = majorStringToMinor(status.totalPaidMajor)
   const percent = due > 0n ? Number((paid * 100n) / due) : 0

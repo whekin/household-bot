@@ -7,6 +7,7 @@ import {
 } from '@household/domain'
 
 import { majorStringToMinor, minorToMajorString } from '@/lib/money'
+import { demoReviewSummaries, type DemoReviewScenario } from './purchase-review-demo'
 import type {
   ChipInCommand,
   ContributionCommand,
@@ -26,13 +27,21 @@ import type {
  * (members, bills, purchases, payments) so every screen reads the same story:
  * what Home says you owe is what Month and History add up to.
  */
-export type DemoScenarioId = 'utilities-due' | 'rent-due' | 'all-set' | 'overdue'
+export type DemoScenarioId =
+  | 'utilities-due'
+  | 'rent-due'
+  | 'all-set'
+  | 'overdue'
+  | DemoReviewScenario
 
 export const demoScenarioIds: readonly DemoScenarioId[] = [
   'utilities-due',
   'rent-due',
   'all-set',
-  'overdue'
+  'overdue',
+  'review',
+  'review-early',
+  'review-waiting'
 ]
 
 type DemoScenarioState = {
@@ -323,6 +332,22 @@ const scenarioFacts: Record<DemoScenarioId, ScenarioFacts> = {
     utilitiesPaid: { 'member-chorb': 8333, 'member-el': 14734 },
     rentPaid: {},
     overdueUtilities: { 'demo-member': 4000 }
+  },
+  /* The bill is entered but waits for its purchases; see purchase-review-demo.ts. */
+  review: { today: 2, purchases: [CLEANING], plan: [], utilitiesPaid: {}, rentPaid: {} },
+  'review-waiting': { today: 3, purchases: [CLEANING], plan: [], utilitiesPaid: {}, rentPaid: {} },
+  /* Nothing waits yet: purchases for the next bill are checked as they come in. */
+  'review-early': {
+    today: 23,
+    purchases: [
+      CLEANING,
+      { ...HEATER, resolved: true },
+      { ...FILTERS, resolved: true },
+      { ...PARTY_GROCERIES, resolved: true }
+    ],
+    plan: UTILITY_PLAN,
+    utilitiesPaid: ALL_UTILITIES_PAID,
+    rentPaid: { 'demo-member': RENT_SHARE, 'member-chorb': RENT_SHARE, 'member-el': RENT_SHARE }
   }
 }
 
@@ -962,6 +987,7 @@ function buildAdminSettings(): MiniAppAdminSettingsPayload {
       householdId: 'demo-household',
       settlementCurrency: 'GEL',
       paymentBalanceAdjustmentPolicy: 'utilities',
+      purchaseReviewEnabled: true,
       rentAmountMinor: '87500',
       rentCurrency: 'USD',
       rentDueDay: RENT_DUE_DAY,
@@ -1052,6 +1078,22 @@ export function getDemoScenarioDefaultToday(
   return `${period}-${pad(scenarioFacts[id].today)}`
 }
 
+/** A bill under review has no amounts yet, the way the bot answers. */
+function withPurchaseReviews(id: DemoScenarioId, dashboard: MiniAppDashboard): MiniAppDashboard {
+  const purchaseReviews = demoReviewSummaries(id, dashboard.period, demoMember.id)
+  const held = purchaseReviews.find((review) => review.closed)
+  return {
+    ...dashboard,
+    purchaseReviews,
+    ...(held
+      ? {
+          utilityBillingPlan: null,
+          purchaseReview: { kind: held.kind, period: held.period }
+        }
+      : {})
+  }
+}
+
 export function getDemoScenarioState(
   id: DemoScenarioId,
   overrides: DemoStateOverrides = {}
@@ -1063,7 +1105,10 @@ export function getDemoScenarioState(
   const statement = buildStatement(period, scenarioFacts[id])
 
   return {
-    dashboard: buildDashboard(period, todayDay, scenarioFacts[id], statement),
+    dashboard: withPurchaseReviews(
+      id,
+      buildDashboard(period, todayDay, scenarioFacts[id], statement)
+    ),
     statement,
     pendingMembers,
     adminSettings: buildAdminSettings(),
@@ -1237,3 +1282,9 @@ export function demoChipInCommand(
     equalAllMajor: major(all.get('demo-member') ?? 0n)
   }
 }
+
+export {
+  demoPurchaseReviewCommand,
+  demoSharePreview,
+  demoShareOptions
+} from './purchase-review-demo'

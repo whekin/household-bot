@@ -32,6 +32,7 @@ export type BillingFormState = {
   householdName: string
   settlementCurrency: 'USD' | 'GEL'
   paymentBalanceAdjustmentPolicy: 'utilities' | 'rent' | 'separate'
+  purchaseReviewEnabled: boolean
   rentAmountMajor: string
   rentCurrency: 'USD' | 'GEL'
   rentDueDay: number
@@ -78,6 +79,7 @@ export function buildBillingFormValue(
     settlementCurrency: settings?.settings.settlementCurrency ?? 'GEL',
     paymentBalanceAdjustmentPolicy:
       settings?.settings.paymentBalanceAdjustmentPolicy ?? 'utilities',
+    purchaseReviewEnabled: settings?.settings.purchaseReviewEnabled ?? false,
     rentAmountMajor: settings
       ? minorToMajorString(BigInt(settings.settings.rentAmountMinor ?? '0'))
       : '',
@@ -128,7 +130,7 @@ export function BillingSettingsSheet({
   const session = useReadySession()
   const { initData, handleHouseholdLocaleChange, handleMiniAppRequestError } = useSession()
   const { adminSettings, cycleState, dashboard, refresh } = useDashboard()
-  const { copy, locale } = useI18n()
+  const { copy } = useI18n()
   const { showToast } = useToast()
 
   const [form, setForm] = useState<BillingFormState>(() => buildBillingFormValue(adminSettings))
@@ -187,6 +189,8 @@ export function BillingSettingsSheet({
   }, [open, dashboard?.period, cycleState, initData, handleMiniAppRequestError, showToast, copy])
 
   const members = adminSettings?.members ?? []
+  // Purchases settled on their own never reach a bill, so there is nothing to hold.
+  const reviewPossible = form.paymentBalanceAdjustmentPolicy !== 'separate'
 
   const timezoneOptions = useMemo(() => {
     const list = searchTimezones('', 600)
@@ -313,10 +317,7 @@ export function BillingSettingsSheet({
       onOpenChange(false)
     } catch (error) {
       if (!handleMiniAppRequestError(error)) {
-        showToast(
-          locale === 'ru' ? 'Не получилось сохранить настройки.' : 'Failed to save settings.',
-          'error'
-        )
+        showToast(copy.settingsSaveFailed, 'error')
       }
     } finally {
       setSaving(false)
@@ -354,7 +355,7 @@ export function BillingSettingsSheet({
               }
             />
           </Field>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-2 items-end gap-3">
             <Field label={copy.settlementCurrency}>
               <CurrencyToggle
                 value={form.settlementCurrency}
@@ -386,7 +387,7 @@ export function BillingSettingsSheet({
 
         <section className="space-y-3">
           <SectionTitle>{copy.homeRentTitle}</SectionTitle>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-2 items-end gap-3">
             <Field label={copy.defaultRentAmount}>
               <Input
                 type="number"
@@ -436,7 +437,7 @@ export function BillingSettingsSheet({
 
         <section className="space-y-3">
           <SectionTitle>{copy.homeUtilitiesTitle}</SectionTitle>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-2 items-end gap-3">
             <Field label={copy.utilitiesReminderDay}>
               <Input
                 type="number"
@@ -462,6 +463,7 @@ export function BillingSettingsSheet({
               />
             </Field>
           </div>
+          <p className="text-xs leading-relaxed text-muted-foreground">{copy.billingDaysHint}</p>
           <Field label={copy.paymentBalanceAdjustmentPolicy}>
             <Select
               value={form.paymentBalanceAdjustmentPolicy}
@@ -480,6 +482,22 @@ export function BillingSettingsSheet({
               <option value="separate">{copy.paymentBalanceAdjustmentSeparate}</option>
             </Select>
           </Field>
+          <div className="flex items-start justify-between gap-3 rounded-xl bg-elevated px-3 py-2.5">
+            <div className="min-w-0">
+              <p className="text-sm text-foreground">{copy.settingsReviewLabel}</p>
+              <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+                {reviewPossible ? copy.settingsReviewHint : copy.settingsReviewSeparate}
+              </p>
+            </div>
+            <Switch
+              checked={reviewPossible && form.purchaseReviewEnabled}
+              disabled={!reviewPossible}
+              aria-label={copy.settingsReviewLabel}
+              onCheckedChange={(checked) =>
+                setForm((prev) => ({ ...prev, purchaseReviewEnabled: checked }))
+              }
+            />
+          </div>
           <Field label={copy.preferredUtilityPayer}>
             <Select
               value={form.preferredUtilityPayerMemberId ?? ''}
@@ -589,7 +607,7 @@ export function BillingSettingsSheet({
                       {copy.householdFactRemoveAction}
                     </Button>
                   </div>
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-2 items-end gap-3">
                     <Field label={copy.householdFactKeyLabel} hint={copy.householdFactKeyHint}>
                       <Input
                         value={fact.key}
@@ -676,7 +694,7 @@ export function BillingSettingsSheet({
                       onChange={(event) => updateDestination(index, { label: event.target.value })}
                     />
                   </Field>
-                  <div className="grid grid-cols-2 gap-3">
+                  <div className="grid grid-cols-2 items-end gap-3">
                     <Field label={copy.rentPaymentDestinationRecipient}>
                       <Input
                         value={destination.recipientName ?? ''}

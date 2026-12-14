@@ -100,6 +100,9 @@ export function DashboardProvider({
   const [testingPeriodOverride, setTestingPeriodOverride] = useState<string | null>(null)
   const [testingTodayOverride, setTestingTodayOverride] = useState<string | null>(null)
 
+  // The demo household answers from memory; a refresh reads it again.
+  const [demoRevision, setDemoRevision] = useState(0)
+
   const isDemo = miniAppDemo !== null && (readySession?.mode === 'demo' || !initData)
   const member = readySession?.member ?? null
 
@@ -133,7 +136,8 @@ export function DashboardProvider({
             todayOverride: requestTodayOverride
           }) ?? null)
         : null,
-    [isDemo, demoScenario, requestPeriodOverride, requestTodayOverride]
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [isDemo, demoScenario, requestPeriodOverride, requestTodayOverride, demoRevision]
   )
 
   const dashboardQuery = useQuery({
@@ -206,9 +210,10 @@ export function DashboardProvider({
   const refreshing = !isDemo && !dashboardQuery.isPending && dashboardQuery.isFetching
 
   const refresh = useCallback(async () => {
+    if (isDemo) setDemoRevision((revision) => revision + 1)
     if (!initData) return
     await invalidateHouseholdQueries(initData)
-  }, [initData])
+  }, [initData, isDemo])
 
   const applyDashboard = useCallback(
     (next: MiniAppDashboard) => {

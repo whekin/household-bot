@@ -12,6 +12,7 @@ import { ToastProvider } from '@/components/toast'
 import { ViewErrorBoundary } from '@/components/view-error-boundary'
 import { AddSheet, type AddChoice } from '@/features/add/add-sheet'
 import { chipInHash, launchChipInRoute } from '@/features/chip-in/chip-in-route'
+import { launchReviewRoute, reviewHash } from '@/features/purchase-review/review-route'
 import { HomeView } from '@/features/home/home-view'
 import {
   launchStatementRoute,
@@ -59,6 +60,11 @@ const StatementView = lazy(() =>
 )
 const ChipInSheet = lazy(() =>
   import('@/features/chip-in/chip-in-sheet').then((module) => ({ default: module.ChipInSheet }))
+)
+const PurchaseReviewScreen = lazy(() =>
+  import('@/features/purchase-review/purchase-review-screen').then((module) => ({
+    default: module.PurchaseReviewScreen
+  }))
 )
 const ChoresView = lazy(() =>
   import('@/features/chores/chores-view').then((module) => ({ default: module.ChoresView }))
@@ -256,16 +262,20 @@ function AuthenticatedApp() {
   const [buys, setBuys] = useState({ open: false, transfer: false })
   // A purchase card's "chip in" button opens the app straight onto that purchase.
   const [chipIn, setChipIn] = useState<string | null>(launchChipInRoute)
+  // The bill whose purchases are being checked; the group's card opens the app here too.
+  const [review, setReview] = useState<string | null>(launchReviewRoute)
 
-  const hash = chipIn
-    ? chipInHash(chipIn)
-    : choresOpen
-      ? '#chores'
-      : statement
-        ? statementHash(statement)
-        : tab === 'home'
-          ? ''
-          : `#${tab}`
+  const hash = review
+    ? reviewHash(review)
+    : chipIn
+      ? chipInHash(chipIn)
+      : choresOpen
+        ? '#chores'
+        : statement
+          ? statementHash(statement)
+          : tab === 'home'
+            ? ''
+            : `#${tab}`
   const screen = choresOpen ? 'chores' : statement ? 'statement' : tab
   useEffect(() => {
     if (window.location.hash !== hash) {
@@ -293,6 +303,7 @@ function AuthenticatedApp() {
         setStatement(null)
         setChoresOpen(true)
       },
+      openReview: (period: string) => setReview(period),
       openStatement: (route?: Partial<StatementRoute>) => {
         setLaunch(null)
         setBuys({ open: false, transfer: false })
@@ -323,6 +334,13 @@ function AuthenticatedApp() {
         </div>
         <TabBar tab={choresOpen ? 'house' : tab} onChange={nav.navigate} onAdd={nav.openAdd} />
         <ShellSheets addOpen={addOpen} setAddOpen={setAddOpen} buys={buys} setBuys={setBuys} />
+        {review ? (
+          <ViewErrorBoundary key={review} fallback={<SheetError onClose={() => setReview(null)} />}>
+            <Suspense fallback={null}>
+              <PurchaseReviewScreen period={review} onClose={() => setReview(null)} />
+            </Suspense>
+          </ViewErrorBoundary>
+        ) : null}
         {chipIn ? (
           <ViewErrorBoundary key={chipIn} fallback={<SheetError onClose={() => setChipIn(null)} />}>
             <Suspense fallback={null}>

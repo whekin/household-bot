@@ -56,6 +56,7 @@ export interface MiniAppBillingSettings {
   householdId: string
   settlementCurrency: 'USD' | 'GEL'
   paymentBalanceAdjustmentPolicy: 'utilities' | 'rent' | 'separate'
+  purchaseReviewEnabled: boolean
   rentAmountMinor: string | null
   rentCurrency: 'USD' | 'GEL'
   rentDueDay: number
@@ -109,13 +110,116 @@ export interface MiniAppTopicBinding {
   topicName: string | null
 }
 
+/** Where one member stands on a bill under review. */
+export interface MiniAppPurchaseReviewMember {
+  memberId: string
+  displayName: string
+  toReview: number
+  signOffOwed: boolean
+  objections: number
+}
+
+/** A bill whose purchases can be reviewed now, as the viewer stands on it. */
+export interface MiniAppPurchaseReviewSummary {
+  period: string
+  kind: 'rent' | 'utilities'
+  /** The close day has passed: the list is final and the bill waits for everyone. */
+  closed: boolean
+  /** The day later purchases start going into the next bill, YYYY-MM-DD. */
+  closesOn: string
+  purchases: number
+  toReview: number
+  shareRose: number
+  signedOff: boolean
+  canSignOff: boolean
+  myObjections: number
+  objectionsToMine: number
+  members: readonly MiniAppPurchaseReviewMember[]
+  /** A purchase whose split must be fixed before anyone can check anything. */
+  broken: { title: string | null; canFix: boolean } | null
+}
+
+export interface MiniAppPurchaseReviewItem {
+  purchaseId: string
+  version: number
+  title: string | null
+  occurredAt: string
+  payerMemberId: string | null
+  payerDisplayName: string
+  paidByViewer: boolean
+  payerActive: boolean
+  amountMajor: string
+  currency: 'USD' | 'GEL'
+  state: 'to_review' | 'share_rose' | 'confirmed' | 'disputed'
+  changedSinceReview: boolean
+  /** The share the viewer agreed to, on the purchase as it is now. */
+  agreedShareMajor: string | null
+  shareMajor: string
+  billShareMajor: string | null
+  split: 'equal' | 'amounts'
+  chipIn: boolean
+  movedFrom: string | null
+  /** Whether the members who pay for it have all agreed to their parts. */
+  agreed: boolean
+  shares: readonly { memberId: string; displayName: string; shareMajor: string }[]
+  objections: readonly { memberId: string; displayName: string; note: string | null }[]
+}
+
+export interface MiniAppPendingPurchaseReview {
+  status: 'pending'
+  period: string
+  nextPeriod: string
+  kind: 'rent' | 'utilities'
+  currency: 'USD' | 'GEL'
+  fingerprint: string
+  closed: boolean
+  /** The day later purchases start going into the next bill, YYYY-MM-DD. */
+  closesOn: string
+  signedOff: boolean
+  canSignOff: boolean
+  /** Null until the bill's exchange rate is fixed, on the close day. */
+  totalShareMajor: string | null
+  paidMajor: string | null
+  /** Positive is added to the viewer's bill, negative comes off it. */
+  balanceMajor: string | null
+  members: readonly MiniAppPurchaseReviewMember[]
+  items: readonly MiniAppPurchaseReviewItem[]
+}
+
+export type MiniAppPurchaseReview =
+  | MiniAppPendingPurchaseReview
+  | {
+      status: 'released' | 'closed' | 'disabled' | 'not_found' | 'invalid'
+      period: string
+      broken?: { purchaseId: string; title: string | null; paidByViewer: boolean }
+    }
+
+export interface MiniAppSharePreview {
+  revision: string
+  shareMajor: string
+  changes: readonly {
+    memberId: string
+    displayName: string
+    shareMajor: string
+    deltaMajor: string
+  }[]
+}
+
+export interface MiniAppShareOptions {
+  currency: 'USD' | 'GEL'
+  priceMajor: string
+  shareMajor: string
+  maxMajor: string
+  equal: MiniAppSharePreview | null
+  out: MiniAppSharePreview
+}
+
 export interface MiniAppDashboard {
+  purchaseReviews?: readonly MiniAppPurchaseReviewSummary[]
   balanceUpdatePending?: boolean
   purchaseReview?: {
     kind: 'rent' | 'utilities'
     period: string
-    approved: number
-    reviewers: number
   }
   period: string
   currency: 'USD' | 'GEL'

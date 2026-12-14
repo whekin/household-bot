@@ -31,21 +31,34 @@ function resolveMode(): ThemeMode {
 
 /** Canvas colors from index.css, mirrored so Telegram's own chrome matches the page. */
 const CANVAS: Record<ThemeMode, string> = { light: '#f3f1ec', dark: '#0f0f12' }
+/** The dark backdrop of full-screen cards (`--color-stage`). */
+const STAGE: Record<ThemeMode, string> = { light: '#17171b', dark: '#08080a' }
+
+let onStage = false
 
 function apply() {
   if (typeof document === 'undefined') return
   const mode = resolveMode()
+  const color = (onStage ? STAGE : CANVAS)[mode]
   document.documentElement.setAttribute('data-theme', mode)
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', CANVAS[mode])
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', color)
   const webApp = getTelegramWebApp()
   try {
-    webApp?.setHeaderColor?.(CANVAS[mode])
-    webApp?.setBackgroundColor?.(CANVAS[mode])
-    webApp?.setBottomBarColor?.(CANVAS[mode])
+    webApp?.setHeaderColor?.(color)
+    webApp?.setBackgroundColor?.(color)
+    webApp?.setBottomBarColor?.(color)
   } catch {
     // Older clients reject custom colors; their default chrome is fine.
   }
   subscribers.forEach((cb) => cb(mode))
+}
+
+/** Matches Telegram's own chrome to the dark stage while full-screen cards are open. */
+export function setStageChrome(active: boolean) {
+  if (onStage === active) return
+  onStage = active
+  document.documentElement.toggleAttribute('data-stage', active)
+  apply()
 }
 
 /**

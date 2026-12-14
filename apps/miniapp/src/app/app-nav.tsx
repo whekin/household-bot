@@ -12,6 +12,8 @@ type AppNav = {
   openAdd: () => void
   openBuys: (options?: { transfer?: boolean }) => void
   openChores: () => void
+  /** Checking the purchases of one bill, full screen. */
+  openReview: (period: string) => void
   /** The balance statement; the viewer and their newest month unless told otherwise. */
   openStatement: (route?: Partial<StatementRoute>) => void
 }

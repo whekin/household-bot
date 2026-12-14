@@ -45,13 +45,19 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <ToastContext.Provider value={value}>
       {children}
-      <div className="pointer-events-none fixed inset-x-0 bottom-[calc(96px+env(safe-area-inset-bottom))] z-[60] flex flex-col items-center gap-2 px-4">
+      <div
+        role="status"
+        // On the full-screen cards the buttons are at the bottom, so it speaks from the top.
+        className="pointer-events-none fixed inset-x-0 bottom-[calc(96px+env(safe-area-inset-bottom))] z-[60] flex flex-col items-center gap-2 px-4 in-data-stage:bottom-auto in-data-stage:top-[calc(22px+max(env(safe-area-inset-top),var(--tg-content-safe-area-inset-top,0px)))]"
+      >
         {toasts.map((toast) => (
           <div
             key={toast.id}
             className={cn(
-              'pointer-events-auto max-w-sm animate-rise rounded-2xl px-4 py-3 text-sm font-medium shadow-float',
-              toast.tone === 'error' ? 'bg-danger text-white' : 'bg-foreground text-background'
+              'max-w-sm animate-rise rounded-2xl px-4 py-3 text-sm font-medium shadow-float',
+              toast.tone === 'error'
+                ? 'bg-danger text-white'
+                : 'bg-foreground text-background in-data-stage:bg-stage-foreground in-data-stage:text-stage'
             )}
           >
             {toast.message}

@@ -11,6 +11,7 @@ import { buildHomeModel } from './home-model'
 import { BuysTile, HouseTile } from './home-tiles'
 import { BillPaymentSheet } from '@/features/bill-payment/bill-payment-sheet'
 import { PaySheet } from './pay-sheet'
+import { ReviewBanners } from '@/features/purchase-review/review-banner'
 import { RecentCard } from './recent-card'
 import { ChoresCard } from './chores-card'
 
@@ -51,11 +52,7 @@ export function HomeView({ initialBill = null }: { initialBill?: string | null }
   const linked = model.obligations.find((row) => row.key === initialBill)
   return (
     <div className="space-y-3">
-      {dashboard.purchaseReview ? (
-        <p role="status" className="rounded-2xl bg-chore-soft p-4 font-medium text-chore-ink">
-          {dashboard.purchaseReview.kind === 'rent' ? copy.reviewRent : copy.reviewUtilities}
-        </p>
-      ) : null}
+      <ReviewBanners />
       {payOpen === 'linked' && !linked && !dashboard.purchaseReview ? (
         <p role="status" className="rounded-2xl bg-card p-3 text-sm">
           {copy.payNoLongerDue}

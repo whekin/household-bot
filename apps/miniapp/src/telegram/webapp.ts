@@ -45,6 +45,8 @@ export type TelegramWebApp = {
   themeParams: Record<string, string | undefined>
   ready(): void
   expand(): void
+  disableVerticalSwipes?(): void
+  enableVerticalSwipes?(): void
   onEvent(eventType: string, handler: () => void): void
   offEvent(eventType: string, handler: () => void): void
   openTelegramLink(url: string): void

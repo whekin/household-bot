@@ -158,6 +158,7 @@ export async function updateMiniAppBillingSettings(
   input: {
     settlementCurrency?: 'USD' | 'GEL'
     paymentBalanceAdjustmentPolicy?: 'utilities' | 'rent' | 'separate'
+    purchaseReviewEnabled?: boolean
     householdName?: string
     rentAmountMajor?: string
     rentCurrency: 'USD' | 'GEL'

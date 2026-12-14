@@ -9,6 +9,7 @@ export const miniAppQueryKeys = {
     ['miniapp', 'dashboard', initData, periodOverride ?? null, todayOverride ?? null] as const,
   balanceStatement: (initData: string) => ['miniapp', 'balance-statement', initData] as const,
   contributions: (initData: string) => ['miniapp', 'contributions', initData] as const,
+  purchaseReview: (initData: string) => ['miniapp', 'purchase-review', initData] as const,
   pendingMembers: (initData: string) => ['miniapp', 'pending-members', initData] as const,
   adminSettings: (initData: string) => ['miniapp', 'admin-settings', initData] as const,
   billingCycle: (initData: string, period?: string) =>
@@ -29,6 +30,9 @@ export async function invalidateHouseholdQueries(initData: string) {
     }),
     miniAppQueryClient.invalidateQueries({
       queryKey: miniAppQueryKeys.balanceStatement(initData)
+    }),
+    miniAppQueryClient.invalidateQueries({
+      queryKey: miniAppQueryKeys.purchaseReview(initData)
     }),
     miniAppQueryClient.invalidateQueries({
       queryKey: miniAppQueryKeys.pendingMembers(initData)

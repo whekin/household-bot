@@ -5,6 +5,7 @@ import { Amount } from '@/components/money'
 import { useI18n } from '@/i18n/context'
 import { cn } from '@/lib/cn'
 import { majorStringToMinor, minorToMajorString } from '@/lib/money'
+import { waitingMembers } from '@/features/purchase-review/review-model'
 import type { HomeModel } from './home-model'
 
 function Tile({
@@ -90,16 +91,19 @@ export function HouseTile({
   onClick: () => void
 }) {
   const { copy } = useI18n()
-  if (dashboard.purchaseReview)
+  // Until the purchases are approved nobody owes anything on that bill yet.
+  const held = dashboard.purchaseReviews?.find((review) => review.closed)
+  if (held)
     return (
       <Tile
         onClick={onClick}
         label={copy.houseTileTitle}
-        footer={copy.reviewApproved}
+        footer={copy.reviewTile}
         className="bg-rent-soft text-rent-ink"
       >
-        <span className="font-display text-[26px] font-bold tabular-nums">
-          {dashboard.purchaseReview.approved} / {dashboard.purchaseReview.reviewers}
+        <span className="font-display text-[26px] font-bold leading-none tabular-nums">
+          {held.members.length - waitingMembers(held.members).length}
+          <span className="text-[0.6em] opacity-60"> / {held.members.length}</span>
         </span>
       </Tile>
     )

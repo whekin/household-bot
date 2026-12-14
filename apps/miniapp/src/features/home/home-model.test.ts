@@ -238,7 +238,7 @@ test('partial rent shows the amount the confirmation records and carries the quo
 
 test('a pending rent review keeps utilities payable and hides the advance shortcut', () => {
   const input = dashboard({
-    purchaseReview: { kind: 'rent', period: '2026-10', approved: 1, reviewers: 3 },
+    purchaseReview: { kind: 'rent', period: '2026-10' },
     paymentPeriods: [period('2026-10', { utilities: '55.33', rent: '800.00' })]
   })
   for (const day of [6, 18]) {

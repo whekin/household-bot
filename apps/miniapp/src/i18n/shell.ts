@@ -5,9 +5,6 @@
  * carry meaning on their own; every amount is said with its direction.
  */
 export const en = {
-  reviewUtilities: 'Utilities are waiting for purchase review.',
-  reviewApproved: 'approved purchases',
-  reviewRent: 'Rent is waiting for purchase review.',
   tabHome: 'Home',
   tabMonth: 'Month',
   tabHistory: 'History',
@@ -28,7 +25,7 @@ export const en = {
 
   kindUtilities: 'Utilities',
   kindRent: 'Rent',
-  kindBuys: 'Shared buys',
+  kindBuys: 'Purchases',
 
   homeOverdue: 'Overdue',
   homeToPay: 'To pay',
@@ -80,7 +77,7 @@ export const en = {
   buysSettleUtilities: 'Evens out in utilities',
   buysSettleRent: 'Evens out in rent',
   buysSettleDirect: 'Settle up directly',
-  buysSheetTitle: 'Shared buys',
+  buysSheetTitle: 'Purchases',
   buysSheetOwed: 'Housemates owe you {amount}',
   buysSheetOwe: 'You owe {amount} for shared buys',
   buysSheetEven: 'Nobody owes anybody for shared buys',
@@ -110,9 +107,6 @@ export const en = {
 }
 
 export const ru: typeof en = {
-  reviewUtilities: 'Коммуналка ждёт проверки покупок.',
-  reviewApproved: 'одобрили покупки',
-  reviewRent: 'Аренда ждёт проверки покупок.',
   tabHome: 'Главная',
   tabMonth: 'Месяц',
   tabHistory: 'История',
