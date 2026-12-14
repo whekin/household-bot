@@ -5,45 +5,11 @@ import type { AdHocNotificationDeliveryMode } from '@household/ports'
 
 import {
   allowedMiniAppOrigin,
+  authenticateMemberSession,
   createMiniAppSessionService,
   miniAppErrorResponse,
-  miniAppJsonResponse,
-  readMiniAppRequestPayload,
-  type MiniAppSessionResult
+  miniAppJsonResponse
 } from './miniapp-auth'
-
-async function authenticateMemberSession(
-  request: Request,
-  sessionService: ReturnType<typeof createMiniAppSessionService>,
-  origin: string | undefined
-): Promise<
-  | Response
-  | {
-      member: NonNullable<MiniAppSessionResult['member']>
-    }
-> {
-  const payload = await readMiniAppRequestPayload(request.clone())
-  if (!payload.initData) {
-    return miniAppJsonResponse({ ok: false, error: 'Missing initData' }, 400, origin)
-  }
-
-  const session = await sessionService.authenticate(payload)
-  if (!session) {
-    return miniAppJsonResponse({ ok: false, error: 'Invalid Telegram init data' }, 401, origin)
-  }
-
-  if (!session.authorized || !session.member || session.member.status !== 'active') {
-    return miniAppJsonResponse(
-      { ok: false, error: 'Access limited to active household members' },
-      403,
-      origin
-    )
-  }
-
-  return {
-    member: session.member
-  }
-}
 
 async function parseJsonBody<T>(request: Request): Promise<T> {
   const text = await request.clone().text()

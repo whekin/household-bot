@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 
 import type { FinanceDashboard, ScheduledDispatchService } from '@household/application'
-import { Temporal } from '@household/domain'
+import { Money, Temporal } from '@household/domain'
 import type {
   AdHocNotificationRecord,
   HouseholdMemberRecord,
@@ -744,7 +744,7 @@ describe('createScheduledDispatchHandler', () => {
       expect(h.markedDispatches).toEqual(['dispatch-utilities'])
     }, 30_000)
 
-    test('waiting for review posts only the waiting message and no payment actions', async () => {
+    test('a bill held for the review says nothing: the review card is already there', async () => {
       const h = harness({
         ...utilitiesDashboard(),
         purchaseReview: {
@@ -755,12 +755,32 @@ describe('createScheduledDispatchHandler', () => {
           objectionCount: 0
         }
       })
-      expect(await h.run()).toEqual(['sent'])
-      expect(h.texts).toHaveLength(1)
-      expect(h.texts[0]).toContain('ждёт проверки покупок')
+      expect(await h.run()).toEqual(['held'])
+      expect(h.texts).toEqual([])
       expect(h.photos).toEqual([])
       expect(h.registered).toEqual([])
       expect(h.instructions).toEqual([])
+      expect(h.markedDispatches).toEqual(['dispatch-utilities'])
+    })
+    test('still asks for the bills while the review holds the month', async () => {
+      const h = harness({
+        ...utilitiesDashboard(),
+        utilityBillingPlan: null,
+        paymentPeriods: [
+          { period: '2026-12', utilityTotal: Money.zero('GEL'), kinds: [] }
+        ] as never,
+        purchaseReview: {
+          kind: 'utilities',
+          billingPeriod: '2026-12',
+          pendingIds: ['a'],
+          reviewerIds: ['a'],
+          objectionCount: 0
+        }
+      })
+      expect(await h.run()).toEqual(['sent'])
+      expect(h.texts).toHaveLength(1)
+      expect(h.texts[0]).not.toContain('ждёт проверки покупок')
+      expect(h.registered).toEqual([])
     })
     test('stays text while there is no plan yet', async () => {
       const h = harness({ ...utilitiesDashboard(), utilityBillingPlan: null })

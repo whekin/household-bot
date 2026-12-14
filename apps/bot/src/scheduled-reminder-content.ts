@@ -2,13 +2,13 @@ import type { ReminderType } from '@household/ports'
 import type { InlineKeyboardMarkup } from 'grammy/types'
 import type { FinanceDashboard } from '@household/application'
 
-import { paymentCardCopy } from './i18n/payment-cards'
 import { getBotTranslations } from './i18n'
 import type { BotLocale } from './i18n'
 import {
   buildScheduledPaymentReminderContent,
   type PaymentReminderDispatchKind
 } from './payment-reminder-content'
+import { buildHeldBillNotice } from './purchase-review-content'
 import { buildUtilitiesReminderReplyMarkup } from './reminder-topic-utilities'
 import { buildMiniAppDirectLink } from './telegram-deep-links'
 
@@ -16,6 +16,13 @@ export interface ScheduledReminderMessageContent {
   text: string
   parseMode?: 'HTML'
   replyMarkup?: InlineKeyboardMarkup
+}
+
+/** The month's utility bills are still to be entered, so asking for them makes sense. */
+export function noUtilityBillsEntered(dashboard: FinanceDashboard, period: string): boolean {
+  return (
+    dashboard.paymentPeriods?.find((row) => row.period === period)?.utilityTotal.amountMinor === 0n
+  )
 }
 
 export function buildScheduledReminderMessageContent(input: {
@@ -27,14 +34,23 @@ export function buildScheduledReminderMessageContent(input: {
   botUsername?: string
 }): ScheduledReminderMessageContent {
   const kind = input.reminderType === 'utilities' ? 'utilities' : 'rent'
-  if (input.dashboard?.purchaseReview?.kind === kind)
+  const held = input.dashboard?.purchaseReview?.kind === kind
+  const billsMissing =
+    kind === 'utilities' && input.dashboard && noUtilityBillsEntered(input.dashboard, input.period)
+  if (held && !billsMissing)
     return {
-      text: paymentCardCopy[input.locale].reviewPending(input.period, kind),
+      ...buildHeldBillNotice({
+        locale: input.locale,
+        period: input.period,
+        kind,
+        botUsername: input.botUsername
+      }),
       parseMode: 'HTML'
     }
   if (
     input.reminderType === 'utilities' &&
-    (!input.dashboard?.utilityBillingPlan ||
+    (held ||
+      !input.dashboard?.utilityBillingPlan ||
       input.dashboard.utilityBillingPlan.categories.length === 0)
   ) {
     const t = getBotTranslations(input.locale).reminders

@@ -9,6 +9,7 @@ import { getBotTranslations, type BotLocale } from './i18n'
 import { financeViewCopy } from './i18n/finance-views'
 import { paymentCardCopy } from './i18n/payment-cards'
 import { planIncludesPurchases, purchaseBalanceLine } from './purchase-balance-line'
+import { buildHeldBillNotice } from './purchase-review-content'
 import { buildUtilitiesReminderReplyMarkup } from './reminder-topic-utilities'
 import { buildMiniAppDirectLink } from './telegram-deep-links'
 
@@ -400,7 +401,15 @@ export function buildPaymentReminderMessageContentForSurface(
 ): PaymentReminderMessageContent {
   const copy = paymentCardCopy[input.locale]
   if (input.dashboard.purchaseReview?.kind === input.kind)
-    return { text: copy.reviewPending(input.period, input.kind), parseMode: 'HTML' }
+    return {
+      ...buildHeldBillNotice({
+        locale: input.locale,
+        period: input.period,
+        kind: input.kind,
+        botUsername: input.botUsername
+      }),
+      parseMode: 'HTML'
+    }
   const summary = paymentKindSummary(input.dashboard, input.period, input.kind)
   const fullyPaid = isKindFullyPaid(summary)
   const lines: string[] = []

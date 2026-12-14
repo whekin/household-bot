@@ -14,7 +14,10 @@ import { buildBillPhotoContent, type BillPhotoContent } from './bill-photo'
 import type { LivePaymentCardService } from './live-payment-cards'
 import { topicThreadFor } from './household-topics'
 import type { PaymentInstructionPublisher } from './payment-instruction-publisher'
-import { buildScheduledReminderMessageContent } from './scheduled-reminder-content'
+import {
+  buildScheduledReminderMessageContent,
+  noUtilityBillsEntered
+} from './scheduled-reminder-content'
 
 function json(body: object, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -243,6 +246,18 @@ export function createScheduledDispatchHandler(options: {
     }
   }
 
+  /** Closes this month's dispatch and plans the next one. */
+  async function finishBuiltInDispatch(
+    dispatch: { id: string; householdId: string },
+    at: ReturnType<typeof nowInstant>
+  ) {
+    await options.scheduledDispatchService.markDispatchSent(dispatch.id, at)
+    await options.scheduledDispatchService.reconcileHouseholdBuiltInDispatches(
+      dispatch.householdId,
+      at.add({ seconds: 1 })
+    )
+  }
+
   async function sendBuiltInReminder(dispatchId: string) {
     const dispatch = await options.scheduledDispatchService.getDispatchById(dispatchId)
     if (
@@ -323,6 +338,15 @@ export function createScheduledDispatchHandler(options: {
       // usual on the reminder day before any bill is entered, it stays the text prompt.
       const waiting =
         dashboard?.purchaseReview?.kind === (dispatch.kind === 'utilities' ? 'utilities' : 'rent')
+      // A held bill has its own card in the topic, and the bill follows once everyone is
+      // done. Only the request to enter the month's bills still has something to say.
+      if (
+        waiting &&
+        !(dispatch.kind === 'utilities' && dashboard && noUtilityBillsEntered(dashboard, period))
+      ) {
+        await finishBuiltInDispatch(dispatch, currentNow)
+        return { outcome: 'held' as const }
+      }
       const photo =
         !waiting &&
         dispatch.kind === 'utilities' &&
@@ -473,11 +497,7 @@ export function createScheduledDispatchHandler(options: {
           })
       }
 
-      await options.scheduledDispatchService.markDispatchSent(dispatch.id, currentNow)
-      await options.scheduledDispatchService.reconcileHouseholdBuiltInDispatches(
-        dispatch.householdId,
-        currentNow.add({ seconds: 1 })
-      )
+      await finishBuiltInDispatch(dispatch, currentNow)
       return {
         outcome: 'sent' as const
       }

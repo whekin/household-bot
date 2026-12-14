@@ -1,4 +1,7 @@
+import { coalesced } from './coalesced'
 import { deliverReviewedBills } from './purchase-review-delivery'
+import { createMiniAppPurchaseReviewHandler } from './miniapp-purchase-review'
+import { createPurchaseReviewNotifier } from './purchase-review-notifier'
 import { createChoreRuntime } from './chores'
 import { InputFile, webhookCallback } from 'grammy'
 
@@ -559,6 +562,59 @@ export async function createBotRuntimeApp(): Promise<BotRuntimeApp> {
           logger: getLogger('balance-check')
         })
       : null
+  const purchaseReviewNotifier =
+    householdConfigurationRepositoryClient &&
+    financeServiceRegistry &&
+    processedBotMessageRepositoryClient
+      ? createPurchaseReviewNotifier({
+          householdConfigurationRepository: householdConfigurationRepositoryClient.repository,
+          financeServiceForHousehold,
+          reviewsForHousehold: (householdId) =>
+            financeRepositoryForHousehold(householdId).purchaseReviews,
+          processedBotMessageRepository: processedBotMessageRepositoryClient.repository,
+          transport: {
+            async sendMessage(input) {
+              const message = await bot.api.sendMessage(input.chatId, input.text, {
+                parse_mode: 'HTML',
+                ...(input.threadId ? { message_thread_id: Number(input.threadId) } : {}),
+                ...(input.replyMarkup ? { reply_markup: input.replyMarkup } : {}),
+                ...(input.silent ? { disable_notification: true } : {})
+              })
+              return { telegramMessageId: message.message_id.toString() }
+            },
+            async editMessage(input) {
+              await bot.api.editMessageText(input.chatId, Number(input.messageId), input.text, {
+                parse_mode: 'HTML',
+                ...(input.replyMarkup ? { reply_markup: input.replyMarkup } : {})
+              })
+            },
+            async deleteMessage(input) {
+              await bot.api.deleteMessage(input.chatId, Number(input.messageId))
+            }
+          },
+          ...(bot.botInfo?.username ? { botUsername: bot.botInfo.username } : {}),
+          logger: getLogger('purchase-review')
+        })
+      : null
+  /** Posts the bills a household's review has let go. */
+  const deliverReviewed = async (householdId: string) => {
+    const reviews = financeRepositoryForHousehold(householdId).purchaseReviews
+    if (!reviews || !paymentInstructionPublisher) return
+    await deliverReviewedBills({
+      householdId,
+      reviews,
+      finance: financeServiceForHousehold(householdId),
+      publisher: paymentInstructionPublisher,
+      ...(livePaymentCardService ? { cards: livePaymentCardService } : {})
+    })
+  }
+  // A quick run through the cards saves one decision after another; they share the redraw.
+  const followUpReview = coalesced((householdId) =>
+    runIsolatedJob('review_follow_up', async () => {
+      await deliverReviewed(householdId)
+      await purchaseReviewNotifier?.sync(householdId)
+    })
+  )
   let builtInRemindersReconciled = false
   const runBackgroundTick = async () => {
     if (!builtInRemindersReconciled && scheduledDispatchService) {
@@ -575,21 +631,14 @@ export async function createBotRuntimeApp(): Promise<BotRuntimeApp> {
       await runIsolatedJob('purchase_reviews', async () => {
         for (const {
           householdId
-        } of await householdConfigurationRepositoryClient.repository.listHouseholdTargets()) {
-          const reviews = financeRepositoryForHousehold(householdId).purchaseReviews
-          if (reviews)
-            await runIsolatedJob('review_delivery', () =>
-              deliverReviewedBills({
-                householdId,
-                reviews,
-                finance: financeServiceForHousehold(householdId),
-                publisher: paymentInstructionPublisher,
-                ...(livePaymentCardService ? { cards: livePaymentCardService } : {})
-              })
-            )
-        }
+        } of await householdConfigurationRepositoryClient.repository.listHouseholdTargets())
+          await runIsolatedJob('review_delivery', () => deliverReviewed(householdId))
       })
     }
+    await runIsolatedJob(
+      'purchase_review_messages',
+      purchaseReviewNotifier ? () => purchaseReviewNotifier.tick() : undefined
+    )
     await runIsolatedJob('chores', choreRuntime ? () => choreRuntime.tick() : undefined)
     await runIsolatedJob(
       'purchase_auto_confirm',
@@ -1318,6 +1367,23 @@ export async function createBotRuntimeApp(): Promise<BotRuntimeApp> {
           financeServiceForHousehold,
           ...(purchaseTopicNoticeService ? { purchaseTopicNoticeService } : {}),
           logger: getLogger('miniapp-chip-in')
+        })
+      : undefined,
+    miniAppPurchaseReview: householdOnboardingService
+      ? createMiniAppPurchaseReviewHandler({
+          allowedOrigins: runtime.miniAppAllowedOrigins,
+          botToken: runtime.telegramBotToken,
+          onboardingService: householdOnboardingService,
+          financeServiceForHousehold,
+          ...(auditNotificationService ? { auditNotificationService } : {}),
+          ...(purchaseTopicNoticeService ? { purchaseTopicNoticeService } : {}),
+          followUp: {
+            // Not awaited by the request: the decision is saved, and the tick repeats
+            // whatever fails here.
+            changed: ({ householdId }) => followUpReview(householdId),
+            objected: (input) => void purchaseReviewNotifier?.objected(input)
+          },
+          logger: getLogger('miniapp-purchase-review')
         })
       : undefined,
     miniAppAddPayment:

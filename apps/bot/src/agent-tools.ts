@@ -8,6 +8,7 @@ import {
 } from '@household/application'
 import {
   BillingPeriod,
+  CURRENCIES,
   HOUSEHOLD_FACT_LIMIT,
   Money,
   householdFactKey,
@@ -41,6 +42,7 @@ import type {
 } from './ad-hoc-notifications'
 import type { AssistantConversationMemoryStore } from './assistant-state'
 import { getBotTranslations, type BotLocale } from './i18n'
+import { reviewDone } from './purchase-review-content'
 import { createAgentPaymentProposal } from './payment-proposals'
 import {
   parseCurrentMessageAmounts,
@@ -104,6 +106,11 @@ export interface AgentToolContext {
 
 function formatMoney(money: Money): string {
   return `${money.toMajorString()} ${money.currency}`
+}
+
+function formatMinor(amountMinor: bigint, currency: string): string {
+  const known = CURRENCIES.find((entry) => entry === currency)
+  return known ? formatMoney(Money.fromMinor(amountMinor, known)) : '—'
 }
 
 function escapeRegExp(value: string): string {
@@ -375,7 +382,17 @@ async function getBillStatus(
   return {
     today,
     currentPeriod: dashboard.period,
-    ...(dashboard.purchaseReview ? { purchaseReview: dashboard.purchaseReview } : {}),
+    ...(dashboard.purchaseReview
+      ? {
+          purchaseReview: {
+            kind: dashboard.purchaseReview.kind,
+            billingPeriod: dashboard.purchaseReview.billingPeriod,
+            waitingFor: dashboard.purchaseReview.pendingIds.map(
+              (id) => members.find((member) => member.id === id)?.displayName ?? id
+            )
+          }
+        }
+      : {}),
     billingStage: dashboard.billingStage,
     settlementCurrency: dashboard.currency,
     utilitiesPlanStatus: dashboard.utilityBillingPlan?.status ?? 'not_ready',
@@ -1423,6 +1440,66 @@ async function proposeNotification(
   }
 }
 
+async function getPurchaseReview(context: AgentToolContext): Promise<unknown> {
+  const { purchaseReviews } = context.financeService
+  const memberId = context.senderMember.id
+  const [summaries, members] = await Promise.all([
+    purchaseReviews.overview(memberId),
+    context.financeService.listMembers()
+  ])
+  if (summaries.length === 0) return { status: 'no_review', note: 'No bill waits for a review.' }
+  const nameOf = (id: string) => members.find((member) => member.id === id)?.displayName ?? id
+  // Sums and titles are the sender's own business: they stay out of the group.
+  const isPrivate = context.ctx.chat?.type === 'private'
+
+  return {
+    howToReview:
+      'In the mini app: the review banner on Home, or the button under /bill and on the review card in the payments topic. You cannot confirm, object or approve for anyone.',
+    bills: await Promise.all(
+      summaries.map(async (summary) => {
+        const list = isPrivate
+          ? await purchaseReviews.view({ billingPeriod: summary.billingPeriod, memberId })
+          : null
+        return {
+          billingPeriod: summary.billingPeriod,
+          bill: summary.kind,
+          billWaitsForReview: summary.closedForPurchases,
+          listClosesOn: summary.closesOn,
+          purchases: summary.purchaseCount,
+          done: summary.members.filter(reviewDone).map((member) => nameOf(member.memberId)),
+          waitingFor: summary.members
+            .filter((member) => !reviewDone(member))
+            .map((member) => nameOf(member.memberId)),
+          // Nobody can check anything until whoever paid, or an admin, fixes this purchase.
+          ...(summary.broken
+            ? {
+                purchaseSplitNeedsFixing: isPrivate ? (summary.broken.title ?? true) : true,
+                ...(isPrivate ? { senderCanFixIt: summary.broken.canFix } : {})
+              }
+            : {}),
+          hasOpenObjection: summary.members.some((member) => member.objections > 0),
+          sender: {
+            purchasesToCheck: summary.toReview,
+            finalApprovalLeft: summary.canSignOff,
+            ...(isPrivate ? { objectionsToTheirPurchases: summary.objectionsToMine } : {}),
+            ...(list?.status === 'pending'
+              ? {
+                  toCheck: list.items
+                    .filter((item) => item.state === 'to_review' || item.state === 'share_rose')
+                    .map((item) => ({
+                      title: item.description,
+                      price: formatMinor(item.amountMinor, item.currency),
+                      share: formatMinor(item.shareMinor, item.currency)
+                    }))
+                }
+              : {})
+          }
+        }
+      })
+    )
+  }
+}
+
 const MEMBER_ID_NOTE =
   'Member ids come from get_household_info / get_bill_status. Never invent ids.'
 
@@ -1442,6 +1519,12 @@ export function agentToolDefinitions(input: {
         properties: { period: { type: 'string' } },
         additionalProperties: false
       }
+    },
+    {
+      name: 'get_purchase_review',
+      description:
+        'The check of shared purchases before a bill goes out: which bills are under review, whether the list is closed, who is done and who the bill still waits for, and what the sender has left. Use for questions like "why is there no bill yet", "what do I have to check", "who are we waiting for".',
+      parameters: { type: 'object', properties: {}, additionalProperties: false }
     },
     {
       name: 'get_payment_instructions',
@@ -1725,6 +1808,8 @@ export async function executeAgentTool(
   switch (call.name) {
     case 'get_bill_status':
       return { result: await getBillStatus(context, call.arguments) }
+    case 'get_purchase_review':
+      return { result: await getPurchaseReview(context) }
     case 'get_payment_instructions':
       return { result: await getPaymentInstructions(context) }
     case 'get_household_info':

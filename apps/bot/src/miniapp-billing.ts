@@ -32,17 +32,24 @@ import type {
 import type { MiniAppSessionResult } from './miniapp-auth'
 import { formatUserFacingMoney } from './i18n/money'
 import { loadMiniAppDashboardPayload } from './miniapp-dashboard'
-import type { HouseholdAuditNotificationCategory } from '@household/ports'
 import type { PurchaseTopicNoticeService } from './purchase-topic-notices'
 
 import {
   allowedMiniAppOrigin,
+  authenticateMemberSession,
   createMiniAppSessionService,
   miniAppErrorResponse,
   miniAppJsonResponse,
   readMiniAppRequestPayload,
   toMiniAppClientValidationError
 } from './miniapp-auth'
+
+import {
+  moneyMetadata,
+  recordMiniAppAuditEvent,
+  recordMiniAppPurchaseTopicNotice,
+  UUID
+} from './miniapp-events'
 
 function serializeCycleState(
   state: Awaited<ReturnType<FinanceCommandService['getAdminCycleState']>>
@@ -63,88 +70,6 @@ function serializeCycleState(
       createdByMemberId: bill.createdByMemberId,
       createdAt: bill.createdAt.toString()
     }))
-  }
-}
-
-async function recordMiniAppAuditEvent(input: {
-  service: HouseholdAuditNotificationService | undefined
-  logger: Logger | undefined
-  authMember: NonNullable<MiniAppSessionResult['member']>
-  category: HouseholdAuditNotificationCategory
-  eventType: string
-  summaryText: string
-  metadata?: Record<string, unknown>
-}) {
-  if (!input.service) {
-    return
-  }
-
-  try {
-    await input.service.recordEvent({
-      householdId: input.authMember.householdId,
-      actorMemberId: input.authMember.id,
-      actorDisplayName: input.authMember.displayName,
-      eventType: input.eventType,
-      category: input.category,
-      summaryText: input.summaryText,
-      metadata: input.metadata ?? {}
-    })
-  } catch (error) {
-    input.logger?.warn(
-      {
-        event: 'miniapp.audit_event_failed',
-        householdId: input.authMember.householdId,
-        eventType: input.eventType,
-        error: error instanceof Error ? error.message : String(error)
-      },
-      'Failed to record mini app audit event'
-    )
-  }
-}
-
-async function recordMiniAppPurchaseTopicNotice(input: {
-  service: PurchaseTopicNoticeService | undefined
-  logger: Logger | undefined
-  action: 'publish' | 'sync' | 'delete'
-  householdId: string
-  purchaseId: string
-}) {
-  if (!input.service) {
-    return
-  }
-
-  try {
-    if (input.action === 'publish') {
-      await input.service.publishPurchase({
-        householdId: input.householdId,
-        purchaseId: input.purchaseId
-      })
-      return
-    }
-
-    if (input.action === 'sync') {
-      await input.service.syncPurchase({
-        householdId: input.householdId,
-        purchaseId: input.purchaseId
-      })
-      return
-    }
-
-    await input.service.markPurchaseDeleted({
-      householdId: input.householdId,
-      purchaseId: input.purchaseId
-    })
-  } catch (error) {
-    input.logger?.warn(
-      {
-        event: 'miniapp.purchase_topic_notice_failed',
-        householdId: input.householdId,
-        purchaseId: input.purchaseId,
-        action: input.action,
-        error: error instanceof Error ? error.message : String(error)
-      },
-      'Failed to update purchase topic notice'
-    )
   }
 }
 
@@ -242,39 +167,6 @@ async function authenticateAdminSession(
   }
 }
 
-async function authenticateMemberSession(
-  request: Request,
-  sessionService: ReturnType<typeof createMiniAppSessionService>,
-  origin: string | undefined
-): Promise<
-  | Response
-  | {
-      member: NonNullable<MiniAppSessionResult['member']>
-    }
-> {
-  const payload = await readMiniAppRequestPayload(request.clone())
-  if (!payload.initData) {
-    return miniAppJsonResponse({ ok: false, error: 'Missing initData' }, 400, origin)
-  }
-
-  const session = await sessionService.authenticate(payload)
-  if (!session) {
-    return miniAppJsonResponse({ ok: false, error: 'Invalid Telegram init data' }, 401, origin)
-  }
-
-  if (!session.authorized || !session.member || session.member.status !== 'active') {
-    return miniAppJsonResponse(
-      { ok: false, error: 'Access limited to active household members' },
-      403,
-      origin
-    )
-  }
-
-  return {
-    member: session.member
-  }
-}
-
 /**
  * The month as the household sees it, for audit metadata only: computed without
  * saving anything (a plain build may store a redrawn plan), and never failing the write.
@@ -306,10 +198,6 @@ async function currentVendorPayment(service: FinanceCommandService, vendorPaymen
 }
 
 /** Money for audit metadata, so the notice can format it. */
-const moneyMetadata = (amount: { amountMinor: bigint; currency: string }) => ({
-  amountMinor: amount.amountMinor.toString(),
-  currency: amount.currency
-})
 const previousMoneyMetadata = (amount: { amountMinor: bigint; currency: string }) => ({
   previousAmountMinor: amount.amountMinor.toString(),
   previousCurrency: amount.currency
@@ -3251,8 +3139,6 @@ export function createMiniAppContributionsHandler(options: {
     }
   }
 }
-
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
 function readChipInAsk(value: unknown, currency: ChipInView['currency']): ChipInAsk {
   const ask = value as Record<string, unknown> | null

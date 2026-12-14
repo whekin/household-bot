@@ -14,11 +14,14 @@ import type {
   TelegramPendingActionRepository
 } from '@household/ports'
 import { InputFile, type Bot, type Context } from 'grammy'
+import type { InlineKeyboardMarkup } from 'grammy/types'
 
 import { ackCallbackQuery } from './telegram-callback-guards'
 import { getBotTranslations, type BotLocale } from './i18n'
 import { financeViewCopy } from './i18n/finance-views'
 import { paymentCardCopy } from './i18n/payment-cards'
+import { purchaseReviewCopy } from './i18n/purchase-review'
+import { buildHeldBillNotice } from './purchase-review-content'
 import {
   planIncludesPurchases,
   purchaseBalanceLine,
@@ -797,17 +800,34 @@ export function createFinanceCommandsService(options: {
     ctx: Context
     locale: BotLocale
     text: string
+    /** Goes above the menu button. */
+    replyMarkup?: InlineKeyboardMarkup
     editMessage?: boolean | undefined
   }) {
+    const menu = homeMenuReplyMarkup(input.locale)
     await replyOrEditText({
       ctx: input.ctx,
       text: input.text,
       options: {
-        reply_markup: homeMenuReplyMarkup(input.locale)
+        reply_markup: {
+          inline_keyboard: [...(input.replyMarkup?.inline_keyboard ?? []), ...menu.inline_keyboard]
+        }
       },
       editMessage: input.editMessage
     })
   }
+
+  const heldBill = (
+    locale: BotLocale,
+    review: { billingPeriod: string; kind: 'utilities' | 'rent' },
+    ctx: Context
+  ) =>
+    buildHeldBillNotice({
+      locale,
+      period: review.billingPeriod,
+      kind: review.kind,
+      botUsername: ctx.me.username ?? options.botUsername
+    })
 
   function formatBalances(locale: BotLocale, dashboard: FinanceDashboardForBot): string {
     const t = financeViewCopy[locale]
@@ -1547,7 +1567,7 @@ export function createFinanceCommandsService(options: {
       return [
         title,
         '',
-        paymentCardCopy[input.locale].reviewPending(waiting.billingPeriod, waiting.kind),
+        purchaseReviewCopy[input.locale].held(waiting.billingPeriod, waiting.kind),
         ...(mine
           ? [t.myBillLeft(money(mine.suggestedAmount, input.locale, input.dashboard.currency))]
           : [])
@@ -1635,7 +1655,16 @@ export function createFinanceCommandsService(options: {
       ctx: input.ctx,
       text,
       options: {
-        reply_markup: buildPersonalBillSummaryReplyMarkup(input.locale)
+        reply_markup: {
+          inline_keyboard: [
+            // While the bill waits for the review, checking is the next step.
+            ...((dashboard?.purchaseReview &&
+              heldBill(input.locale, dashboard.purchaseReview, input.ctx).replyMarkup
+                ?.inline_keyboard) ??
+              []),
+            ...buildPersonalBillSummaryReplyMarkup(input.locale).inline_keyboard
+          ]
+        }
       },
       editMessage: input.editMessage
     })
@@ -1674,10 +1703,7 @@ export function createFinanceCommandsService(options: {
         await replyOrEditWithHomeMenu({
           ctx: input.ctx,
           locale,
-          text: paymentCardCopy[locale].reviewPending(
-            dashboard.period,
-            dashboard.purchaseReview.kind
-          ),
+          ...heldBill(locale, dashboard.purchaseReview, input.ctx),
           editMessage: input.editMessage
         })
         return
@@ -1792,7 +1818,7 @@ export function createFinanceCommandsService(options: {
       await replyOrEditWithHomeMenu({
         ctx: input.ctx,
         locale,
-        text: paymentCardCopy[locale].reviewPending(plan.period, plan.purchaseReview.kind),
+        ...heldBill(locale, plan.purchaseReview, input.ctx),
         editMessage: input.editMessage
       })
       return

@@ -1215,3 +1215,83 @@ test('a named payment above the supplier remainder asks for clarification before
   ).toMatchObject({ status: 'no_action', reason: 'payment_exceeds_remaining_supplier_balance' })
   expect(pending).toEqual([])
 })
+
+describe('executeAgentTool get_purchase_review', () => {
+  const reviewContext = (chatType: 'private' | 'supergroup') => {
+    const context = createAllMembersPaymentToolContext({
+      rawText: 'почему нет счёта?',
+      replies: [],
+      pending: []
+    })
+    const me = context.senderMember.id
+    const progress = { toReview: 0, signOffOwed: false, objections: 0 }
+    return {
+      ...context,
+      ctx: { ...context.ctx, chat: { id: 1, type: chatType } } as never,
+      financeService: {
+        ...context.financeService,
+        listMembers: async () => [
+          { ...context.senderMember, displayName: 'Стас' },
+          { ...context.senderMember, id: 'ion', displayName: 'Ион' }
+        ],
+        purchaseReviews: {
+          overview: async () => [
+            {
+              billingPeriod: '2026-12',
+              kind: 'utilities',
+              closedForPurchases: true,
+              closesOn: '2026-12-01',
+              purchaseCount: 4,
+              toReview: 1,
+              shareRose: 0,
+              signedOff: false,
+              canSignOff: false,
+              myObjections: 0,
+              objectionsToMine: 0,
+              members: [
+                { ...progress, memberId: me, toReview: 1 },
+                { ...progress, memberId: 'ion' }
+              ]
+            }
+          ],
+          view: async () => ({
+            status: 'pending',
+            items: [
+              {
+                state: 'to_review',
+                description: 'Вино',
+                amountMinor: 6400n,
+                shareMinor: 3200n,
+                currency: 'GEL'
+              },
+              { state: 'confirmed', description: 'Хлеб' }
+            ]
+          })
+        }
+      }
+    } as unknown as AgentToolContext
+  }
+  const run = async (chatType: 'private' | 'supergroup') =>
+    (
+      await executeAgentTool(reviewContext(chatType), {
+        name: 'get_purchase_review',
+        arguments: {}
+      })
+    ).result as { bills: { sender: object; done: string[]; waitingFor: string[] }[] }
+
+  test('says in the group who the bill waits for, and keeps sums out of it', async () => {
+    const [bill] = (await run('supergroup')).bills
+    expect(bill).toMatchObject({ done: ['Ион'], waitingFor: ['Стас'] })
+    expect(bill!.sender).toEqual({
+      purchasesToCheck: 1,
+      finalApprovalLeft: false
+    })
+  })
+
+  test('lists in private what the member still has to check, with their share', async () => {
+    const [bill] = (await run('private')).bills
+    expect(bill!.sender).toMatchObject({
+      toCheck: [{ title: 'Вино', price: '64.00 GEL', share: '32.00 GEL' }]
+    })
+  })
+})

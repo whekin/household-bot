@@ -14,6 +14,7 @@ import type {
   HouseholdTopicBindingRecord
 } from '@household/ports'
 
+import { purchaseReviewsOff } from './purchase-review-test-desk'
 import { createMiniAppDashboardHandler, loadMiniAppDashboardPayload } from './miniapp-dashboard'
 import { buildMiniAppInitData } from './telegram-miniapp-test-helpers'
 
@@ -597,6 +598,7 @@ describe('createMiniAppDashboardHandler', () => {
     let capturedPeriodArg: string | undefined
     let capturedTodayOverride: string | undefined
     const financeService = {
+      purchaseReviews: purchaseReviewsOff(),
       listCycleHistory: async () => [
         {
           period: '2026-03',
@@ -673,7 +675,10 @@ describe('createMiniAppDashboardHandler', () => {
           ledger: []
         }
       }
-    } satisfies Pick<FinanceCommandService, 'generateDashboard' | 'listCycleHistory'>
+    } satisfies Pick<
+      FinanceCommandService,
+      'generateDashboard' | 'listCycleHistory' | 'purchaseReviews'
+    >
 
     householdRepository.listHouseholdMembersByTelegramUserId = async () => [
       {

@@ -15,6 +15,7 @@ import {
   miniAppJsonResponse,
   readMiniAppRequestPayload
 } from './miniapp-auth'
+import { serializePurchaseReviewSummary } from './miniapp-purchase-review'
 
 export function createMiniAppDashboardHandler(options: {
   allowedOrigins: readonly string[]
@@ -141,23 +142,33 @@ export async function loadMiniAppDashboardPayload(input: {
         input.periodOverride,
         input.todayOverride ? { todayOverride: input.todayOverride } : {}
       )
-  const [dashboard, notifications, utilityCategories, cycleHistory] = await Promise.all([
-    dashboardPromise,
-    input.adHocNotificationService.listUpcomingNotifications({
-      audience: 'personal',
-      householdId: input.householdId,
-      viewerMemberId: input.viewerMemberId
-    }),
-    input.householdConfigurationRepository
-      ? input.householdConfigurationRepository.listHouseholdUtilityCategories(input.householdId)
-      : Promise.resolve([]),
-    // Generation can open/close a cycle and materialize snapshots. History must see
-    // that completed state, while notifications/categories can load independently.
-    dashboardPromise.then((generated) => (generated ? input.financeService.listCycleHistory() : []))
-  ])
+  const [dashboard, notifications, utilityCategories, cycleHistory, purchaseReviews] =
+    await Promise.all([
+      dashboardPromise,
+      input.adHocNotificationService.listUpcomingNotifications({
+        audience: 'personal',
+        householdId: input.householdId,
+        viewerMemberId: input.viewerMemberId
+      }),
+      input.householdConfigurationRepository
+        ? input.householdConfigurationRepository.listHouseholdUtilityCategories(input.householdId)
+        : Promise.resolve([]),
+      // Generation can open/close a cycle and materialize snapshots. History must see
+      // that completed state, while notifications/categories can load independently.
+      dashboardPromise.then((generated) =>
+        generated ? input.financeService.listCycleHistory() : []
+      ),
+      // After generation too: reading a bill can release it, and then it is not reviewed.
+      dashboardPromise.then((generated) =>
+        generated ? input.financeService.purchaseReviews.overview(input.viewerMemberId) : []
+      )
+    ])
   if (!dashboard) {
     return null
   }
+
+  const nameOf = (memberId: string) =>
+    dashboard.members.find((member) => member.memberId === memberId)?.displayName ?? '—'
 
   return {
     period: dashboard.period,
@@ -177,12 +188,15 @@ export async function loadMiniAppDashboardPayload(input: {
       ? {
           purchaseReview: {
             kind: dashboard.purchaseReview.kind,
-            period: dashboard.period,
-            approved: dashboard.purchaseReview.signedOffCount ?? 0,
-            reviewers: dashboard.purchaseReview.reviewerIds.length
+            period: dashboard.purchaseReview.billingPeriod
           }
         }
       : {}),
+    // Every bill under review, not only this month's: one still held from last month,
+    // and the next one, whose purchases can be checked as they come in.
+    purchaseReviews: purchaseReviews.map((summary) =>
+      serializePurchaseReviewSummary(summary, nameOf)
+    ),
     balanceUpdatePending: dashboard.balanceUpdatePending ?? false,
     rentSourceAmountMajor: dashboard.rentSourceAmount.toMajorString(),
     rentSourceCurrency: dashboard.rentSourceAmount.currency,

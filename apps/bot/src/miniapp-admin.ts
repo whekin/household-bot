@@ -52,6 +52,7 @@ async function readSettingsUpdatePayload(request: Request): Promise<{
   householdName?: string
   settlementCurrency?: string
   paymentBalanceAdjustmentPolicy?: string
+  purchaseReviewEnabled?: boolean
   rentAmountMajor?: string
   rentCurrency?: string
   rentDueDay: number
@@ -81,6 +82,7 @@ async function readSettingsUpdatePayload(request: Request): Promise<{
     householdName?: string
     settlementCurrency?: string
     paymentBalanceAdjustmentPolicy?: string
+    purchaseReviewEnabled?: boolean
     rentAmountMajor?: string
     rentCurrency?: string
     rentDueDay?: number
@@ -136,6 +138,9 @@ async function readSettingsUpdatePayload(request: Request): Promise<{
       ? {
           paymentBalanceAdjustmentPolicy: parsed.paymentBalanceAdjustmentPolicy
         }
+      : {}),
+    ...(typeof parsed.purchaseReviewEnabled === 'boolean'
+      ? { purchaseReviewEnabled: parsed.purchaseReviewEnabled }
       : {}),
     ...(typeof parsed.rentCurrency === 'string'
       ? {
@@ -465,6 +470,7 @@ function serializeBillingSettings(settings: HouseholdBillingSettingsRecord) {
     householdId: settings.householdId,
     settlementCurrency: settings.settlementCurrency,
     paymentBalanceAdjustmentPolicy: settings.paymentBalanceAdjustmentPolicy ?? 'utilities',
+    purchaseReviewEnabled: settings.purchaseReviewEnabled ?? false,
     rentAmountMinor: settings.rentAmountMinor?.toString() ?? null,
     rentCurrency: settings.rentCurrency,
     rentDueDay: settings.rentDueDay,
@@ -817,6 +823,9 @@ export function createMiniAppUpdateSettingsHandler(options: {
             ? {
                 paymentBalanceAdjustmentPolicy: payload.paymentBalanceAdjustmentPolicy
               }
+            : {}),
+          ...(payload.purchaseReviewEnabled !== undefined
+            ? { purchaseReviewEnabled: payload.purchaseReviewEnabled }
             : {}),
           ...(payload.rentAmountMajor !== undefined
             ? {

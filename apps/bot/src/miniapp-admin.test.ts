@@ -571,6 +571,7 @@ describe('createMiniAppSettingsHandler', () => {
       settings: {
         householdId: 'household-1',
         settlementCurrency: 'GEL',
+        purchaseReviewEnabled: false,
         rentAmountMinor: '70000',
         rentCurrency: 'USD',
         rentDueDay: 20,
@@ -683,6 +684,7 @@ describe('createMiniAppUpdateSettingsHandler', () => {
       settings: {
         householdId: 'household-1',
         settlementCurrency: 'GEL',
+        purchaseReviewEnabled: false,
         rentAmountMinor: '75000',
         rentCurrency: 'USD',
         rentDueDay: 22,
