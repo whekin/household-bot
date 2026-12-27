@@ -129,10 +129,13 @@ export interface RegisterTelegramHouseholdChatInput {
   title?: string
 }
 
-export interface RegisterTelegramHouseholdChatResult {
-  status: 'created' | 'existing'
-  household: HouseholdTelegramChatRecord
-}
+export type RegisterTelegramHouseholdChatResult =
+  | {
+      status: 'created' | 'existing'
+      household: HouseholdTelegramChatRecord
+    }
+  /** The bot serves one household, and it is registered in another chat. */
+  | { status: 'other_household_registered' }
 
 export interface HouseholdConfigurationRepository {
   registerTelegramHouseholdChat(

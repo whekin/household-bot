@@ -8,6 +8,7 @@ import type {
   UtilityImageRecognition
 } from '@household/ports'
 import { createTelegramBot } from './bot'
+import { OpenAiBudgetExhaustedError } from './openai-client'
 import { registerUtilityScreenshotEntry } from './utility-screenshot-entry'
 
 const image: UtilityImageRecognition = {
@@ -102,6 +103,7 @@ function setup(
   input: {
     recognition?: UtilityImageRecognition
     failOcr?: boolean
+    budgetExhausted?: boolean
     unavailable?: boolean
     failPublish?: boolean
     noMember?: boolean
@@ -281,6 +283,7 @@ function setup(
       : {
           recognize: async () => {
             ocrCalls++
+            if (input.budgetExhausted) throw new OpenAiBudgetExhaustedError('day', '2026-10-05', 0)
             if (input.failOcr) throw new Error('OCR down')
             return input.recognition ?? image
           }
@@ -618,6 +621,15 @@ test('unrelated screenshot, receipt, unreadable and failed OCR leave the ledger 
   const failed = setup({ failOcr: true })
   await failed.bot.handleUpdate(photo({ reply: 'utility' }) as never)
   expect(failed.messages().join()).toContain('Ничего не сохранено')
+})
+
+test('an exhausted budget reads as recognition being off, without an alert', async () => {
+  const f = setup({ budgetExhausted: true })
+  await f.bot.handleUpdate(photo({ reply: 'utility' }) as never)
+  expect(f.calls.at(-1)?.payload.text).toBe(
+    '⚠️ Скриншоты сейчас не распознаются — внесите суммы по шаблону или в приложении.'
+  )
+  expect(f.imports).toEqual([])
 })
 
 test("a receipt under the utilities card offers that month's paid button", async () => {

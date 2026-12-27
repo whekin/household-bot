@@ -43,7 +43,11 @@ import type {
 import type { AssistantConversationMemoryStore } from './assistant-state'
 import { getBotTranslations, type BotLocale } from './i18n'
 import { reviewDone } from './purchase-review-content'
-import { createAgentPaymentProposal } from './payment-proposals'
+import {
+  createAgentPaymentProposal,
+  inferActivePaymentKind,
+  utilityBillKinds
+} from './payment-proposals'
 import {
   parseCurrentMessageAmounts,
   publishAgentPaymentProposal,
@@ -55,7 +59,14 @@ import {
   type PurchaseMessageIngestionRepository,
   type PurchaseTopicRecord
 } from './purchase-topic-ingestion'
-import type { ToolSessionToolDefinition, ToolSessionToolResult } from './openai-tool-session'
+import {
+  ToolSessionAbortedError,
+  type ToolSessionToolDefinition,
+  type ToolSessionCall,
+  type ToolSessionResult,
+  type ToolSessionToolResult
+} from './openai-tool-session'
+import { explainShare, listLedger, listLedgerToolDefinition } from './agent-ledger-tools'
 import {
   choreToolDefinitions,
   listChoresForAgent,
@@ -367,6 +378,11 @@ async function getBillStatus(
   })
   const rentFxFixed = !rentInForeignCurrency || (rentFxLockDate !== null && today >= rentFxLockDate)
   const members = await context.financeService.listMembers()
+  const explainMemberId = readStringArgument(args, 'explain_member_id')
+  const explainedMember = members.find((member) => member.id === explainMemberId)
+  if (explainMemberId && !explainedMember) {
+    return { error: 'unknown_member_id' }
+  }
   const rentParticipantIds = new Set(
     dashboard.members
       .filter((member) => member.rentShare.amountMinor > 0n)
@@ -382,6 +398,7 @@ async function getBillStatus(
   return {
     today,
     currentPeriod: dashboard.period,
+    ...(explainedMember ? { explanation: explainShare(dashboard, explainedMember) } : {}),
     ...(dashboard.purchaseReview
       ? {
           purchaseReview: {
@@ -663,48 +680,34 @@ async function getHouseholdInfo(context: AgentToolContext): Promise<unknown> {
   }
 }
 
-async function listLedger(
-  context: AgentToolContext,
-  args: Record<string, unknown>
-): Promise<unknown> {
-  const dashboard = await context.financeService.generateDashboard()
-  if (!dashboard) {
-    return { error: 'no_open_billing_cycle' }
-  }
-
-  const kindFilter = args.kind
-  const limitRaw = typeof args.limit === 'number' ? Math.floor(args.limit) : 10
-  const limit = Math.max(1, Math.min(20, limitRaw))
-  const entries = dashboard.ledger
-    .filter((entry) =>
-      kindFilter === 'payment' || kindFilter === 'purchase' || kindFilter === 'utility'
-        ? entry.kind === kindFilter
-        : true
-    )
-    .slice(0, limit)
-
-  return {
-    period: dashboard.period,
-    entries: entries.map((entry) => ({
-      id: entry.id,
-      kind: entry.kind,
-      title: entry.title,
-      amount: formatMoney(entry.displayAmount),
-      memberId: entry.memberId,
-      actor: entry.actorDisplayName,
-      occurredAt: String(entry.occurredAt),
-      ...(entry.paymentKind ? { paymentKind: entry.paymentKind } : {}),
-      isRoundingAdjustment: entry.isRoundingAdjustment ?? false,
-      ...(entry.payerMemberId ? { payerMemberId: entry.payerMemberId } : {})
-    }))
-  }
-}
-
 function messageCoversAllMembers(rawText: string): boolean {
   return (
     /(^|[^\p{L}\p{N}_])за\s+(?:нас\s+)?вс[её]х(?:\s+нас)?($|[^\p{L}\p{N}_])/iu.test(rawText) ||
     /\b(?:for\s+(?:everyone|everybody|all)|all\s+of\s+us)\b/iu.test(rawText)
   )
+}
+
+const PAID_IN_ADVANCE = /заранее|впер[её]д|напер[её]д|авансом|in advance|ahead of time/iu
+const NAMES_A_MONTH =
+  /январ|феврал|март|апрел|(?<!\p{L})ма[йяюе](?!\p{L})|июн|июл|август|сентябр|октябр|ноябр|декабр|следующ|\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|next)[a-z]*\b|\b20\d\d-\d\d\b/iu
+
+/** Months in which any of these members still owes, this month's rent included from day one. */
+function openPaymentMonths(
+  dashboard: FinanceDashboard,
+  kind: FinancePaymentKind,
+  memberIds: readonly string[]
+): string[] {
+  const periods = new Set([
+    dashboard.period,
+    ...(dashboard.paymentPeriods ?? []).map((entry) => entry.period)
+  ])
+  return [...periods]
+    .filter((period) =>
+      paymentKindSummaryForRecording(dashboard, period, kind)?.unresolvedMembers.some((member) =>
+        memberIds.includes(member.memberId)
+      )
+    )
+    .toSorted()
 }
 
 async function proposePayment(
@@ -772,16 +775,80 @@ async function proposePayment(
       : null)
   if (!amountMajor && writtenAmounts.length > 1)
     return { result: { error: 'multiple_amounts_choose_reported_transfer' } }
+  let kind = readPaymentKindArgument(args, 'kind')
+  const utilityBillId = readStringArgument(args, 'utility_bill_id')
+  const memberIds = [payerMemberId, ...coveredMemberIds]
+  let period = args.period === undefined ? undefined : (readStringArgument(args, 'period') ?? '')
+  if (period === undefined) {
+    const dashboard = await context.financeService.generateDashboard()
+    kind ??= inferActivePaymentKind({ dashboard, memberIds, settings })
+    if (dashboard && kind) {
+      // No month named: take one only when nothing else is open. The card shows it.
+      const open = openPaymentMonths(dashboard, kind, memberIds)
+      const isOnCurrentPlan = dashboard.utilityBillingPlan?.categories.some(
+        (category) => category.utilityBillId === utilityBillId
+      )
+      if (utilityBillId && isOnCurrentPlan) {
+        period = dashboard.period
+      } else if (open.length > 1) {
+        return {
+          result: {
+            error: 'several_unpaid_months',
+            months: open,
+            instruction: 'Ask which of these months it was for, in one short question.'
+          }
+        }
+      } else if (open.length === 1) {
+        period = open[0]
+      } else if (
+        // A sum for a named utility can top up a settled bill; a held bill says so itself.
+        !(
+          kind === 'utilities' &&
+          exactAmount &&
+          utilityBillKinds(context.record.rawText).length > 0
+        ) &&
+        dashboard.purchaseReview?.kind !== kind &&
+        !dashboard.balanceUpdatePending
+      ) {
+        return {
+          result: {
+            error: 'no_unpaid_month',
+            kind,
+            currentMonth: dashboard.period,
+            instruction:
+              'Nothing was posted: everyone this covers has already paid. Say so and ask which month it was for.'
+          }
+        }
+      }
+    }
+  } else if (
+    kind === 'rent' &&
+    PAID_IN_ADVANCE.test(context.record.rawText) &&
+    !NAMES_A_MONTH.test(context.record.rawText)
+  ) {
+    const dashboard = await context.financeService.generateDashboard()
+    if (
+      dashboard &&
+      period > dashboard.period &&
+      openPaymentMonths(dashboard, kind, memberIds).includes(dashboard.period)
+    ) {
+      return {
+        result: {
+          error: 'current_month_rent_unpaid',
+          month: dashboard.period,
+          instruction: 'Nothing was posted. Ask whether it was for this month or for a later one.'
+        }
+      }
+    }
+  }
   const proposal = await createAgentPaymentProposal({
     householdId: context.householdId,
     payerMemberId,
     additionalMemberIds: coveredMemberIds,
-    kind: readPaymentKindArgument(args, 'kind'),
-    ...(readStringArgument(args, 'utility_bill_id')
-      ? { utilityBillId: readStringArgument(args, 'utility_bill_id')! }
-      : {}),
+    kind,
+    ...(utilityBillId ? { utilityBillId } : {}),
     rawText: context.record.rawText,
-    ...(args.period !== undefined ? { period: readStringArgument(args, 'period') ?? '' } : {}),
+    ...(period !== undefined ? { period } : {}),
     explicitAmount: exactAmount,
     perMemberAmount,
     financeService: context.financeService,
@@ -814,24 +881,187 @@ async function proposePayment(
   }
 }
 
-async function proposePurchase(
+/** One card per purchase: more than this in a message is a list to send in parts. */
+const MAX_PURCHASES_PER_MESSAGE = 5
+
+async function proposePurchases(
   context: AgentToolContext,
   args: Record<string, unknown>
 ): Promise<ToolSessionToolResult> {
-  if (!context.purchaseRepository) {
+  const { purchaseRepository } = context
+  if (!purchaseRepository) {
     return { result: { error: 'purchase_recording_unavailable' } }
   }
 
-  const description = readStringArgument(args, 'description')
-  const amountMajor = readStringArgument(args, 'amount_major')
-  if (!description || !amountMajor) {
-    return { result: { error: 'description_and_amount_required' } }
+  const items = Array.isArray(args.items) ? args.items : []
+  if (items.length === 0) {
+    return { result: { error: 'items_required' } }
+  }
+  if (items.length > MAX_PURCHASES_PER_MESSAGE) {
+    return {
+      result: {
+        error: 'too_many_purchases',
+        instruction: `Nothing was posted. Ask to send at most ${MAX_PURCHASES_PER_MESSAGE} purchases per message.`
+      }
+    }
   }
 
-  const settings = await context.householdConfigurationRepository.getHouseholdBillingSettings(
-    context.householdId
+  const [settings, members] = await Promise.all([
+    context.householdConfigurationRepository.getHouseholdBillingSettings(context.householdId),
+    context.financeService.listMembers()
+  ])
+  const payerMemberId = readStringArgument(args, 'payer_member_id') ?? context.senderMember.id
+  if (!members.some((member) => member.id === payerMemberId)) {
+    return { result: { error: 'unknown_payer_member_id' } }
+  }
+
+  // Everything is checked before the first card, so one bad item cannot leave half a list.
+  const interpretations: PurchaseInterpretation[] = []
+  for (const [index, raw] of items.entries()) {
+    const item = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>
+    const interpretation = interpretPurchase(context, item, {
+      payerMemberId,
+      members,
+      settlementCurrency: settings.settlementCurrency
+    })
+    if (typeof interpretation === 'string') {
+      return { result: { error: interpretation, item: index + 1, nothingPosted: true } }
+    }
+    interpretations.push(interpretation)
+  }
+
+  const outcomes: Array<{ item: string | null; status: string }> = []
+  for (const [messageItem, interpretation] of interpretations.entries()) {
+    const record = { ...toPurchaseTopicRecord(context.record, context.householdId), messageItem }
+    let status: string
+    try {
+      const result = await purchaseRepository.saveWithInterpretation(record, interpretation)
+      await handlePurchaseMessageResult(
+        context.ctx,
+        record,
+        result,
+        context.locale,
+        context.logger,
+        context.historyRepository,
+        purchaseRepository
+      )
+      status = result.status
+    } catch (error) {
+      context.logger?.error(
+        { event: 'agent.purchase_item_failed', messageItem, err: error },
+        'A purchase was not proposed'
+      )
+      status = 'failed'
+    }
+    outcomes.push({ item: interpretation.itemDescription, status })
+  }
+
+  const failed = outcomes.filter((outcome) => outcome.status === 'failed')
+  if (failed.length > 0) {
+    // Said here and not by the model: its next answer may never come.
+    const items = failed.map((outcome) => outcome.item).join(', ')
+    try {
+      await context.postCard(getBotTranslations(context.locale).agent.purchasesNotPosted(items))
+    } catch (error) {
+      throw new ToolSessionAbortedError('The member was not told about failed purchases', {
+        cause: error
+      })
+    }
+  }
+  return {
+    result: { purchases: outcomes, nothingRecordedYet: true },
+    cardPosted: outcomes.some((outcome) => outcome.status !== 'duplicate'),
+    settled: true
+  }
+}
+
+/**
+ * Several propose_purchase calls in one answer are one list, unless different members paid:
+ * the tool takes one payer. Returns null when they cannot be joined.
+ */
+export function mergePurchaseCalls(senderMemberId: string) {
+  return (
+    name: string,
+    first: Record<string, unknown>,
+    next: Record<string, unknown>
+  ): Record<string, unknown> | null => {
+    const payer = (args: Record<string, unknown>) =>
+      readStringArgument(args, 'payer_member_id') ?? senderMemberId
+    return name === 'propose_purchase' &&
+      Array.isArray(first.items) &&
+      Array.isArray(next.items) &&
+      payer(first) === payer(next)
+      ? // Only the whole list again is a repeat: a single equal item may be a second purchase.
+        JSON.stringify(first.items) === JSON.stringify(next.items)
+        ? first
+        : { ...first, items: [...first.items, ...next.items] }
+      : null
+  }
+}
+
+/** Tools that only read lose nothing when they are not run. */
+function isReadingTool(name: string): boolean {
+  return /^(?:get|list)_/.test(name)
+}
+
+const REPORTING_TOOLS = ['propose_payment', 'propose_purchase']
+
+/** Whether a card for `posted` leaves out what an earlier, refused call was about. */
+function isAnotherReport(
+  refused: ToolSessionCall,
+  posted: ToolSessionCall,
+  senderMemberId: string
+): boolean {
+  if (refused.name !== posted.name) return true
+  const payer = (call: ToolSessionCall) =>
+    readStringArgument(call.arguments, 'payer_member_id') ?? senderMemberId
+  if (payer(refused) !== payer(posted)) return true
+  if (refused.name === 'propose_purchase') {
+    const count = ({ arguments: { items } }: ToolSessionCall) =>
+      Array.isArray(items) ? items.length : 0
+    return count(refused) > count(posted)
+  }
+  // An argument added on the second try is a correction; a different one is another payment.
+  return ['kind', 'utility_bill_id'].some((key) => {
+    const [before, now] = [refused, posted].map((call) => readStringArgument(call.arguments, key))
+    return Boolean(before && now && before !== now)
+  })
+}
+
+/**
+ * Whether the card that ended the turn hides another change the member asked for. A refusal
+ * in an earlier answer counts only among payments and purchases: with other tools the model
+ * has usually just found the right one.
+ */
+export function leavesChangeUndone(session: ToolSessionResult, senderMemberId: string): boolean {
+  const { cardFrom, droppedCalls = [], unansweredCalls = [] } = session
+  return (
+    droppedCalls.some((name) => !isReadingTool(name)) ||
+    (cardFrom !== undefined &&
+      REPORTING_TOOLS.includes(cardFrom.name) &&
+      unansweredCalls.some(
+        (call) =>
+          REPORTING_TOOLS.includes(call.name) && isAnotherReport(call, cardFrom, senderMemberId)
+      ))
   )
-  const currency = readCurrencyArgument(args, 'currency') ?? settings.settlementCurrency
+}
+
+function interpretPurchase(
+  context: AgentToolContext,
+  item: Record<string, unknown>,
+  household: {
+    payerMemberId: string
+    members: readonly FinanceMemberRecord[]
+    settlementCurrency: 'GEL' | 'USD'
+  }
+): PurchaseInterpretation | string {
+  const description = readStringArgument(item, 'description')
+  const amountMajor = readStringArgument(item, 'amount_major')
+  if (!description || !amountMajor) {
+    return 'description_and_amount_required'
+  }
+
+  const currency = readCurrencyArgument(item, 'currency') ?? household.settlementCurrency
   const explicitAmount = explicitAmountFromMessage({
     rawText: context.record.rawText,
     amountMajor,
@@ -843,61 +1073,33 @@ async function proposePurchase(
     try {
       amount = Money.fromMajor(amountMajor.replace(',', '.'), currency)
     } catch {
-      return { result: { error: 'invalid_amount' } }
+      return 'invalid_amount'
     }
   }
 
   if (amount.amountMinor <= 0n) {
-    return { result: { error: 'invalid_amount' } }
+    return 'invalid_amount'
   }
 
-  const members = await context.financeService.listMembers()
-  const payerMemberId = readStringArgument(args, 'payer_member_id') ?? context.senderMember.id
-  if (!members.some((member) => member.id === payerMemberId)) {
-    return { result: { error: 'unknown_payer_member_id' } }
+  const participantMemberIds = readStringArrayArgument(item, 'participant_member_ids')
+  if (participantMemberIds?.some((id) => !household.members.some((member) => member.id === id))) {
+    return 'unknown_participant_member_id'
   }
 
-  const participantMemberIds = readStringArrayArgument(args, 'participant_member_ids')
-  if (
-    participantMemberIds &&
-    participantMemberIds.some((memberId) => !members.some((member) => member.id === memberId))
-  ) {
-    return { result: { error: 'unknown_participant_member_id' } }
-  }
-
-  const calculationExplanation = readStringArgument(args, 'calculation_explanation')
-  const interpretation: PurchaseInterpretation = {
+  return {
     decision: 'purchase',
     amountMinor: amount.amountMinor,
     currency: amount.currency,
     itemDescription: description,
-    payerMemberId,
+    payerMemberId: household.payerMemberId,
     amountSource: explicitAmount ? 'explicit' : 'calculated',
-    calculationExplanation: explicitAmount ? null : calculationExplanation,
+    calculationExplanation: explicitAmount
+      ? null
+      : readStringArgument(item, 'calculation_explanation'),
     participantMemberIds: participantMemberIds ?? null,
     confidence: 95,
     parserMode: 'llm',
     clarificationQuestion: null
-  }
-
-  const record = toPurchaseTopicRecord(context.record, context.householdId)
-  const result = await context.purchaseRepository.saveWithInterpretation(record, interpretation)
-  await handlePurchaseMessageResult(
-    context.ctx,
-    record,
-    result,
-    context.locale,
-    context.logger,
-    context.historyRepository,
-    context.purchaseRepository
-  )
-
-  return {
-    result: {
-      status: result.status,
-      nothingRecordedYet: result.status === 'pending_confirmation'
-    },
-    cardPosted: result.status !== 'duplicate'
   }
 }
 
@@ -1355,7 +1557,7 @@ async function cancelPendingProposal(context: AgentToolContext): Promise<ToolSes
   }
 
   if (!cancelled) {
-    return { result: { status: 'nothing_to_cancel' } }
+    return { result: { status: 'nothing_to_cancel' }, settled: true }
   }
 
   await context.promptRepository.clearPendingAction(
@@ -1513,10 +1715,10 @@ export function agentToolDefinitions(input: {
     {
       name: 'get_bill_status',
       description:
-        'Payment status per billing period: rent/utilities due dates, overdue flags, and which members still owe what. Optional period (YYYY-MM) selects that exact period, including upcoming rent. Omit for the date-based default. Includes overdue past periods.',
+        'Payment status per billing period: rent/utilities due dates, overdue flags, and which members still owe what. Optional period (YYYY-MM) selects that exact period, including upcoming rent. Omit for the date-based default. Includes overdue past periods. explain_member_id adds how that member\'s amount is made up (rent, utilities, purchases, days at home, already paid, rounding): use it for "why is it 47?", "how is this calculated?", for any past month too.',
       parameters: {
         type: 'object',
-        properties: { period: { type: 'string' } },
+        properties: { period: { type: 'string' }, explain_member_id: { type: 'string' } },
         additionalProperties: false
       }
     },
@@ -1550,28 +1752,15 @@ export function agentToolDefinitions(input: {
         additionalProperties: false
       }
     },
-    {
-      name: 'list_ledger',
-      description:
-        'Recent ledger entries (payments, purchases, utility bills) with their ids. Use to find a payment/purchase the user wants to check, edit, or delete.',
-      parameters: {
-        type: 'object',
-        properties: {
-          kind: { type: 'string', enum: ['payment', 'purchase', 'utility'] },
-          limit: { type: 'number' }
-        },
-        additionalProperties: false
-      }
-    },
+    listLedgerToolDefinition,
     {
       name: 'propose_payment',
       description: [
         'Post a confirmation card for a completed rent/utilities payment. Nothing is recorded until a person presses Confirm.',
-        'Use when a member reports having paid. payer_member_id: who the payment belongs to (defaults to the sender; set it when the sender reports someone else paid, e.g. "Ion paid the rent").',
-        'covered_member_ids: additional members whose shares the payer covered (e.g. "paid for me and Alisa" → sender is payer, Alisa in covered_member_ids; "paid for everyone" / "за всех" → every other member id here). Amounts default to each member\'s billed share.',
+        "payer_member_id: who the payment belongs to (the sender by default). covered_member_ids: others whose shares the payer covered. Amounts default to each member's billed share.",
         'amount_major: only if the sender explicitly wrote the amount in THIS message.',
-        'For a payment to a named utility provider, get_payment_instructions supplies utilityBillId; pass it as utility_bill_id. This includes partial payments and additional top-ups. If the member says a payment was already made or already counted, inspect list_ledger before proposing another payment; ask whether it is additional if unclear.',
-        'period: YYYY-MM for the billing period the member identifies, including an advance payment. Paying early does not necessarily mean next month: use the due date and get_bill_status. If the default period is settled, ask which period the new payment covers; never silently advance it or change rent to utilities. The one exception is a rent payment the member explicitly calls advance ("заранее", "вперёд", "in advance") without naming a month: use the first following month whose rent is still unpaid, since the confirmation card shows the month before anything is recorded.',
+        'utility_bill_id: for a payment to a named utility provider, partial or on top; get_payment_instructions supplies it.',
+        'period: YYYY-MM when the member named a month, or for an advance payment. Otherwise leave it out: the tool takes the only month still open for everyone covered, and names the months when several fit.',
         MEMBER_ID_NOTE
       ].join(' '),
       parameters: {
@@ -1592,7 +1781,7 @@ export function agentToolDefinitions(input: {
     {
       name: 'update_payment',
       description:
-        'Ask to change a saved payment (amount, kind, or member). Posts a confirmation card; nothing changes until confirmed. Find payment_id via list_ledger. ' +
+        'Ask to change a saved payment (amount, kind, or member). Posts a confirmation card; nothing changes until confirmed. Find payment_id via list_ledger with include_ids. ' +
         MEMBER_ID_NOTE,
       parameters: {
         type: 'object',
@@ -1610,7 +1799,7 @@ export function agentToolDefinitions(input: {
     {
       name: 'delete_payment',
       description:
-        'Ask to delete a saved payment. Posts a confirmation card; nothing changes until confirmed. Find payment_id via list_ledger.',
+        'Ask to delete a saved payment. Posts a confirmation card; nothing changes until confirmed. Find payment_id via list_ledger with include_ids.',
       parameters: {
         type: 'object',
         properties: { payment_id: { type: 'string' } },
@@ -1653,33 +1842,51 @@ export function agentToolDefinitions(input: {
       {
         name: 'propose_purchase',
         description: [
-          'Post a confirmation card for a completed shared purchase. Nothing is recorded until confirmed.',
-          'Use when a member reports buying something for the household. amount_major must come from the message; if you computed it (e.g. 2×3.50), explain in calculation_explanation.',
-          'participant_member_ids: only when the message explicitly narrows who shares the purchase.',
+          'Post a confirmation card for each completed shared purchase in the message. Nothing is recorded until confirmed.',
+          'One item per purchase with its own price ("хлеб 3, молоко 5" is two); several things under one price are one item. Pass all of them in a single call.',
           MEMBER_ID_NOTE
         ].join(' '),
         parameters: {
           type: 'object',
           properties: {
-            description: {
-              type: 'string',
-              description:
-                "What was bought, in the member's own words, language and spelling: the message without the amount, the currency and words like «купил». Never translate, rephrase or correct it (a word may be a pet's or a person's name). From a receipt photo, the item names as printed."
-            },
-            amount_major: { type: 'string' },
-            currency: { type: 'string', enum: ['GEL', 'USD'] },
             payer_member_id: { type: 'string' },
-            participant_member_ids: { type: 'array', items: { type: 'string' } },
-            calculation_explanation: { type: 'string' }
+            items: {
+              type: 'array',
+              minItems: 1,
+              maxItems: MAX_PURCHASES_PER_MESSAGE,
+              items: {
+                type: 'object',
+                properties: {
+                  description: {
+                    type: 'string',
+                    description:
+                      "What was bought, in the member's own words, language and spelling: the message without the amount, the currency and words like «купил». Never translate, rephrase or correct it (a word may be a pet's or a person's name)."
+                  },
+                  amount_major: { type: 'string', description: 'From the message' },
+                  currency: { type: 'string', enum: ['GEL', 'USD'] },
+                  participant_member_ids: {
+                    type: 'array',
+                    items: { type: 'string' },
+                    description: 'Only when the message says who shares it'
+                  },
+                  calculation_explanation: {
+                    type: 'string',
+                    description: 'Only for an amount you computed, e.g. 2×3.50'
+                  }
+                },
+                required: ['description', 'amount_major'],
+                additionalProperties: false
+              }
+            }
           },
-          required: ['description', 'amount_major'],
+          required: ['items'],
           additionalProperties: false
         }
       },
       {
         name: 'update_purchase',
         description:
-          'Ask to change a saved purchase (description, amount, payer). Posts a confirmation card. Find purchase_id via list_ledger.',
+          'Ask to change a saved purchase (description, amount, payer). Posts a confirmation card. Find purchase_id via list_ledger with include_ids.',
         parameters: {
           type: 'object',
           properties: {
@@ -1696,7 +1903,7 @@ export function agentToolDefinitions(input: {
       {
         name: 'delete_purchase',
         description:
-          'Ask to delete a saved purchase. Posts a confirmation card. Find purchase_id via list_ledger.',
+          'Ask to delete a saved purchase. Posts a confirmation card. Find purchase_id via list_ledger with include_ids.',
         parameters: {
           type: 'object',
           properties: { purchase_id: { type: 'string' } },
@@ -1817,11 +2024,23 @@ export async function executeAgentTool(
     case 'get_rent_settings':
       return { result: await getRentSettings(context, call.arguments) }
     case 'list_ledger':
-      return { result: await listLedger(context, call.arguments) }
+      return {
+        result: await listLedger(
+          {
+            financeService: context.financeService,
+            timezone: (
+              await context.householdConfigurationRepository.getHouseholdBillingSettings(
+                context.householdId
+              )
+            ).timezone
+          },
+          call.arguments
+        )
+      }
     case 'propose_payment':
       return proposePayment(context, call.arguments)
     case 'propose_purchase':
-      return proposePurchase(context, call.arguments)
+      return proposePurchases(context, call.arguments)
     case 'update_payment':
       return updatePaymentTool(context, call.arguments)
     case 'delete_payment':

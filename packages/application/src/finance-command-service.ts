@@ -69,6 +69,7 @@ import {
   type Instant
 } from '@household/domain'
 
+import { listLedgerHistory, type LedgerHistory } from './ledger-history'
 import { calculateMonthlySettlement } from './settlement-engine'
 import {
   computeUtilityBillingPlan,
@@ -4903,6 +4904,8 @@ export interface FinanceCommandService {
   getMemberByTelegramUserId(telegramUserId: string): Promise<FinanceMemberRecord | null>
   listMembers(): Promise<readonly FinanceMemberRecord[]>
   listCycleHistory(): Promise<readonly FinanceCycleHistoryEntry[]>
+  /** Read-only: every payment, purchase, bill and transfer of these months (YYYY-MM, inclusive). */
+  listLedgerHistory(input: { fromPeriod: string; toPeriod: string }): Promise<LedgerHistory>
   getOpenCycle(): Promise<FinanceCycleRecord | null>
   ensureExpectedCycle(referenceInstant?: Temporal.Instant): Promise<FinanceCycleRecord>
   /** Prepare current/next-period rent for an advance payment without advancing the default period. */
@@ -6224,6 +6227,20 @@ export function createFinanceCommandService(
 
     listMembers() {
       return repository.listMembers()
+    },
+
+    async listLedgerHistory(input) {
+      const settings =
+        await dependencies.householdConfigurationRepository.getHouseholdBillingSettings(
+          dependencies.householdId
+        )
+      return listLedgerHistory({
+        repository,
+        timezone: settings.timezone,
+        billingPeriodOf: (purchase) =>
+          purchase.billingPeriodOverride ?? assignedBillingPeriod(purchase, settings),
+        ...input
+      })
     },
 
     async listCycleHistory() {

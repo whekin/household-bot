@@ -1004,6 +1004,12 @@ function buildAdminSettings(): MiniAppAdminSettingsPayload {
         'A shared house in Kojori with a backyard and a long-running purchase ledger.',
       assistantTone: 'Playful but concise'
     },
+    aiBudget: {
+      mainModel: 'gpt-6.1-terra',
+      monthlyLimitMicroUsd: '1000000',
+      monthSpentMicroUsd: '418200',
+      mode: 'main'
+    },
     notificationSettings: {
       householdId: 'demo-household',
       periodEvents: true,

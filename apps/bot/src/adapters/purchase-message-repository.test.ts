@@ -502,4 +502,81 @@ describe('createPurchaseMessageRepository auto-confirm', () => {
     await client.close()
     await close()
   })
+
+  testIfDatabase('saves each purchase of one message once', async () => {
+    const { db, close } = createDbClient(databaseUrl!)
+    const [household] = await db
+      .insert(schema.households)
+      .values({ name: `Several purchases ${randomUUID()}` })
+      .returning({ id: schema.households.id })
+    const householdId = household!.id
+    createdHouseholdIds.push(householdId)
+    await db
+      .insert(schema.members)
+      .values({ householdId, telegramUserId: 'nina', displayName: 'Нина' })
+    const client = createPurchaseMessageRepository(databaseUrl!)
+    const save = async (messageItem: number | undefined, itemDescription: string) =>
+      client.repository.saveWithInterpretation(
+        {
+          householdId,
+          updateId: 1,
+          chatId: '-100',
+          messageId: '5',
+          threadId: '7',
+          senderTelegramUserId: 'nina',
+          rawText: 'Порошок: 6.99 / Губки 9.95',
+          messageSentAt: nowInstant(),
+          ...(messageItem === undefined ? {} : { messageItem })
+        },
+        {
+          decision: 'purchase',
+          amountMinor: 699n,
+          currency: 'GEL',
+          itemDescription,
+          confidence: 95,
+          parserMode: 'llm',
+          clarificationQuestion: null
+        }
+      )
+    const posted = (purchaseMessageId: string) =>
+      client.repository.recordProposalMessage!(purchaseMessageId, {
+        householdId,
+        telegramChatId: '-100',
+        telegramThreadId: '7',
+        telegramMessageId: randomUUID()
+      })
+
+    try {
+      const powder = await save(0, 'Порошок')
+      const sponges = await save(1, 'Губки')
+      expect([powder.status, sponges.status]).toEqual([
+        'pending_confirmation',
+        'pending_confirmation'
+      ])
+      if (powder.status !== 'pending_confirmation' || sponges.status !== 'pending_confirmation')
+        throw new Error('unreachable')
+      // Its card never reached the chat, so the same item is offered again, not lost.
+      expect(sponges.participants).toHaveLength(1)
+      expect(await save(1, 'Губки для кухни')).toMatchObject({
+        status: 'pending_confirmation',
+        purchaseMessageId: sponges.purchaseMessageId,
+        parsedItemDescription: 'Губки',
+        parsedAmountMinor: 699n,
+        payerDisplayName: 'Нина',
+        participants: sponges.participants
+      })
+      await posted(sponges.purchaseMessageId)
+      expect(await save(1, 'Губки')).toEqual({ status: 'duplicate' })
+      await client.repository.confirm(powder.purchaseMessageId, 'nina')
+      expect(await save(undefined, 'Порошок')).toEqual({ status: 'duplicate' })
+      const rows = await db
+        .select({ item: schema.purchaseMessages.parsedItemDescription })
+        .from(schema.purchaseMessages)
+        .where(eq(schema.purchaseMessages.householdId, householdId))
+      expect(rows.map((row) => row.item).toSorted()).toEqual(['Губки', 'Порошок'])
+    } finally {
+      await client.close()
+      await close()
+    }
+  })
 })

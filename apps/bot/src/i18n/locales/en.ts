@@ -68,6 +68,8 @@ export const enBotTranslations: BotTranslationCatalog = {
   setup: {
     onlyTelegramAdmins: '🔒 Only group admins can run /setup.',
     useSetupInGroup: 'This command works in the household group.',
+    otherHouseholdRegistered:
+      '🔒 This bot already serves another household and cannot be connected to a second one.',
     onlyTelegramAdminsBindTopics: '🔒 Only group admins can bind topics.',
     householdNotConfigured: '⚠️ This group is not connected yet. Start with /setup.',
     useCommandInTopic: 'Run this command inside the topic you mean.',
@@ -180,12 +182,19 @@ export const enBotTranslations: BotTranslationCatalog = {
     noHousehold: 'I can help once you join a household — start from the household group.',
     multipleHouseholds:
       'You belong to several households. Start from the group of the one you mean.',
+    aiUnavailable:
+      '⚠️ AI is unavailable right now. Purchases and payments can still be added in the app.',
     temporarilyUnavailable: '⚠️ Cannot answer right now. Try again in a minute.',
     rateLimited: (retryDelay) => `⏳ Too many questions in a row. Let's continue ${retryDelay}.`,
     retryInLessThanMinute: 'in less than a minute',
     retryIn: (parts) => `in ${parts}`,
     hour: (count) => `${count} ${plural(count, 'hour', 'hours')}`,
-    minute: (count) => `${count} ${plural(count, 'minute', 'minutes')}`
+    minute: (count) => `${count} ${plural(count, 'minute', 'minutes')}`,
+    pausedUntilTomorrow:
+      '🤖 AI replies are paused until tomorrow. Purchases and payments can still be added in the app.',
+    pausedUntilNextMonth:
+      '🤖 AI replies are paused until next month. Purchases and payments can still be added in the app.',
+    answerCutOff: 'That answer ran too long. Try a shorter question, or ask in parts.'
   },
   finance: {
     useInGroup: 'ℹ️ Use this command inside a household group.',
@@ -311,6 +320,10 @@ export const enBotTranslations: BotTranslationCatalog = {
       'Could not read that as a purchase. Write what you bought, the amount and the currency.'
   },
   agent: {
+    purchasesNotPosted: (items) =>
+      `⚠️ Could not show the card for: ${items}. Please send it again in a new message.`,
+    restNotRecorded:
+      '⏳ The rest of that message has not been handled yet. Please send it separately.',
     confirmButton: '✅ Confirm',
     cancelButton: 'Cancel',
     actionPrompt: (summary) => `🤖 ${capitalize(summary)}?`,

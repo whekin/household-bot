@@ -1,7 +1,7 @@
-import { afterEach, describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, setSystemTime, test } from 'bun:test'
 
 import type { FinanceCommandService } from '@household/application'
-import { instantFromIso, Money } from '@household/domain'
+import { instantFromIso, Money, Temporal } from '@household/domain'
 import type {
   HouseholdConfigurationRepository,
   TelegramPendingActionRecord,
@@ -10,6 +10,11 @@ import type {
   TopicMessageHistoryRepository
 } from '@household/ports'
 
+import {
+  createInMemoryAiBudget,
+  createTestOpenAiClient,
+  spendToday
+} from './ai-budget.test-fixture'
 import { createTelegramBot } from './bot'
 import { addressingLine, agentReplyText, registerHouseholdAgent } from './household-agent'
 import { HouseholdContextCache } from './household-context-cache'
@@ -211,6 +216,7 @@ function createHouseholdRepositoryFake(memberships: number): HouseholdConfigurat
         rentShareWeight: 1,
         isAdmin: false
       })),
+    getHouseholdMember: async () => ({ status: 'active' }),
     findHouseholdTopicByTelegramContext: async () => null,
     getTelegramHouseholdChat: async () => null,
     getHouseholdChatByHouseholdId: async () => ({
@@ -282,8 +288,7 @@ function createFinanceServiceFake(): FinanceCommandService {
 
 const agentOptions = {
   promptRepository: createPromptRepositoryFake(),
-  apiKey: 'test-key',
-  model: 'test-model',
+  client: createTestOpenAiClient(),
   timeoutMs: 5000
 }
 
@@ -324,24 +329,26 @@ describe('registerHouseholdAgent in private chats', () => {
       input?: Array<{ role?: string; content?: string }>
     }
     const systemPrompt = requestBody.input?.find((message) => message.role === 'system')?.content
-    expect(systemPrompt).toContain('relaxed, positive contemporary Russian group chat')
-    expect(systemPrompt).toContain('sparingly and less often than mild slang or light jokes')
-    expect(systemPrompt).toContain('"понял))", never "понял ))"')
-    expect(systemPrompt).toContain('Do not end a Russian conversational reply with a full stop')
+    expect(systemPrompt).toContain('relaxed, positive contemporary group chat')
+    expect(systemPrompt).toContain('Smileys: none by default')
+    expect(systemPrompt).toContain('never one in an answer about money')
+    expect(systemPrompt).toContain('no apologies, excuses or jokes about yourself')
     expect(systemPrompt).toContain('custom instructions may refine your personality')
+    expect(systemPrompt).toContain('no offer to do it in private chat')
+    expect(systemPrompt).toContain('Never claim or promise that you changed them')
     expect(systemPrompt).toContain('always call get_rent_settings')
     expect(systemPrompt).toContain('Notification lines such as')
     expect(systemPrompt).toContain('describe changes that were already saved')
     expect(systemPrompt).toContain('Do not volunteer capability disclaimers')
     expect(systemPrompt).toContain('facts saved in the household system from real-world agreements')
-    expect(systemPrompt).toContain('Treat the recorder (✍️)')
+    expect(systemPrompt).toContain('is who recorded it')
     expect(systemPrompt).toContain('paid in advance («заранее»')
-    expect(systemPrompt).toContain('first month whose rent is still unpaid')
+    expect(systemPrompt).toContain("only when this month's rent is already settled")
     expect(systemPrompt).toContain('not whoever answered your clarifying question')
-    expect(systemPrompt).toContain('prefer a fresh, specific observational or situational joke')
-    expect(systemPrompt).toContain('Treat “не смешно”, “давай другой”')
-    expect(systemPrompt).toContain('change both the premise and the joke structure')
-    expect(systemPrompt).toContain('Never claim that a joke will definitely make someone laugh')
+    expect(systemPrompt).toContain('prefer a fresh, specific observation')
+    expect(systemPrompt).toContain('after “не смешно” or “давай другой”')
+    expect(systemPrompt).toContain('change both the premise and the structure')
+    expect(systemPrompt).toContain('Never promise that a joke is funny')
 
     const contextPrompt = requestBody.input?.filter((message) => message.role === 'user')[0]
       ?.content
@@ -425,6 +432,24 @@ describe('registerHouseholdAgent in private chats', () => {
     expect(model.calls.length).toBe(0)
   })
 
+  test('blames the AI only when it is the AI that failed', async () => {
+    mockAgentModel('unused')
+    const calls: Array<{ method: string; payload: unknown }> = []
+    const bot = createAgentBot(calls)
+    registerHouseholdAgent(bot, {
+      ...agentOptions,
+      householdConfigurationRepository: createHouseholdRepositoryFake(1),
+      financeServiceForHousehold: () => ({
+        ...createFinanceServiceFake(),
+        listMembers: () => Promise.reject(new Error('database is down'))
+      })
+    })
+    await bot.handleUpdate(dmUpdate('привет'))
+    expect((calls.at(-1)!.payload as { text: string }).text).toBe(
+      '⚠️ Не могу ответить прямо сейчас. Попробуйте через минуту.'
+    )
+  })
+
   test('sends a fixed fallback when a DM agent request fails', async () => {
     globalThis.fetch = (async () =>
       new Response(JSON.stringify({ error: { message: 'Incorrect API key provided' } }), {
@@ -444,7 +469,7 @@ describe('registerHouseholdAgent in private chats', () => {
 
     const reply = calls.find((call) => call.method === 'sendMessage')
     expect((reply?.payload as { text: string } | undefined)?.text).toBe(
-      '⚠️ Не могу ответить прямо сейчас. Попробуйте через минуту.'
+      '⚠️ ИИ сейчас недоступен. Покупки и оплаты можно внести в приложении.'
     )
   })
 
@@ -496,7 +521,8 @@ describe('registerHouseholdAgent in private chats', () => {
     }
     const secondContext = secondRequest.input?.filter((message) => message.role === 'user')[0]
       ?.content
-    expect(secondContext).toContain('BOT: Вот ещё один анекдот ))')
+    expect(secondContext).toContain('BOT: Вот ещё один анекдот')
+    expect(secondContext).not.toContain('))')
     expect(secondRequest.input?.at(-1)?.content).toBe('Давай другой анекдот')
   })
 
@@ -542,6 +568,392 @@ describe('registerHouseholdAgent in private chats', () => {
     expect(model.calls).toHaveLength(1)
     expect(calls.filter((call) => call.method === 'sendMessage')).toHaveLength(1)
   })
+})
+
+describe('registerHouseholdAgent budget', () => {
+  function createProcessedMessagesFake() {
+    const claimed = new Set<string>()
+    const claim = (input: { source: string; sourceMessageKey: string }) => {
+      const key = `${input.source}:${input.sourceMessageKey}`
+      if (claimed.has(key)) return false
+      claimed.add(key)
+      return true
+    }
+    return {
+      deliverOnce: async <T>(input: never, send: () => Promise<T>) =>
+        claim(input) ? { sent: true as const, result: await send() } : { sent: false as const },
+      claimMessage: async (input: never) => ({ claimed: claim(input) }),
+      releaseMessage: async () => {}
+    }
+  }
+
+  function setup(input: {
+    period?: 'day' | 'month'
+    repository?: HouseholdConfigurationRepository
+  }) {
+    const budget = createInMemoryAiBudget()
+    spendToday(budget, input.period === 'month' ? 1_000_000n : 150_000n)
+    const model = mockAgentModel('unused')
+    const calls: Array<{ method: string; payload: unknown }> = []
+    const errors: string[] = []
+    const logger = {
+      info() {},
+      warn() {},
+      error: (fields: { event: string }) => errors.push(fields.event)
+    } as never
+    const bot = createAgentBot(calls)
+    registerHouseholdAgent(bot, {
+      ...agentOptions,
+      client: createTestOpenAiClient({
+        budget: budget.repository,
+        logger
+      }),
+      householdConfigurationRepository: input.repository ?? createGroupHouseholdRepositoryFake(),
+      financeServiceForHousehold: () => createFinanceServiceFake(),
+      processedBotMessageRepository: createProcessedMessagesFake(),
+      logger
+    })
+    const texts = () =>
+      calls
+        .filter((call) => call.method === 'sendMessage')
+        .map((call) => (call.payload as { text: string }).text)
+    return { bot, model, errors, texts, budget }
+  }
+
+  test('says once per chat that replies are paused, and alerts the operator once', async () => {
+    const { bot, model, errors, texts } = setup({ period: 'day' })
+
+    await bot.handleUpdate(groupUpdate('@household_test_bot сколько я должен?', 10002, 1))
+    await bot.handleUpdate(groupUpdate('@household_test_bot ау', 10002, 2))
+    expect(texts()).toEqual([
+      '🤖 Ответы ИИ на паузе до завтра. Покупки и оплаты можно внести в приложении.'
+    ])
+
+    await bot.handleUpdate(dmUpdate('привет'))
+    expect(texts()).toHaveLength(2)
+    expect(model.calls).toHaveLength(0)
+    expect(errors).toEqual(['openai.day_budget_exhausted'])
+  })
+
+  test('answers again after the limit is raised, and pauses with a new notice', async () => {
+    const { bot, model, errors, texts, budget } = setup({
+      repository: createHouseholdRepositoryFake(1)
+    })
+    const ask = async () => {
+      await bot.handleUpdate({
+        ...(dmUpdate('привет') as object),
+        update_id: Math.random()
+      } as never)
+      return texts()
+    }
+
+    expect(await ask()).toHaveLength(1)
+    expect(await ask()).toHaveLength(1)
+    expect(model.calls).toHaveLength(0)
+
+    await budget.repository.updateSettings({ monthlyLimitMicroUsd: 2_000_000n })
+    expect((await ask()).at(-1)).toBe('unused')
+    expect(model.calls).toHaveLength(1)
+
+    await budget.repository.updateSettings({ monthlyLimitMicroUsd: 500_000n })
+    expect((await ask()).at(-1)).toContain('на паузе до завтра')
+    expect(await ask()).toHaveLength(3)
+    expect(errors).toEqual(['openai.day_budget_exhausted', 'openai.day_budget_exhausted'])
+  })
+
+  test('names next month once the month is spent', async () => {
+    const { bot, errors, texts } = setup({
+      period: 'month',
+      repository: createHouseholdRepositoryFake(1)
+    })
+
+    await bot.handleUpdate(dmUpdate('привет'))
+    expect(texts()).toEqual([
+      '🤖 Ответы ИИ на паузе до следующего месяца. Покупки и оплаты можно внести в приложении.'
+    ])
+    expect(errors).toEqual(['openai.month_budget_exhausted'])
+  })
+
+  test('stays silent when nobody spoke to the bot', async () => {
+    const { bot, texts } = setup({
+      repository: {
+        ...createGroupHouseholdRepositoryFake(),
+        findHouseholdTopicByTelegramContext: async () => ({
+          householdId: 'household-1',
+          role: 'purchase',
+          telegramThreadId: '7',
+          topicName: null
+        })
+      }
+    })
+    const update = groupUpdate('купил молоко 5 лари') as { message: Record<string, unknown> }
+    update.message.message_thread_id = 7
+
+    await bot.handleUpdate(update as never)
+    expect(texts()).toEqual([])
+  })
+
+  test('a normal question reserves about a sixth of the main daily share', async () => {
+    mockAgentModel('ок')
+    const budget = createInMemoryAiBudget()
+    const historyRepository = createHistoryRepositoryFake()
+    const bot = createAgentBot([])
+    registerHouseholdAgent(bot, {
+      ...agentOptions,
+      client: createTestOpenAiClient({ budget: budget.repository }),
+      householdConfigurationRepository: createHouseholdRepositoryFake(1),
+      financeServiceForHousehold: () => ({
+        ...createFinanceServiceFake(),
+        getMemberByTelegramUserId: async () => ({
+          id: 'member-1',
+          telegramUserId: '10002',
+          displayName: 'Mia',
+          rentShareWeight: 1,
+          isAdmin: true
+        })
+      }),
+      chores: {} as never,
+      purchaseRepository: {} as never,
+      historyRepository
+    })
+
+    await bot.handleUpdate(dmUpdate('сколько я должен за коммуналку в этом месяце?'))
+    expect(budget.reservations[0]?.amountMicroUsd).toBeLessThan(20_000n)
+
+    // A chat full of pasted walls of text must still leave room for several questions.
+    for (let index = 0; index < 12; index += 1) {
+      await historyRepository.saveMessage({
+        householdId: 'household-1',
+        telegramChatId: '10002',
+        telegramThreadId: null,
+        telegramMessageId: `wall-${index}`,
+        telegramUpdateId: null,
+        senderTelegramUserId: '10002',
+        senderDisplayName: 'Mia',
+        isBot: false,
+        rawText: 'ы'.repeat(4096),
+        messageSentAt: Temporal.Now.instant()
+      })
+    }
+    await bot.handleUpdate(dmUpdate('привет'))
+    expect(budget.reservations[1]?.amountMicroUsd).toBeLessThan(35_000n)
+  })
+
+  test('posts a fixed line instead of an answer cut off by the output limit', async () => {
+    globalThis.fetch = (async () =>
+      Response.json({ status: 'incomplete', output_text: 'import bpy\ndef ma' })) as never
+    const calls: Array<{ method: string; payload: unknown }> = []
+    const bot = createAgentBot(calls)
+    registerHouseholdAgent(bot, {
+      ...agentOptions,
+      client: createTestOpenAiClient(),
+      householdConfigurationRepository: createHouseholdRepositoryFake(1),
+      financeServiceForHousehold: () => createFinanceServiceFake()
+    })
+
+    await bot.handleUpdate(dmUpdate('напиши длинный скрипт'))
+    const sent = calls.filter((call) => call.method === 'sendMessage')
+    expect(sent.map((call) => (call.payload as { text: string }).text)).toEqual([
+      'Ответ вышел слишком длинным. Попробуйте спросить короче или по частям.'
+    ])
+  })
+})
+
+describe('registerHouseholdAgent when OpenAI refuses', () => {
+  function setup(respond: () => Response | Promise<Response>) {
+    globalThis.fetch = (async () => respond()) as never
+    const calls: Array<{ method: string; payload: unknown }> = []
+    const errors: string[] = []
+    const logger = {
+      info() {},
+      warn() {},
+      error: (fields: { event: string }) => errors.push(fields.event)
+    } as never
+    const bot = createAgentBot(calls)
+    registerHouseholdAgent(bot, {
+      ...agentOptions,
+      client: createTestOpenAiClient({ logger }),
+      householdConfigurationRepository: {
+        ...createGroupHouseholdRepositoryFake(),
+        findHouseholdTopicByTelegramContext: async () => ({
+          householdId: 'household-1',
+          role: 'purchase',
+          telegramThreadId: '7',
+          topicName: null
+        })
+      },
+      financeServiceForHousehold: () => createFinanceServiceFake(),
+      logger
+    })
+    const texts = () =>
+      calls
+        .filter((call) => call.method === 'sendMessage')
+        .map((call) => (call.payload as { text: string }).text)
+    return { bot, errors, texts }
+  }
+  const refusal = (status: number, code: string) => () =>
+    Response.json({ error: { message: 'No.', code } }, { status })
+
+  afterEach(() => {
+    setSystemTime()
+  })
+
+  test('tells a group once an hour, and only when someone spoke to the bot', async () => {
+    const { bot, texts } = setup(() => Promise.reject(new TypeError('fetch failed')))
+    const unaddressed = groupUpdate('купил молоко 5 лари') as { message: Record<string, unknown> }
+    unaddressed.message.message_thread_id = 7
+    await bot.handleUpdate(unaddressed as never)
+    expect(texts()).toEqual([])
+
+    const start = Date.now()
+    await bot.handleUpdate(groupUpdate('@household_test_bot сколько я должен?', 10002, 1))
+    await bot.handleUpdate(groupUpdate('@household_test_bot ау', 10002, 2))
+    setSystemTime(start + 59 * 60_000)
+    await bot.handleUpdate(groupUpdate('@household_test_bot ау', 10002, 3))
+    expect(texts()).toEqual([
+      '⚠️ ИИ сейчас недоступен. Покупки и оплаты можно внести в приложении.'
+    ])
+    setSystemTime(start + 61 * 60_000)
+    await bot.handleUpdate(groupUpdate('@household_test_bot ау', 10002, 4))
+    expect(texts()).toHaveLength(2)
+  })
+
+  test.each([
+    [429, 'credit_balance_exhausted', ['openai.no_credit']],
+    [429, 'insufficient_quota', ['openai.no_credit']],
+    [401, 'invalid_api_key', ['openai.key_rejected']],
+    [429, 'rate_limit_exceeded', ['tool_session.api_error', 'agent.failed']]
+  ] as const)('reports %i %s to the operator as %j', async (status, code, events) => {
+    const { bot, errors } = setup(refusal(status, code))
+    await bot.handleUpdate(groupUpdate('@household_test_bot сколько я должен?'))
+    expect(errors).toEqual([...events])
+  })
+})
+
+describe('registerHouseholdAgent several changes in one message', () => {
+  test('says so when a posted card left another change undone', async () => {
+    const call = (name: string, args: unknown, id: string) => ({
+      type: 'function_call',
+      name,
+      call_id: id,
+      arguments: JSON.stringify(args)
+    })
+    globalThis.fetch = (async () =>
+      Response.json({
+        output: [
+          call('cancel_pending_proposal', {}, '1'),
+          call('propose_notification', { text: 'мусор', local_date: '2027-01-02' }, '2'),
+          call('get_bill_status', {}, '3'),
+          call('propose_payment', { kind: 'rent' }, '4')
+        ]
+      })) as never
+    const calls: Array<{ method: string; payload: unknown }> = []
+    const bot = createAgentBot(calls)
+    registerHouseholdAgent(bot, {
+      ...agentOptions,
+      householdConfigurationRepository: createHouseholdRepositoryFake(1),
+      financeServiceForHousehold: () => createFinanceServiceFake(),
+      notificationDraftPublisher: { publish: async () => ({ status: 'card_posted' }) } as never
+    })
+    await bot.handleUpdate(dmUpdate('отмени то, напомни про мусор, и я оплатил аренду'))
+    const texts = calls
+      .filter((sent) => sent.method === 'sendMessage')
+      .map((sent) => (sent.payload as { text: string }).text)
+    expect(texts.at(-1)).toBe(
+      '⏳ Остальное из этого сообщения пока не учтено. Пришлите его отдельным сообщением.'
+    )
+  })
+})
+
+describe('registerHouseholdAgent smileys', () => {
+  async function talk(replies: string[]) {
+    const historyRepository = createHistoryRepositoryFake()
+    const calls: Array<{ method: string; payload: unknown }> = []
+    const bot = createAgentBot(calls)
+    registerHouseholdAgent(bot, {
+      ...agentOptions,
+      householdConfigurationRepository: createHouseholdRepositoryFake(1),
+      financeServiceForHousehold: () => createFinanceServiceFake(),
+      historyRepository
+    })
+    for (const reply of replies) {
+      mockAgentModel(reply)
+      await bot.handleUpdate(dmUpdate('ну как ты там'))
+    }
+    return calls
+      .filter((call) => call.method === 'sendMessage')
+      .map((call) => (call.payload as { text: string }).text)
+  }
+
+  test('one in banter, and not again while the last one is still in view', async () => {
+    expect(await talk(['живой))', 'а то))'])).toEqual(['живой)', 'а то'])
+  })
+
+  test('none in an answer built on tool results', async () => {
+    const calls: Array<{ method: string; payload: unknown }> = []
+    const bot = createAgentBot(calls)
+    let step = 0
+    globalThis.fetch = (async () => {
+      step += 1
+      return Response.json({
+        output:
+          step === 1
+            ? [{ type: 'function_call', name: 'get_household_info', call_id: 'c', arguments: '{}' }]
+            : [{ type: 'message', content: [{ type: 'output_text', text: 'Осталось 47 ₾))' }] }]
+      })
+    }) as unknown as typeof fetch
+    registerHouseholdAgent(bot, {
+      ...agentOptions,
+      householdConfigurationRepository: createHouseholdRepositoryFake(1),
+      financeServiceForHousehold: () => createFinanceServiceFake()
+    })
+    await bot.handleUpdate(dmUpdate('сколько мне платить?'))
+    expect(
+      (calls.find((call) => call.method === 'sendMessage')!.payload as { text: string }).text
+    ).toBe('Осталось 47 ₾')
+  })
+})
+
+describe('registerHouseholdAgent outside the household', () => {
+  const outsiders: Array<[string, HouseholdConfigurationRepository, FinanceCommandService]> = [
+    ['an unregistered group', createHouseholdRepositoryFake(0), createFinanceServiceFake()],
+    [
+      'a stranger in the household group',
+      createGroupHouseholdRepositoryFake(),
+      { ...createFinanceServiceFake(), getMemberByTelegramUserId: async () => null }
+    ],
+    [
+      'a former member still in the group',
+      {
+        ...createGroupHouseholdRepositoryFake(),
+        getHouseholdMember: async () => ({ status: 'left' }) as never
+      },
+      createFinanceServiceFake()
+    ]
+  ]
+
+  for (const [who, householdConfigurationRepository, financeService] of outsiders) {
+    test(`${who} reaches neither the classifier nor the model`, async () => {
+      const model = mockAgentModel('unused')
+      let classified = 0
+      const bot = createAgentBot([])
+      registerHouseholdAgent(bot, {
+        ...agentOptions,
+        householdConfigurationRepository,
+        financeServiceForHousehold: () => financeService,
+        wakeClassifier: async () => {
+          classified += 1
+          return null
+        }
+      })
+
+      await bot.handleUpdate(groupUpdate('@household_test_bot привет', 10002, 1))
+      await bot.handleUpdate(groupUpdate('бот, привет', 10002, 2))
+
+      expect(model.calls).toHaveLength(0)
+      expect(classified).toBe(0)
+    })
+  }
 })
 
 describe('registerHouseholdAgent reminder tools', () => {
@@ -617,5 +1029,7 @@ test('agentReplyText drops only the silence marker', () => {
   expect(agentReplyText('<silent>')).toBeNull()
   expect(agentReplyText('\n<silent>\n')).toBeNull()
   expect(agentReplyText(null)).toBeNull()
-  expect(agentReplyText('Окей)')).toBe('Окей)')
+  expect(agentReplyText('Окей)', true)).toBe('Окей)')
+  expect(agentReplyText('Аренда оплачена))')).toBe('Аренда оплачена')
+  expect(agentReplyText('))')).toBeNull()
 })

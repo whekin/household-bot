@@ -64,7 +64,7 @@ async function isGroupAdmin(ctx: Context): Promise<boolean> {
 
 function setupRejectionMessage(
   locale: BotLocale,
-  reason: 'not_admin' | 'invalid_chat_type'
+  reason: 'not_admin' | 'invalid_chat_type' | 'other_household_registered'
 ): string {
   const t = getBotTranslations(locale).setup
   switch (reason) {
@@ -72,6 +72,8 @@ function setupRejectionMessage(
       return t.onlyTelegramAdmins
     case 'invalid_chat_type':
       return t.useSetupInGroup
+    case 'other_household_registered':
+      return t.otherHouseholdRegistered
   }
 }
 

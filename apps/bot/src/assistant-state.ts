@@ -24,31 +24,6 @@ export interface AssistantRateLimiter {
   consume(key: string): AssistantRateLimitResult
 }
 
-export interface AssistantUsageSnapshot {
-  householdId: string
-  telegramUserId: string
-  displayName: string
-  requestCount: number
-  inputTokens: number
-  outputTokens: number
-  totalTokens: number
-  updatedAt: string
-}
-
-export interface AssistantUsageTracker {
-  record(input: {
-    householdId: string
-    telegramUserId: string
-    displayName: string
-    usage: {
-      inputTokens: number
-      outputTokens: number
-      totalTokens: number
-    }
-  }): void
-  listHouseholdUsage(householdId: string): readonly AssistantUsageSnapshot[]
-}
-
 function summarizeTurns(
   summary: string | null,
   turns: readonly AssistantConversationTurn[]
@@ -109,10 +84,8 @@ export function createInMemoryAssistantConversationMemoryStore(
 }
 
 export function createInMemoryAssistantRateLimiter(config: {
-  burstLimit: number
-  burstWindowMs: number
-  rollingLimit: number
-  rollingWindowMs: number
+  limit: number
+  windowMs: number
 }): AssistantRateLimiter {
   const timestamps = new Map<string, number[]>()
 
@@ -120,23 +93,14 @@ export function createInMemoryAssistantRateLimiter(config: {
     consume(key) {
       const now = Date.now()
       const events = (timestamps.get(key) ?? []).filter(
-        (timestamp) => now - timestamp < config.rollingWindowMs
+        (timestamp) => now - timestamp < config.windowMs
       )
-      const burstEvents = events.filter((timestamp) => now - timestamp < config.burstWindowMs)
 
-      if (burstEvents.length >= config.burstLimit) {
-        const oldestBurstEvent = burstEvents[0] ?? now
-        return {
-          allowed: false,
-          retryAfterMs: Math.max(1, config.burstWindowMs - (now - oldestBurstEvent))
-        }
-      }
-
-      if (events.length >= config.rollingLimit) {
+      if (events.length >= config.limit) {
         const oldestEvent = events[0] ?? now
         return {
           allowed: false,
-          retryAfterMs: Math.max(1, config.rollingWindowMs - (now - oldestEvent))
+          retryAfterMs: Math.max(1, config.windowMs - (now - oldestEvent))
         }
       }
 
@@ -147,34 +111,6 @@ export function createInMemoryAssistantRateLimiter(config: {
         allowed: true,
         retryAfterMs: 0
       }
-    }
-  }
-}
-
-export function createInMemoryAssistantUsageTracker(): AssistantUsageTracker {
-  const usage = new Map<string, AssistantUsageSnapshot>()
-
-  return {
-    record(input) {
-      const key = `${input.householdId}:${input.telegramUserId}`
-      const current = usage.get(key)
-
-      usage.set(key, {
-        householdId: input.householdId,
-        telegramUserId: input.telegramUserId,
-        displayName: input.displayName,
-        requestCount: (current?.requestCount ?? 0) + 1,
-        inputTokens: (current?.inputTokens ?? 0) + input.usage.inputTokens,
-        outputTokens: (current?.outputTokens ?? 0) + input.usage.outputTokens,
-        totalTokens: (current?.totalTokens ?? 0) + input.usage.totalTokens,
-        updatedAt: new Date().toISOString()
-      })
-    },
-
-    listHouseholdUsage(householdId) {
-      return [...usage.values()]
-        .filter((entry) => entry.householdId === householdId)
-        .sort((left, right) => right.totalTokens - left.totalTokens)
     }
   }
 }

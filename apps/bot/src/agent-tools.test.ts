@@ -15,11 +15,14 @@ import {
   executeAgentTool,
   agentToolDefinitions,
   explicitAmountFromMessage,
+  leavesChangeUndone,
+  mergePurchaseCalls,
   paymentKindDueDate,
   splitMoneyByWeights,
   type AgentMessageRecord,
   type AgentToolContext
 } from './agent-tools'
+import { ToolSessionAbortedError, type ToolSessionCall } from './openai-tool-session'
 import {
   canResolveAgentAction,
   executeAgentAction,
@@ -362,6 +365,21 @@ describe('executeAgentTool get_bill_status', () => {
   })
 })
 
+test("get_bill_status explains one member's share on request only", async () => {
+  const context = createAllMembersPaymentToolContext({
+    rawText: 'почему 40?',
+    replies: [],
+    pending: []
+  })
+  const ask = async (args: Record<string, unknown>) =>
+    (await executeAgentTool(context, { name: 'get_bill_status', arguments: args })).result
+  expect(await ask({})).not.toHaveProperty('explanation')
+  expect(await ask({ explain_member_id: 'dima' })).toMatchObject({
+    explanation: { who: 'Дима', utilitiesShare: '40.00', remaining: '0.00' }
+  })
+  expect(await ask({ explain_member_id: 'ghost' })).toEqual({ error: 'unknown_member_id' })
+})
+
 describe('executeAgentTool get_payment_instructions', () => {
   test('quotes the remaining assignment and marks a settled bill paid', async () => {
     const context = createAllMembersPaymentToolContext({
@@ -430,41 +448,6 @@ describe('executeAgentTool get_payment_instructions', () => {
         }
       })
     }
-  })
-})
-
-test('list_ledger returns recent records first and identifies automatic rounding', async () => {
-  const context = createAllMembersPaymentToolContext({
-    rawText: '4 тетри вместо 4 лари',
-    replies: [],
-    pending: []
-  })
-  const base = (await context.financeService.generateDashboard())!
-  context.financeService.generateDashboard = async () => ({
-    ...base,
-    ledger: ['newest', 'older'].map((id, index) => ({
-      id,
-      kind: 'payment',
-      title: 'utilities',
-      memberId: 'dima',
-      amount: Money.fromMajor('0.04', 'GEL'),
-      currency: 'GEL',
-      displayAmount: Money.fromMajor('0.04', 'GEL'),
-      displayCurrency: 'GEL',
-      fxRateMicros: null,
-      fxEffectiveDate: null,
-      actorDisplayName: 'Дима',
-      occurredAt: `2026-07-0${6 - index}`,
-      paymentKind: 'utilities',
-      isRoundingAdjustment: true
-    }))
-  })
-  const result = await executeAgentTool(context, {
-    name: 'list_ledger',
-    arguments: { kind: 'payment', limit: 1 }
-  })
-  expect(result.result).toMatchObject({
-    entries: [{ id: 'newest', amount: '0.04 GEL', isRoundingAdjustment: true }]
   })
 })
 
@@ -611,6 +594,351 @@ describe('executeAgentTool propose_payment', () => {
       'ion',
       'stas'
     ])
+  })
+})
+
+describe('executeAgentTool propose_payment without a month', () => {
+  /** Who still owes each month; the current one, 2026-07, is before its rent reminder day. */
+  async function propose(input: {
+    owes: Record<string, string[]>
+    kind?: 'rent' | 'utilities'
+    rawText?: string
+    args?: Record<string, unknown>
+  }) {
+    const kind = input.kind ?? 'rent'
+    const pending: TelegramPendingActionRecord[] = []
+    const replies: Array<{ text: string; payload: unknown }> = []
+    const context = createAllMembersPaymentToolContext({
+      rawText: input.rawText ?? 'за аренду',
+      replies,
+      pending
+    })
+    const base = (await context.financeService.generateDashboard())!
+    const template = base.paymentPeriods![0]!
+    const [utilities] = template.kinds
+    const owed = utilities!.unresolvedMembers[0]!
+    const unresolved = (month: string) =>
+      (input.owes[month] ?? []).map((memberId) => ({ ...owed, memberId }))
+    context.financeService.generateDashboard = async (period) => {
+      const current = period ?? '2026-07'
+      return {
+        ...base,
+        period: current,
+        rentBillingState: {
+          ...base.rentBillingState,
+          memberSummaries: base.members.map(({ memberId, displayName }) => {
+            const owes = (input.owes[current] ?? []).includes(memberId)
+            const amount = Money.fromMajor('40.00', 'GEL')
+            return {
+              memberId,
+              displayName,
+              due: amount,
+              paid: owes ? Money.zero('GEL') : amount,
+              remaining: owes ? amount : Money.zero('GEL')
+            }
+          })
+        },
+        paymentPeriods: ['2026-07', '2026-06', '2026-05']
+          .filter((month) => month <= current)
+          .map((month) => ({
+            ...template,
+            period: month,
+            isCurrentPeriod: month === current,
+            kinds: [
+              {
+                ...utilities!,
+                kind,
+                // The real summary hides this month's rent until its reminder day.
+                unresolvedMembers: kind === 'rent' && month === current ? [] : unresolved(month)
+              }
+            ]
+          }))
+      }
+    }
+    const result = await executeAgentTool(context, {
+      name: 'propose_payment',
+      arguments: { kind, ...input.args }
+    })
+    return { result: result.result, period: pending[0]?.payload.period, pending, replies }
+  }
+
+  test('takes the only open month, a past one or the current one before its reminder day', async () => {
+    expect(await propose({ owes: { '2026-06': ['stas'], '2026-07': ['alisa'] } })).toMatchObject({
+      result: { status: 'card_posted' },
+      period: '2026-06'
+    })
+    expect(await propose({ owes: { '2026-07': ['stas'] } })).toMatchObject({
+      result: { status: 'card_posted' },
+      period: '2026-07'
+    })
+  })
+
+  test('asks when arrears and this month are both open, and names them', async () => {
+    const { result, pending } = await propose({
+      owes: { '2026-06': ['stas'], '2026-07': ['stas'] }
+    })
+    expect(result).toMatchObject({
+      error: 'several_unpaid_months',
+      months: ['2026-06', '2026-07']
+    })
+    expect(pending).toEqual([])
+  })
+
+  test('looks at everyone the payment covers', async () => {
+    const args = { covered_member_ids: ['alisa'] }
+    const together = await propose({ owes: { '2026-06': ['stas'], '2026-07': ['alisa'] }, args })
+    expect(together.result).toMatchObject({
+      error: 'several_unpaid_months',
+      months: ['2026-06', '2026-07']
+    })
+    expect(together.pending).toEqual([])
+    expect((await propose({ owes: { '2026-06': ['stas', 'alisa'] }, args })).period).toBe('2026-06')
+    // The payer is settled, but the housemate is not.
+    expect((await propose({ owes: { '2026-06': ['alisa'] }, args })).period).toBe('2026-06')
+  })
+
+  test('assumes no month when nothing is open', async () => {
+    for (const kind of ['rent', 'utilities'] as const) {
+      const { result, pending, replies } = await propose({ owes: {}, kind })
+      expect(result).toMatchObject({ error: 'no_unpaid_month', kind, currentMonth: '2026-07' })
+      expect(pending).toEqual([])
+      expect(replies).toEqual([])
+    }
+  })
+
+  test('still takes an explicit month, and a sum the member wrote', async () => {
+    const owes = { '2026-06': ['stas'], '2026-07': ['stas'] }
+    expect((await propose({ owes, args: { period: '2026-07' } })).period).toBe('2026-07')
+    const withSum = await propose({
+      owes: { '2026-06': ['stas'] },
+      rawText: 'за аренду 25 лари',
+      args: { amount_major: '25', currency: 'GEL' }
+    })
+    expect(withSum.pending[0]?.payload).toMatchObject({ period: '2026-06', amountMinor: '2500' })
+  })
+
+  test('does not book advance rent to a later month while this one is unpaid', async () => {
+    const ahead = { period: '2026-08' }
+    const early = await propose({
+      owes: { '2026-07': ['stas'], '2026-08': ['stas'] },
+      rawText: 'заплатил аренду заранее',
+      args: ahead
+    })
+    expect(early.result).toMatchObject({ error: 'current_month_rent_unpaid', month: '2026-07' })
+    expect(early.pending).toEqual([])
+
+    const settled = await propose({
+      owes: { '2026-08': ['stas'] },
+      rawText: 'заплатил аренду заранее',
+      args: ahead
+    })
+    expect(settled.period).toBe('2026-08')
+    const named = await propose({
+      owes: { '2026-07': ['stas'], '2026-08': ['stas'] },
+      rawText: 'заплатил аренду за август заранее',
+      args: ahead
+    })
+    expect(named.period).toBe('2026-08')
+  })
+})
+
+describe('executeAgentTool propose_purchase', () => {
+  function setup(
+    options: {
+      failOn?: string
+      postCard?: () => Promise<void>
+      historyRepository?: AgentToolContext['historyRepository']
+    } = {}
+  ) {
+    const notices: string[] = []
+    const replies: Array<{ text: string; payload: unknown }> = []
+    const context = createAllMembersPaymentToolContext({
+      rawText: 'Порошок: 6.99 / Губки 9.95',
+      replies,
+      pending: []
+    })
+    if (options.historyRepository) context.historyRepository = options.historyRepository
+    context.postCard = async (text) => {
+      await options.postCard?.()
+      notices.push(text)
+    }
+    const saved = new Map<number, string | null>()
+    context.purchaseRepository = {
+      saveWithInterpretation: async (
+        record: { messageItem?: number },
+        purchase: { itemDescription: string | null; amountMinor: bigint | null }
+      ) => {
+        const item = record.messageItem ?? 0
+        if (purchase.itemDescription === options.failOn) throw new Error('database is down')
+        if (saved.has(item)) return { status: 'duplicate' }
+        saved.set(item, purchase.itemDescription)
+        return {
+          status: 'pending_confirmation',
+          purchaseMessageId: `purchase-${item}`,
+          parsedAmountMinor: purchase.amountMinor,
+          parsedCurrency: 'GEL',
+          parsedItemDescription: purchase.itemDescription,
+          payerMemberId: 'stas',
+          payerDisplayName: 'Стас',
+          amountSource: 'explicit',
+          calculationExplanation: null,
+          parserConfidence: 95,
+          parserMode: 'llm',
+          participants: []
+        }
+      }
+    } as never
+    const propose = (items: unknown) =>
+      executeAgentTool(context, { name: 'propose_purchase', arguments: { items } })
+    return { propose, replies, saved, notices }
+  }
+  const both = [
+    { description: 'Порошок', amount_major: '6.99' },
+    { description: 'Губки', amount_major: '9.95' }
+  ]
+
+  test('posts a card per item, once per message', async () => {
+    const { propose, replies, saved } = setup()
+    expect((await propose(both)).cardPosted).toBe(true)
+    expect([...saved]).toEqual([
+      [0, 'Порошок'],
+      [1, 'Губки']
+    ])
+    expect(replies).toHaveLength(2)
+    expect(replies[1]!.text).toContain('Губки')
+
+    expect((await propose(both)).cardPosted).toBe(false)
+    expect(replies).toHaveLength(2)
+  })
+
+  test('posts nothing when an item is wrong or the list is too long', async () => {
+    const { propose, replies } = setup()
+    expect((await propose([both[0], { description: 'Губки', amount_major: '0' }])).result).toEqual({
+      error: 'invalid_amount',
+      item: 2,
+      nothingPosted: true
+    })
+    expect((await propose(Array(6).fill(both[0]))).result).toMatchObject({
+      error: 'too_many_purchases'
+    })
+    expect((await propose([])).result).toEqual({ error: 'items_required' })
+    expect(replies).toEqual([])
+  })
+
+  test('tells the member itself which card is missing, and ends the turn', async () => {
+    const { propose, replies, notices } = setup({ failOn: 'Порошок' })
+    expect((await propose(both)).cardPosted).toBe(true)
+    expect(replies).toHaveLength(1)
+    expect(notices).toEqual([
+      '⚠️ Не получилось показать карточку: Порошок. Пришлите это ещё раз новым сообщением.'
+    ])
+
+    const alone = setup({ failOn: 'Порошок' })
+    expect((await alone.propose([both[0]])).cardPosted).toBe(true)
+    expect(alone.notices).toHaveLength(1)
+  })
+
+  test('a card that is out counts as posted even if the chat history was not saved', async () => {
+    const { propose, replies, notices } = setup({
+      historyRepository: {
+        saveMessage: () => Promise.reject(new Error('database is down'))
+      } as never
+    })
+    expect((await propose([both[0]])).cardPosted).toBe(true)
+    expect(replies).toHaveLength(1)
+    expect(notices).toEqual([])
+  })
+
+  test('fails the whole turn when even that cannot be said', async () => {
+    const { propose } = setup({
+      failOn: 'Порошок',
+      postCard: () => Promise.reject(new Error('Telegram is down'))
+    })
+    await expect(propose(both)).rejects.toBeInstanceOf(ToolSessionAbortedError)
+  })
+})
+
+test('mergePurchaseCalls joins calls only when the same member paid', () => {
+  const merge = mergePurchaseCalls('stas')
+  const [soap, sponge] = [{ description: 'Порошок' }, { description: 'Губки' }]
+  expect(merge('propose_purchase', { items: [soap] }, { items: [sponge] })).toEqual({
+    items: [soap, sponge]
+  })
+  expect(
+    merge('propose_purchase', { items: [soap], payer_member_id: 'stas' }, { items: [sponge] })
+  ).toEqual({ items: [soap, sponge], payer_member_id: 'stas' })
+  expect(
+    merge('propose_purchase', { items: [soap] }, { items: [sponge], payer_member_id: 'ion' })
+  ).toBeNull()
+  expect(merge('propose_payment', { items: [soap] }, { items: [sponge] })).toBeNull()
+  expect(merge('propose_purchase', { items: [soap] }, {})).toBeNull()
+  expect(merge('propose_purchase', { items: [soap] }, { items: [{ ...soap }] })).toEqual({
+    items: [soap]
+  })
+  expect(merge('propose_purchase', { items: [soap, sponge] }, { items: [soap] })).toEqual({
+    items: [soap, sponge, soap]
+  })
+  expect(merge('propose_purchase', { items: [soap, soap] }, { items: [sponge] })).toEqual({
+    items: [soap, soap, sponge]
+  })
+})
+
+describe('leavesChangeUndone', () => {
+  const undone = (
+    cardFrom: ToolSessionCall,
+    rest: { droppedCalls?: string[]; unansweredCalls?: ToolSessionCall[] }
+  ) =>
+    leavesChangeUndone(
+      { text: null, cardPosted: true, toolCallCount: 1, totalTokens: 0, cardFrom, ...rest },
+      'stas'
+    )
+  const payment = (args: Record<string, unknown> = {}) => ({
+    name: 'propose_payment',
+    arguments: args
+  })
+  const purchase = (count: number, args: Record<string, unknown> = {}) => ({
+    name: 'propose_purchase',
+    arguments: { items: Array(count).fill({ description: 'Мыло' }), ...args }
+  })
+
+  test('a change dropped from the same answer counts, a lookup does not', () => {
+    expect(undone(purchase(1), { droppedCalls: ['propose_payment'] })).toBe(true)
+    expect(undone(purchase(1), { droppedCalls: ['get_bill_status'] })).toBe(false)
+  })
+
+  test.each([
+    ['a payment before a purchase card', payment({ kind: 'rent' }), purchase(1), true],
+    ['a purchase before a payment card', purchase(1), payment({ kind: 'rent' }), true],
+    ['rent before utilities', payment({ kind: 'rent' }), payment({ kind: 'utilities' }), true],
+    [
+      'one utility bill before another',
+      payment({ kind: 'utilities', utility_bill_id: 'gas' }),
+      payment({ kind: 'utilities', utility_bill_id: 'water' }),
+      true
+    ],
+    [
+      'another member’s payment',
+      payment({ kind: 'rent', payer_member_id: 'ion' }),
+      payment({ kind: 'rent' }),
+      true
+    ],
+    ['a longer purchase list', purchase(2), purchase(1), true],
+    [
+      'the same payment with the month added',
+      payment({ kind: 'rent' }),
+      payment({ kind: 'rent', period: '2026-12', payer_member_id: 'stas' }),
+      false
+    ],
+    ['the same payment with the kind added', payment(), payment({ kind: 'rent' }), false],
+    ['the same purchases, corrected', purchase(2), purchase(2), false],
+    [
+      'the right tool found later',
+      payment({ kind: 'rent' }),
+      { name: 'update_payment', arguments: {} },
+      false
+    ]
+  ] as const)('refused in an earlier answer: %s', (_case, refused, posted, expected) => {
+    expect(undone(posted, { unansweredCalls: [refused] })).toBe(expected)
   })
 })
 

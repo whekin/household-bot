@@ -5,7 +5,7 @@ import {
   shareLockPurchaseReviewBills
 } from '@household/adapters-db'
 import { createDbClient, schema } from '@household/db'
-import { and, asc, desc, eq, gt, inArray, lt } from 'drizzle-orm'
+import { and, asc, desc, eq, gt, inArray, isNull, lt } from 'drizzle-orm'
 
 import type { PurchaseInterpretation } from '../openai-purchase-interpreter'
 import {
@@ -14,6 +14,7 @@ import {
   finalizePayerDecision,
   resolveProposalParticipantSelection,
   type PurchaseMessageIngestionRepository,
+  type PurchaseMessageIngestionResult,
   type PurchasePersistenceDecision,
   type PurchaseProposalActionResult,
   type PurchaseTopicRecord
@@ -420,6 +421,48 @@ export function createPurchaseMessageRepository(databaseUrl: string): {
     })
   }
 
+  /**
+   * An item saved earlier whose card never reached the chat: nobody can answer it, and
+   * auto-confirmation skips it, so it has to be offered again.
+   */
+  async function proposalWithoutCard(
+    record: PurchaseTopicRecord,
+    householdMembers: Awaited<ReturnType<typeof loadHouseholdMembers>>
+  ): Promise<PurchaseMessageIngestionResult | null> {
+    const [row] = await db
+      .select({ id: schema.purchaseMessages.id })
+      .from(schema.purchaseMessages)
+      .leftJoin(
+        schema.purchaseTopicMessages,
+        eq(schema.purchaseTopicMessages.purchaseMessageId, schema.purchaseMessages.id)
+      )
+      .where(
+        and(
+          eq(schema.purchaseMessages.householdId, record.householdId),
+          eq(schema.purchaseMessages.telegramChatId, record.chatId),
+          eq(schema.purchaseMessages.telegramMessageId, record.messageId),
+          eq(schema.purchaseMessages.messageItem, record.messageItem ?? 0),
+          eq(schema.purchaseMessages.processingStatus, 'pending_confirmation'),
+          isNull(schema.purchaseTopicMessages.purchaseMessageId)
+        )
+      )
+      .limit(1)
+    const stored = row && (await getStoredMessage(row.id))
+    if (!stored) return null
+    return {
+      status: 'pending_confirmation',
+      purchaseMessageId: stored.id,
+      ...toProposalFields(stored),
+      parsedAmountMinor: stored.parsedAmountMinor!,
+      parsedCurrency: stored.parsedCurrency!,
+      parsedItemDescription: stored.parsedItemDescription!,
+      payerDisplayName: findMemberDisplayName(householdMembers, stored.payerMemberId),
+      parserConfidence: stored.parserConfidence ?? MIN_PROPOSAL_CONFIDENCE,
+      parserMode: stored.parserMode ?? 'llm',
+      participants: toProposalParticipants(await getStoredParticipants(stored.id))
+    }
+  }
+
   async function applyProposalStatus(
     existing: NonNullable<Awaited<ReturnType<typeof getStoredMessage>>>,
     purchaseMessageId: string,
@@ -647,43 +690,69 @@ export function createPurchaseMessageRepository(databaseUrl: string): {
         senderMemberId
       })
 
-      const inserted = await db
-        .insert(schema.purchaseMessages)
-        .values({
-          householdId: record.householdId,
-          senderMemberId,
-          payerMemberId: decision.payerMemberId,
-          senderTelegramUserId: record.senderTelegramUserId,
-          senderDisplayName: record.senderDisplayName,
-          rawText: record.rawText,
-          telegramChatId: record.chatId,
-          telegramMessageId: record.messageId,
-          telegramThreadId: record.threadId,
-          telegramUpdateId: String(record.updateId),
-          messageSentAt: instantToDate(record.messageSentAt),
-          parsedAmountMinor: decision.parsedAmountMinor,
-          parsedCurrency: decision.parsedCurrency,
-          parsedItemDescription: decision.parsedItemDescription,
-          parserMode: decision.parserMode,
-          parserConfidence: decision.parserConfidence,
-          needsReview: needsReviewAsInt(decision.needsReview),
-          parserError: decision.parserError,
-          processingStatus: decision.status
-        })
-        .onConflictDoNothing({
-          target: [
-            schema.purchaseMessages.householdId,
-            schema.purchaseMessages.telegramChatId,
-            schema.purchaseMessages.telegramMessageId
-          ]
-        })
-        .returning({ id: schema.purchaseMessages.id })
+      const participants =
+        decision.status === 'pending_confirmation'
+          ? await defaultProposalParticipants({
+              householdId: record.householdId,
+              senderTelegramUserId: record.senderTelegramUserId,
+              senderMemberId,
+              payerMemberId: decision.payerMemberId,
+              messageSentAt: record.messageSentAt,
+              explicitParticipantMemberIds: explicitPurchaseParticipantMemberIds({
+                rawText: record.rawText,
+                participantMemberIds: decision.participantMemberIds
+              })
+            })
+          : []
 
-      const insertedRow = inserted[0]
-      if (!insertedRow) {
-        return {
-          status: 'duplicate'
+      const insertedRow = await db.transaction(async (tx) => {
+        const [row] = await tx
+          .insert(schema.purchaseMessages)
+          .values({
+            householdId: record.householdId,
+            senderMemberId,
+            payerMemberId: decision.payerMemberId,
+            senderTelegramUserId: record.senderTelegramUserId,
+            senderDisplayName: record.senderDisplayName,
+            rawText: record.rawText,
+            telegramChatId: record.chatId,
+            telegramMessageId: record.messageId,
+            messageItem: record.messageItem ?? 0,
+            telegramThreadId: record.threadId,
+            telegramUpdateId: String(record.updateId),
+            messageSentAt: instantToDate(record.messageSentAt),
+            parsedAmountMinor: decision.parsedAmountMinor,
+            parsedCurrency: decision.parsedCurrency,
+            parsedItemDescription: decision.parsedItemDescription,
+            parserMode: decision.parserMode,
+            parserConfidence: decision.parserConfidence,
+            needsReview: needsReviewAsInt(decision.needsReview),
+            parserError: decision.parserError,
+            processingStatus: decision.status
+          })
+          .onConflictDoNothing({
+            target: [
+              schema.purchaseMessages.householdId,
+              schema.purchaseMessages.telegramChatId,
+              schema.purchaseMessages.telegramMessageId,
+              schema.purchaseMessages.messageItem
+            ]
+          })
+          .returning({ id: schema.purchaseMessages.id })
+        if (row && participants.length > 0) {
+          await tx.insert(schema.purchaseMessageParticipants).values(
+            participants.map((participant) => ({
+              purchaseMessageId: row.id,
+              memberId: participant.memberId,
+              included: participantIncludedAsInt(participant.included)
+            }))
+          )
         }
+        return row
+      })
+
+      if (!insertedRow) {
+        return (await proposalWithoutCard(record, householdMembers)) ?? { status: 'duplicate' }
       }
 
       switch (decision.status) {
@@ -715,29 +784,7 @@ export function createPurchaseMessageRepository(databaseUrl: string): {
                 }
               : {})
           }
-        case 'pending_confirmation': {
-          const participants = await defaultProposalParticipants({
-            householdId: record.householdId,
-            senderTelegramUserId: record.senderTelegramUserId,
-            senderMemberId,
-            payerMemberId: decision.payerMemberId,
-            messageSentAt: record.messageSentAt,
-            explicitParticipantMemberIds: explicitPurchaseParticipantMemberIds({
-              rawText: record.rawText,
-              participantMemberIds: decision.participantMemberIds
-            })
-          })
-
-          if (participants.length > 0) {
-            await db.insert(schema.purchaseMessageParticipants).values(
-              participants.map((participant) => ({
-                purchaseMessageId: insertedRow.id,
-                memberId: participant.memberId,
-                included: participantIncludedAsInt(participant.included)
-              }))
-            )
-          }
-
+        case 'pending_confirmation':
           return {
             status: 'pending_confirmation',
             purchaseMessageId: insertedRow.id,
@@ -752,7 +799,6 @@ export function createPurchaseMessageRepository(databaseUrl: string): {
             parserMode: decision.parserMode ?? 'llm',
             participants: toProposalParticipants(await getStoredParticipants(insertedRow.id))
           }
-        }
         case 'parse_failed':
           return {
             status: 'parse_failed',

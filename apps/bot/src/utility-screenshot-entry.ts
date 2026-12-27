@@ -25,6 +25,7 @@ import { escapeHtml } from './html'
 import type { BotLocale } from './i18n'
 import { utilityEntryCopy } from './i18n/utility-entry'
 import type { LivePaymentCardService } from './live-payment-cards'
+import { OpenAiBudgetExhaustedError } from './openai-client'
 import { downloadTelegramUtilityImage, utilityImageFile } from './telegram-utility-image'
 import {
   explicitReplyTarget,
@@ -855,7 +856,11 @@ export function registerUtilityScreenshotEntry(options: {
         },
         target.locale
       )
-    } catch {
+    } catch (error) {
+      if (error instanceof OpenAiBudgetExhaustedError) {
+        await reply(ctx, copy.recognitionOff)
+        return
+      }
       options.logger?.warn(
         { event: 'utility_screenshot.recognition_failed' },
         'Utility screenshot recognition failed'

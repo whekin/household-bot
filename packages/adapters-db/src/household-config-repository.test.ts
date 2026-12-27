@@ -5,12 +5,28 @@ import { eq, inArray } from 'drizzle-orm'
 import { createDbClient, schema } from '@household/db'
 
 import { createDbHouseholdConfigurationRepository } from './household-config-repository'
+import { createIsolatedSchema } from './isolated-schema.test-fixture'
 
 const databaseUrl = process.env.DATABASE_URL
 const testIfDatabase = databaseUrl ? test : test.skip
 
 describe('createDbHouseholdConfigurationRepository', () => {
   const createdHouseholdIds: string[] = []
+
+  // Inserted directly: the bot itself registers only one household per database.
+  async function insertHousehold(telegramChatId: string): Promise<string> {
+    const { db, close } = createDbClient(databaseUrl!)
+    const householdId = randomUUID()
+    await db
+      .insert(schema.households)
+      .values({ id: householdId, name: `Integration Household ${householdId}` })
+    createdHouseholdIds.push(householdId)
+    await db
+      .insert(schema.householdTelegramChats)
+      .values({ householdId, telegramChatId, telegramChatType: 'supergroup' })
+    await close()
+    return householdId
+  }
 
   afterAll(async () => {
     if (!databaseUrl || createdHouseholdIds.length === 0) {
@@ -36,14 +52,7 @@ describe('createDbHouseholdConfigurationRepository', () => {
     })
     try {
       const telegramChatId = `-100${Date.now()}1`
-      const registered = await repositoryClient.repository.registerTelegramHouseholdChat({
-        householdName: `Rename ${randomUUID()}`,
-        telegramChatId,
-        telegramChatType: 'supergroup',
-        title: 'Rename'
-      })
-      const householdId = registered.household.householdId
-      createdHouseholdIds.push(householdId)
+      const householdId = await insertHousehold(telegramChatId)
       for (const [role, thread, name] of [
         ['chores', '8001', 'Напоминания'],
         ['payments', '8002', 'Оплаты']
@@ -112,44 +121,21 @@ describe('createDbHouseholdConfigurationRepository', () => {
   })
 
   testIfDatabase(
-    'registers a Telegram household chat and binds topics',
+    'binds topics to a household chat',
     async () => {
       const repositoryClient = createDbHouseholdConfigurationRepository(databaseUrl!)
-      const suffix = randomUUID()
       const telegramChatId = `-100${Date.now()}`
-
-      const registered = await repositoryClient.repository.registerTelegramHouseholdChat({
-        householdName: `Integration Household ${suffix}`,
-        telegramChatId,
-        telegramChatType: 'supergroup',
-        title: 'Integration Household'
-      })
-
-      createdHouseholdIds.push(registered.household.householdId)
-
-      expect(registered.status).toBe('created')
-      expect(registered.household.telegramChatId).toBe(telegramChatId)
-
-      const existing = await repositoryClient.repository.registerTelegramHouseholdChat({
-        householdName: 'Ignored replacement title',
-        telegramChatId,
-        telegramChatType: 'supergroup',
-        title: 'Updated Integration Household'
-      })
-
-      expect(existing.status).toBe('existing')
-      expect(existing.household.householdId).toBe(registered.household.householdId)
-      expect(existing.household.title).toBe('Updated Integration Household')
+      const householdId = await insertHousehold(telegramChatId)
 
       const purchase = await repositoryClient.repository.bindHouseholdTopic({
-        householdId: registered.household.householdId,
+        householdId,
         role: 'purchase',
         telegramThreadId: '7001',
         topicName: 'Общие покупки'
       })
 
       const feedback = await repositoryClient.repository.bindHouseholdTopic({
-        householdId: registered.household.householdId,
+        householdId,
         role: 'feedback',
         telegramThreadId: '7002',
         topicName: 'Feedback'
@@ -165,28 +151,12 @@ describe('createDbHouseholdConfigurationRepository', () => {
           telegramChatId,
           telegramThreadId: '7001'
         })
-      const bindings = await repositoryClient.repository.listHouseholdTopicBindings(
-        registered.household.householdId
-      )
+      const bindings = await repositoryClient.repository.listHouseholdTopicBindings(householdId)
 
-      expect(resolvedChat?.householdId).toBe(registered.household.householdId)
+      expect(resolvedChat?.householdId).toBe(householdId)
       expect(resolvedPurchase?.role).toBe('purchase')
       expect(bindings).toHaveLength(2)
 
-      const verificationClient = createDbClient(databaseUrl!, {
-        dedicated: true,
-        max: 1,
-        prepare: false
-      })
-      const storedChatRows = await verificationClient.db
-        .select({ title: schema.householdTelegramChats.title })
-        .from(schema.householdTelegramChats)
-        .where(eq(schema.householdTelegramChats.telegramChatId, telegramChatId))
-        .limit(1)
-
-      expect(storedChatRows[0]?.title).toBe('Updated Integration Household')
-
-      await verificationClient.queryClient.end({ timeout: 5 })
       await repositoryClient.close()
     },
     10000
@@ -196,13 +166,7 @@ describe('createDbHouseholdConfigurationRepository', () => {
     'stores, replaces, lists and deletes household facts',
     async () => {
       const repositoryClient = createDbHouseholdConfigurationRepository(databaseUrl!)
-      const registered = await repositoryClient.repository.registerTelegramHouseholdChat({
-        householdName: `Facts Household ${randomUUID()}`,
-        telegramChatId: `-100${Date.now()}`,
-        telegramChatType: 'supergroup'
-      })
-      const householdId = registered.household.householdId
-      createdHouseholdIds.push(householdId)
+      const householdId = await insertHousehold(`-100${Date.now()}2`)
 
       const created = await repositoryClient.repository.upsertHouseholdFact!({
         householdId,
@@ -239,4 +203,47 @@ describe('createDbHouseholdConfigurationRepository', () => {
     },
     10000
   )
+
+  testIfDatabase('registers one household, and only its own chat can run setup again', async () => {
+    const isolated = await createIsolatedSchema(databaseUrl!, [
+      'households',
+      'household_telegram_chats'
+    ])
+    const { repository, close } = isolated.connect(() =>
+      createDbHouseholdConfigurationRepository(databaseUrl!)
+    )
+    const client = isolated.connect(() => createDbClient(databaseUrl!))
+    const register = (telegramChatId: string, title: string) =>
+      repository.registerTelegramHouseholdChat({
+        householdName: title,
+        telegramChatId,
+        telegramChatType: 'supergroup',
+        title
+      })
+    try {
+      // First-time setup from several groups at once still leaves a single household.
+      const chatIds = Array.from({ length: 6 }, (_, index) => `-100${index}`)
+      const results = await Promise.all(chatIds.map((chatId) => register(chatId, 'Home')))
+      const winner = results.findIndex((result) => result.status === 'created')
+      expect(results.filter((result) => result.status === 'created')).toHaveLength(1)
+      expect(
+        results.filter((result) => result.status === 'other_household_registered')
+      ).toHaveLength(5)
+
+      expect(await register(chatIds[winner]!, 'Renamed')).toMatchObject({
+        status: 'existing',
+        household: { telegramChatId: chatIds[winner]!, householdName: 'Home', title: 'Renamed' }
+      })
+      expect(await register('-100999', 'Strangers')).toEqual({
+        status: 'other_household_registered'
+      })
+      expect(await client.db.select().from(schema.households)).toHaveLength(1)
+      expect(await client.db.select().from(schema.householdTelegramChats)).toMatchObject([
+        { telegramChatId: chatIds[winner]!, title: 'Renamed' }
+      ])
+    } finally {
+      await Promise.all([close(), client.close()])
+      await isolated.drop()
+    }
+  })
 })

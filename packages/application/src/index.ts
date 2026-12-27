@@ -51,6 +51,12 @@ export {
   type FinanceDashboardPaymentKindSummary,
   type FinanceUtilityBillPaymentDetails
 } from './finance-command-service'
+export {
+  ledgerHistoryTotals,
+  type LedgerHistory,
+  type LedgerHistoryEntry,
+  type LedgerHistoryKind
+} from './ledger-history'
 export { findBalanceInconsistencies, type BalanceInconsistency } from './balance-invariants'
 export {
   buildBalanceStatement,

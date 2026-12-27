@@ -18,13 +18,10 @@ export interface BotRuntimeConfig {
   scheduledDispatchEnabled: boolean
   schedulerPollIntervalMs: number
   openaiApiKey?: string
-  assistantModel: string
   assistantTimeoutMs: number
   assistantMemoryMaxTurns: number
   assistantRateLimitBurst: number
   assistantRateLimitBurstWindowMs: number
-  assistantRateLimitRolling: number
-  assistantRateLimitRollingWindowMs: number
   miniAppUrl?: string
 }
 
@@ -128,7 +125,6 @@ export function getBotRuntimeConfig(env: NodeJS.ProcessEnv = process.env): BotRu
       60_000,
       'SCHEDULER_POLL_INTERVAL_MS'
     ),
-    assistantModel: env.ASSISTANT_MODEL?.trim() || 'gpt-6.1-terra',
     assistantTimeoutMs: parsePositiveInteger(
       env.ASSISTANT_TIMEOUT_MS,
       20_000,
@@ -148,16 +144,6 @@ export function getBotRuntimeConfig(env: NodeJS.ProcessEnv = process.env): BotRu
       env.ASSISTANT_RATE_LIMIT_BURST_WINDOW_MS,
       60_000,
       'ASSISTANT_RATE_LIMIT_BURST_WINDOW_MS'
-    ),
-    assistantRateLimitRolling: parsePositiveInteger(
-      env.ASSISTANT_RATE_LIMIT_ROLLING,
-      50,
-      'ASSISTANT_RATE_LIMIT_ROLLING'
-    ),
-    assistantRateLimitRollingWindowMs: parsePositiveInteger(
-      env.ASSISTANT_RATE_LIMIT_ROLLING_WINDOW_MS,
-      86_400_000,
-      'ASSISTANT_RATE_LIMIT_ROLLING_WINDOW_MS'
     )
   }
 

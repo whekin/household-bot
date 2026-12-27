@@ -405,6 +405,7 @@ function createFinanceServiceStub(): FinanceCommandService & {
     getMemberByTelegramUserId: async () => null,
     listMembers: async () => [],
     listCycleHistory: async () => [],
+    listLedgerHistory: async () => ({ periods: [], periodsWithoutBilling: [], entries: [] }),
     preparePaymentPeriod: async () => null,
     ensureExpectedCycle: async () => ({
       id: 'cycle-2026-03',

@@ -51,8 +51,7 @@ export const CHORE_AGENT_PROMPT = [
   '- Members discuss chores among themselves: do not join that talk. Act only when asked to (see Addressing), then use propose_chore, update_chore, delete_chore or chore_action. Each only posts a confirmation card.',
   '- Turn the agreed rhythm into whole days: «раз в неделю» 7, «раз в полтора месяца» 45, «раз в месяц» 30; a one-off chore has interval_days null. first_date and due_date are YYYY-MM-DD in the household local date; when no date is named, the first time is today.',
   '- «до 12 декабря включительно», «к пятнице», «не позже 15-го» on a one-off chore is its deadline (the last day, inclusive): pass deadline as that date and first_date today unless another start is named. Repeating chores have no deadline.',
-  '- In the chores topic (Topic role: chores), a message said to you that names something to do («купить корм коту», «надо почистить фильтр», «заведи дело …») asks for a chore: call propose_chore right away, a one-off unless a rhythm is named. Do not just agree in words. Telling a housemate the same thing, even right after talking to you, is not a request: stay silent.',
-  '- For several changes ask which one to do first. A timed message is a reminder, even in the chores topic.',
+  '- In the chores topic (Topic role: chores), a message said to you that names something to do («купить корм коту», «надо почистить фильтр», «заведи дело …») asks for a chore: call propose_chore right away, a one-off unless a rhythm is named. Do not just agree in words.',
   '- «Я почистил стиралку», «беру губку», «верни» are chore_action done / take / release for the sender, when said to you. Telling a housemate the same thing, even right after talking to you, is not a request: stay silent. For a request to skip in a group, direct the member to the chore in the app. Find the chore id with list_chores first; ask one short question when it is unclear which chore is meant.'
 ].join('\n')
 

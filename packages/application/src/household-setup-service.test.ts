@@ -35,6 +35,10 @@ function createRepositoryStub() {
         }
       }
 
+      if (households.size > 0) {
+        return { status: 'other_household_registered' }
+      }
+
       const created: HouseholdTelegramChatRecord = {
         householdId: `household-${households.size + 1}`,
         householdName: input.householdName,
@@ -483,6 +487,29 @@ describe('createHouseholdSetupService', () => {
 
     const admin = await repository.getHouseholdMember(result.household.householdId, '77')
     expect(admin).toBeNull()
+  })
+
+  test('refuses a second household from another chat and leaves nothing behind', async () => {
+    const { repository } = createRepositoryStub()
+    const service = createHouseholdSetupService(repository)
+    const setup = (telegramChatId: string, actorTelegramUserId: string) =>
+      service.setupGroupChat({
+        actorIsAdmin: true,
+        actorTelegramUserId,
+        actorDisplayName: 'Admin',
+        telegramChatId,
+        telegramChatType: 'supergroup',
+        title: 'Some House'
+      })
+
+    expect((await setup('-100123', '42')).status).toBe('created')
+    expect(await setup('-100999', '666')).toEqual({
+      status: 'rejected',
+      reason: 'other_household_registered'
+    })
+    expect(await repository.getTelegramHouseholdChat('-100999')).toBeNull()
+    expect(await repository.listHouseholdMembersByTelegramUserId('666')).toEqual([])
+    expect((await setup('-100123', '42')).status).toBe('existing')
   })
 
   test('rejects setup when the actor is not a group admin', async () => {

@@ -429,6 +429,8 @@ export const purchaseMessages = pgTable(
     rawText: text('raw_text').notNull(),
     telegramChatId: text('telegram_chat_id').notNull(),
     telegramMessageId: text('telegram_message_id').notNull(),
+    // Position in a message that names several purchases, each saved on its own.
+    messageItem: integer('message_item').default(0).notNull(),
     telegramThreadId: text('telegram_thread_id').notNull(),
     telegramUpdateId: text('telegram_update_id').notNull(),
     messageSentAt: timestamp('message_sent_at', { withTimezone: true }),
@@ -461,11 +463,13 @@ export const purchaseMessages = pgTable(
     tgMessageUnique: uniqueIndex('purchase_messages_household_tg_message_unique').on(
       table.householdId,
       table.telegramChatId,
-      table.telegramMessageId
+      table.telegramMessageId,
+      table.messageItem
     ),
     tgUpdateUnique: uniqueIndex('purchase_messages_household_tg_update_unique').on(
       table.householdId,
-      table.telegramUpdateId
+      table.telegramUpdateId,
+      table.messageItem
     )
   })
 )
@@ -1465,5 +1469,50 @@ export const purchaseReviewBills = pgTable(
       'purchase_review_bills_period',
       sql`${table.billingPeriod} ~ '^[0-9]{4}-[0-9]{2}$'`
     )
+  })
+)
+
+/**
+ * What the shared OpenAI key cost on each UTC day, in millionths of a dollar. Requests
+ * in flight count at their worst case, and stay there if their real cost is never learned.
+ */
+export const aiSpendDays = pgTable(
+  'ai_spend_days',
+  {
+    day: date('day').primaryKey(),
+    spentMicroUsd: bigint('spent_micro_usd', { mode: 'bigint' }).notNull()
+  },
+  (table) => ({
+    spentCheck: check('ai_spend_days_spent', sql`${table.spentMicroUsd} >= 0`)
+  })
+)
+
+/** One row for the one OpenAI key, or none while an admin has not changed the defaults. */
+export const aiSettings = pgTable(
+  'ai_settings',
+  {
+    id: integer('id').default(1).primaryKey(),
+    mainModel: text('main_model').notNull(),
+    monthlyLimitMicroUsd: bigint('monthly_limit_micro_usd', { mode: 'bigint' }).notNull(),
+    revision: integer('revision').notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull()
+  },
+  (table) => ({
+    singleRow: check('ai_settings_single_row', sql`${table.id} = 1`),
+    limitCheck: check('ai_settings_limit', sql`${table.monthlyLimitMicroUsd} > 0`)
+  })
+)
+
+/** Budget events the operator has already heard about: once per day or month and settings. */
+export const aiBudgetReports = pgTable(
+  'ai_budget_reports',
+  {
+    event: text('event').notNull(),
+    period: text('period').notNull(),
+    settingsRevision: integer('settings_revision').notNull(),
+    reportedAt: timestamp('reported_at', { withTimezone: true }).defaultNow().notNull()
+  },
+  (table) => ({
+    pk: primaryKey({ columns: [table.event, table.period, table.settingsRevision] })
   })
 )

@@ -1,3 +1,4 @@
+export { createDbAiBudgetRepository } from './ai-budget-repository'
 export { createDbAdHocNotificationRepository } from './ad-hoc-notification-repository'
 export { createDbAuditNotificationRepository } from './audit-notification-repository'
 export { createDbAnonymousFeedbackRepository } from './anonymous-feedback-repository'

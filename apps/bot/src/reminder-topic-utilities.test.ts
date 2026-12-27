@@ -253,6 +253,7 @@ function createFinanceService(): FinanceCommandService & {
       }
     ],
     listCycleHistory: async () => [],
+    listLedgerHistory: async () => ({ periods: [], periodsWithoutBilling: [], entries: [] }),
     getOpenCycle: async () => null,
     preparePaymentPeriod: async () => null,
     ensureExpectedCycle: async () => ({

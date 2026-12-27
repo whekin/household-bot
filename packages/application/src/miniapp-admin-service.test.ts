@@ -1,7 +1,8 @@
 import { describe, expect, test } from 'bun:test'
 
-import { Temporal } from '@household/domain'
+import { Temporal, type AiBudgetState } from '@household/domain'
 import type {
+  AiBudgetRepository,
   HouseholdAuditNotificationRepository,
   HouseholdConfigurationRepository,
   HouseholdNotificationSettingsRecord
@@ -402,8 +403,117 @@ describe('createMiniAppAdminService', () => {
           rentShareWeight: 1,
           isAdmin: false
         }
-      ]
+      ],
+      aiBudget: null
     })
+  })
+
+  function aiBudget() {
+    const saved: unknown[] = []
+    const state: AiBudgetState = {
+      mainModel: 'gpt-6.1-terra',
+      monthlyLimitMicroUsd: 1_000_000n,
+      revision: 0,
+      monthSpentMicroUsd: 420_000n,
+      daySpentMicroUsd: 0n
+    }
+    const repository = {
+      getState: async () => state,
+      updateSettings: async (input: unknown) => void saved.push(input)
+    } as unknown as AiBudgetRepository
+    return { repository, saved, state }
+  }
+
+  const billing = {
+    householdId: 'household-1',
+    rentDueDay: 20,
+    rentWarningDay: 17,
+    utilitiesDueDay: 4,
+    utilitiesReminderDay: 3,
+    timezone: 'Asia/Tbilisi'
+  }
+
+  test('shows and saves the AI model and limit for admins', async () => {
+    const ai = aiBudget()
+    const service = createMiniAppAdminService(
+      repository(),
+      undefined,
+      undefined,
+      undefined,
+      ai.repository
+    )
+
+    expect(
+      await service.getSettings({ householdId: 'household-1', actorIsAdmin: true })
+    ).toMatchObject({ aiBudget: ai.state })
+    const result = await service.updateSettings({
+      ...billing,
+      actorIsAdmin: true,
+      aiMainModel: 'gpt-6.2-sol',
+      aiMonthlyLimitUsd: '2.50'
+    })
+    expect(result.status).toBe('ok')
+    await service.updateSettings({ ...billing, actorIsAdmin: true })
+    expect(ai.saved).toEqual([{ mainModel: 'gpt-6.2-sol', monthlyLimitMicroUsd: 2_500_000n }])
+  })
+
+  test('saves nothing for a non-admin, an unknown model or a limit out of bounds', async () => {
+    const ai = aiBudget()
+    const stored = repository()
+    let billingWrites = 0
+    const updateBilling = stored.updateHouseholdBillingSettings
+    stored.updateHouseholdBillingSettings = (input) => {
+      billingWrites += 1
+      return updateBilling(input)
+    }
+    const service = createMiniAppAdminService(
+      stored,
+      undefined,
+      undefined,
+      undefined,
+      ai.repository
+    )
+    const save = (input: { aiMainModel?: string; aiMonthlyLimitUsd?: string }, admin = true) =>
+      service.updateSettings({ ...billing, actorIsAdmin: admin, ...input })
+
+    expect(await save({ aiMonthlyLimitUsd: '2' }, false)).toEqual({
+      status: 'rejected',
+      reason: 'not_admin'
+    })
+    for (const input of [
+      { aiMainModel: 'gpt-6.3-astra' },
+      { aiMonthlyLimitUsd: '0.49' },
+      { aiMonthlyLimitUsd: '5.01' },
+      { aiMainModel: 'gpt-6-luna', aiMonthlyLimitUsd: 'much' }
+    ]) {
+      expect(await save(input)).toEqual({ status: 'rejected', reason: 'invalid_settings' })
+    }
+    expect([ai.saved, billingWrites]).toEqual([[], 0])
+  })
+
+  test('a partial update touches only what it names, checked against what is stored', async () => {
+    const stored = repository()
+    const writes: unknown[] = []
+    const updateBilling = stored.updateHouseholdBillingSettings
+    stored.updateHouseholdBillingSettings = (input) => {
+      writes.push(input)
+      return updateBilling(input)
+    }
+    const service = createMiniAppAdminService(stored)
+    const save = async (input: Partial<Parameters<typeof service.updateSettings>[0]>) =>
+      (await service.updateSettings({ householdId: 'household-1', actorIsAdmin: true, ...input }))
+        .status
+
+    expect(await save({ assistantTone: 'Теплее' })).toBe('ok')
+    expect(writes).toEqual([{ householdId: 'household-1' }])
+
+    const { rentDueDay } = await stored.getHouseholdBillingSettings('household-1')
+    expect(await save({ rentWarningDay: rentDueDay })).toBe('ok')
+    expect(writes.at(-1)).toEqual({ householdId: 'household-1', rentWarningDay: rentDueDay })
+    // Fine on its own, but later than the stored due date.
+    expect(await save({ rentWarningDay: rentDueDay + 1 })).toBe('rejected')
+    expect(await save({ timezone: 'Moon/Base' })).toBe('rejected')
+    expect(writes).toHaveLength(2)
   })
 
   test('updates billing settings for admins', async () => {

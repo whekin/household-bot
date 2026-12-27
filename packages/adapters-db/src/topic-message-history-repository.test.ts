@@ -5,7 +5,6 @@ import { inArray } from 'drizzle-orm'
 import { instantFromIso } from '@household/domain'
 import { createDbClient, schema } from '@household/db'
 
-import { createDbHouseholdConfigurationRepository } from './household-config-repository'
 import { createDbTopicMessageHistoryRepository } from './topic-message-history-repository'
 
 const databaseUrl = process.env.DATABASE_URL
@@ -32,20 +31,18 @@ describe('createDbTopicMessageHistoryRepository', () => {
   testIfDatabase(
     'lists the latest same-day chat messages in chronological order',
     async () => {
-      const householdClient = createDbHouseholdConfigurationRepository(databaseUrl!)
+      const { db, close } = createDbClient(databaseUrl!)
       const historyClient = createDbTopicMessageHistoryRepository(databaseUrl!)
       const telegramChatId = `-100${Date.now()}`
-      const registered = await householdClient.repository.registerTelegramHouseholdChat({
-        householdName: `History Household ${randomUUID()}`,
-        telegramChatId,
-        telegramChatType: 'supergroup',
-        title: 'History Household'
-      })
+      const householdId = randomUUID()
+      await db
+        .insert(schema.households)
+        .values({ id: householdId, name: `History Household ${householdId}` })
 
-      createdHouseholdIds.push(registered.household.householdId)
+      createdHouseholdIds.push(householdId)
 
       const baseMessage = {
-        householdId: registered.household.householdId,
+        householdId,
         telegramChatId,
         telegramThreadId: '777',
         senderTelegramUserId: '10002',
@@ -83,7 +80,7 @@ describe('createDbTopicMessageHistoryRepository', () => {
       })
 
       const rows = await historyClient.repository.listRecentChatMessages({
-        householdId: registered.household.householdId,
+        householdId,
         telegramChatId,
         sentAtOrAfter: instantFromIso('2026-03-05T00:00:00.000Z'),
         limit: 2
@@ -91,7 +88,7 @@ describe('createDbTopicMessageHistoryRepository', () => {
 
       expect(rows.map((row) => row.rawText)).toEqual(['11:00', '12:00'])
 
-      await householdClient.close()
+      await close()
       await historyClient.close()
     },
     10000

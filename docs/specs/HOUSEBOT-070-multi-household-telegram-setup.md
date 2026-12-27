@@ -6,6 +6,14 @@ Replace the current single-household env configuration with database-backed
 household registration, topic binding, and member onboarding so one deployed bot
 can serve multiple Telegram groups.
 
+## One household per deployment
+
+Since 2026-12 a deployment serves a single household. Any Telegram group admin could otherwise
+add the bot to their own group, run `/setup` and spend the owner's OpenAI key. The first `/setup`
+in an empty database registers the household; `/setup` from any other chat is refused, while the
+registered chat can run it again. The check runs inside the registration transaction under a
+lock. The schema still keys everything by household.
+
 ## Goals
 
 - Register a household from a real Telegram group without redeploying
@@ -45,7 +53,7 @@ Telegram commands:
 Expected command behavior:
 
 - `/setup` in a group:
-  - creates or reuses a household bound to `chat.id`
+  - creates or reuses the household bound to `chat.id`; refused if another chat has one
   - records setup initiator
   - returns current setup state
 - `/bind_purchase_topic` in a topic:
@@ -64,7 +72,7 @@ Mini app/API implications:
 
 ## Domain Rules
 
-- One Telegram group chat maps to exactly one household
+- One Telegram group chat maps to exactly one household, and only one can be registered
 - Topic role binding is unique per household and role
 - Only Telegram group admins can run setup and topic binding commands
 - Topic binding commands must be executed inside a topic message thread

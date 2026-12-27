@@ -58,6 +58,7 @@ export interface BotTranslationCatalog {
   setup: {
     onlyTelegramAdmins: string
     useSetupInGroup: string
+    otherHouseholdRegistered: string
     onlyTelegramAdminsBindTopics: string
     householdNotConfigured: string
     useCommandInTopic: string
@@ -136,12 +137,16 @@ export interface BotTranslationCatalog {
   assistant: {
     noHousehold: string
     multipleHouseholds: string
+    aiUnavailable: string
     temporarilyUnavailable: string
     rateLimited: (retryDelay: string) => string
     retryInLessThanMinute: string
     retryIn: (parts: string) => string
     hour: (count: number) => string
     minute: (count: number) => string
+    pausedUntilTomorrow: string
+    pausedUntilNextMonth: string
+    answerCutOff: string
   }
   finance: {
     useInGroup: string
@@ -251,6 +256,8 @@ export interface BotTranslationCatalog {
     parseFailed: string
   }
   agent: {
+    purchasesNotPosted: (items: string) => string
+    restNotRecorded: string
     confirmButton: string
     cancelButton: string
     actionPrompt: (summary: string) => string

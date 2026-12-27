@@ -27,8 +27,7 @@ import { registerAuditNotificationCallbacks } from './audit-notifications'
 import { registerAnonymousFeedback, registerAnonymousTopicRelay } from './anonymous-feedback'
 import {
   createInMemoryAssistantConversationMemoryStore,
-  createInMemoryAssistantRateLimiter,
-  createInMemoryAssistantUsageTracker
+  createInMemoryAssistantRateLimiter
 } from './assistant-state'
 import { createFinanceCommandsService } from './finance-commands'
 import { createTelegramBot } from './bot'
@@ -96,6 +95,7 @@ import { createPurchaseAutoConfirmSweeper } from './purchase-auto-confirm'
 import { createPurchaseTopicNoticeService } from './purchase-topic-notices'
 import { registerPaymentTopicCallbacks } from './payment-topic-ingestion'
 import { createOpenAiWakeClassifier } from './wake-gate'
+import { createOpenAiClient } from './openai-client'
 import { createPaymentInstructionPublisher } from './payment-instruction-publisher'
 import { registerPaymentReminderActions } from './payment-reminder-actions'
 import { registerPaymentReceiptPrompts } from './payment-receipt-prompts'
@@ -139,6 +139,7 @@ export async function createBotRuntimeApp(): Promise<BotRuntimeApp> {
   const repositoryClients = createBotRepositoryClients(runtime)
   shutdownTasks.push(repositoryClients.close)
   const {
+    aiBudget: aiBudgetRepositoryClient,
     householdConfiguration: householdConfigurationRepositoryClient,
     scheduledDispatch: scheduledDispatchRepositoryClient,
     telegramPendingAction: telegramPendingActionRepositoryClient,
@@ -316,18 +317,27 @@ export async function createBotRuntimeApp(): Promise<BotRuntimeApp> {
     runtime.assistantMemoryMaxTurns
   )
   const assistantRateLimiter = createInMemoryAssistantRateLimiter({
-    burstLimit: runtime.assistantRateLimitBurst,
-    burstWindowMs: runtime.assistantRateLimitBurstWindowMs,
-    rollingLimit: runtime.assistantRateLimitRolling,
-    rollingWindowMs: runtime.assistantRateLimitRollingWindowMs
+    limit: runtime.assistantRateLimitBurst,
+    windowMs: runtime.assistantRateLimitBurstWindowMs
   })
-  const assistantUsageTracker = createInMemoryAssistantUsageTracker()
-  const wakeClassifier = createOpenAiWakeClassifier(
-    runtime.openaiApiKey,
-    runtime.assistantModel,
-    runtime.assistantTimeoutMs,
-    getLogger('wake-gate')
-  )
+  // Without a database there is nowhere to keep the spend, so there is no OpenAI either.
+  const openAiClient =
+    runtime.openaiApiKey && aiBudgetRepositoryClient
+      ? createOpenAiClient({
+          apiKey: runtime.openaiApiKey,
+          budget: aiBudgetRepositoryClient.repository,
+          ...(opsAlertTelegramUserId
+            ? {
+                notifyOperator: (text) =>
+                  telegramTransport.sendDirectMessage({
+                    telegramUserId: opsAlertTelegramUserId,
+                    text
+                  })
+              }
+            : {}),
+          logger: getLogger('openai')
+        })
+      : null
   const householdContextCache = new HouseholdContextCache()
   const anonymousFeedbackServiceRegistry = runtime.databaseUrl
     ? createAnonymousFeedbackServiceRegistry({
@@ -391,7 +401,8 @@ export async function createBotRuntimeApp(): Promise<BotRuntimeApp> {
             return cycle?.period ?? null
           }
         },
-        auditNotificationRepositoryClient?.repository
+        auditNotificationRepositoryClient?.repository,
+        openAiClient ? aiBudgetRepositoryClient?.repository : undefined
       )
     : null
 
@@ -742,11 +753,10 @@ export async function createBotRuntimeApp(): Promise<BotRuntimeApp> {
         financeServiceRegistry.utilityBillImportServiceForHousehold(householdId),
       token: runtime.telegramBotToken,
       timeoutMs: runtime.assistantTimeoutMs,
-      ...(runtime.openaiApiKey
+      ...(openAiClient
         ? {
             recognize: createOpenAiUtilityImageRecognizer({
-              apiKey: runtime.openaiApiKey,
-              model: runtime.assistantModel,
+              client: openAiClient,
               timeoutMs: runtime.assistantTimeoutMs
             })
           }
@@ -923,7 +933,7 @@ export async function createBotRuntimeApp(): Promise<BotRuntimeApp> {
 
   if (
     runtime.assistantEnabled &&
-    runtime.openaiApiKey &&
+    openAiClient &&
     householdConfigurationRepositoryClient &&
     telegramPendingActionRepositoryClient
   ) {
@@ -941,8 +951,7 @@ export async function createBotRuntimeApp(): Promise<BotRuntimeApp> {
       householdConfigurationRepository: householdConfigurationRepositoryClient.repository,
       financeServiceForHousehold,
       promptRepository: telegramPendingActionRepositoryClient.repository,
-      apiKey: runtime.openaiApiKey,
-      model: runtime.assistantModel,
+      client: openAiClient,
       timeoutMs: runtime.assistantTimeoutMs,
       ...(purchaseRepositoryClient
         ? { purchaseRepository: purchaseRepositoryClient.repository }
@@ -956,12 +965,15 @@ export async function createBotRuntimeApp(): Promise<BotRuntimeApp> {
         : {}),
       memoryStore: assistantMemoryStore,
       rateLimiter: assistantRateLimiter,
-      usageTracker: assistantUsageTracker,
       contextCache: householdContextCache,
       ...(processedBotMessageRepositoryClient
         ? { processedBotMessageRepository: processedBotMessageRepositoryClient.repository }
         : {}),
-      ...(wakeClassifier ? { wakeClassifier } : {}),
+      wakeClassifier: createOpenAiWakeClassifier(
+        openAiClient,
+        runtime.assistantTimeoutMs,
+        getLogger('wake-gate')
+      ),
       ...(choreRuntime ? { chores: choreRuntime.app } : {}),
       logger: getLogger('household-agent')
     })
@@ -1099,7 +1111,6 @@ export async function createBotRuntimeApp(): Promise<BotRuntimeApp> {
           botToken: runtime.telegramBotToken,
           onboardingService: householdOnboardingService,
           miniAppAdminService: miniAppAdminService!,
-          assistantUsageTracker,
           logger: getLogger('miniapp-admin')
         })
       : undefined,

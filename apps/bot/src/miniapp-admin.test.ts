@@ -8,6 +8,7 @@ import type {
   HouseholdTopicBindingRecord
 } from '@household/ports'
 
+import { createInMemoryAiBudget, spendToday } from './ai-budget.test-fixture'
 import {
   createMiniAppApproveMemberHandler,
   createMiniAppDeleteFactHandler,
@@ -605,7 +606,6 @@ describe('createMiniAppSettingsHandler', () => {
       ],
       categories: [],
       facts: [],
-      assistantUsage: [],
       members: [
         {
           id: 'member-123456',
@@ -618,12 +618,66 @@ describe('createMiniAppSettingsHandler', () => {
           rentShareWeight: 1,
           isAdmin: true
         }
-      ]
+      ],
+      aiBudget: null
     })
   })
 })
 
 describe('createMiniAppUpdateSettingsHandler', () => {
+  test('saves the assistant settings alone, and rejects a day that is not a number', async () => {
+    const authDate = Math.floor(Date.now() / 1000)
+    const repository = onboardingRepository()
+    repository.listHouseholdMembersByTelegramUserId = async () => [
+      {
+        id: 'member-123456',
+        householdId: 'household-1',
+        telegramUserId: '123456',
+        displayName: 'Stan',
+        status: 'active',
+        preferredLocale: null,
+        householdDefaultLocale: 'ru',
+        rentShareWeight: 1,
+        isAdmin: true
+      }
+    ]
+    const writes: unknown[] = []
+    const updateBilling = repository.updateHouseholdBillingSettings
+    repository.updateHouseholdBillingSettings = (input) => {
+      writes.push(input)
+      return updateBilling(input)
+    }
+    const { handler } = createMiniAppUpdateSettingsHandler({
+      allowedOrigins: ['http://localhost:5173'],
+      botToken: 'test-bot-token',
+      onboardingService: createHouseholdOnboardingService({ repository }),
+      miniAppAdminService: createMiniAppAdminService(repository)
+    })
+    const save = async (input: object) =>
+      (
+        await handler(
+          new Request('http://localhost/api/miniapp/admin/settings/update', {
+            method: 'POST',
+            headers: { origin: 'http://localhost:5173', 'content-type': 'application/json' },
+            body: JSON.stringify({
+              initData: buildMiniAppInitData('test-bot-token', authDate, {
+                id: 123456,
+                first_name: 'Stan',
+                username: 'stanislav',
+                language_code: 'ru'
+              }),
+              ...input
+            })
+          })
+        )
+      ).status
+
+    expect(await save({ assistantTone: 'Теплее' })).toBe(200)
+    expect(writes).toEqual([{ householdId: 'household-1' }])
+    expect(await save({ rentDueDay: '20' })).not.toBe(200)
+    expect(writes).toHaveLength(1)
+  })
+
   test('updates billing settings for an authenticated admin', async () => {
     const authDate = Math.floor(Date.now() / 1000)
     const repository = onboardingRepository()
@@ -708,6 +762,100 @@ describe('createMiniAppUpdateSettingsHandler', () => {
         purchaseEvents: true,
         paymentEvents: true
       }
+    })
+  })
+
+  describe('AI model and limit', () => {
+    function setup() {
+      const repository = onboardingRepository()
+      repository.listHouseholdMembersByTelegramUserId = async (telegramUserId) => [
+        {
+          id: `member-${telegramUserId}`,
+          householdId: 'household-1',
+          telegramUserId,
+          displayName: 'Someone',
+          status: 'active',
+          preferredLocale: null,
+          householdDefaultLocale: 'ru',
+          rentShareWeight: 1,
+          isAdmin: telegramUserId === '123456'
+        }
+      ]
+      const budget = createInMemoryAiBudget()
+      spendToday(budget, 95_000n)
+      const options = {
+        allowedOrigins: ['http://localhost:5173'],
+        botToken: 'test-bot-token',
+        onboardingService: createHouseholdOnboardingService({ repository }),
+        miniAppAdminService: createMiniAppAdminService(
+          repository,
+          undefined,
+          undefined,
+          undefined,
+          budget.repository
+        )
+      }
+      const read = createMiniAppSettingsHandler(options)
+      const update = createMiniAppUpdateSettingsHandler(options)
+      const post = (handler: typeof read, userId: number, body: object = {}) =>
+        handler.handler(
+          new Request('http://localhost/api/miniapp/admin/settings', {
+            method: 'POST',
+            headers: { origin: 'http://localhost:5173', 'content-type': 'application/json' },
+            body: JSON.stringify({
+              initData: buildMiniAppInitData('test-bot-token', Math.floor(Date.now() / 1000), {
+                id: userId,
+                first_name: 'Someone'
+              }),
+              ...body
+            })
+          })
+        )
+      const billing = {
+        rentDueDay: 20,
+        rentWarningDay: 17,
+        utilitiesDueDay: 4,
+        utilitiesReminderDay: 3,
+        timezone: 'Asia/Tbilisi'
+      }
+      return {
+        read: async (userId: number) => post(read, userId),
+        save: (userId: number, ai: object) => post(update, userId, { ...billing, ...ai })
+      }
+    }
+
+    test('an admin sees the spend and changes take effect at once', async () => {
+      const { read, save } = setup()
+      const shown = async () =>
+        ((await (await read(123456)).json()) as { aiBudget: unknown }).aiBudget
+
+      expect(await shown()).toEqual({
+        mainModel: 'gpt-6.1-terra',
+        monthlyLimitMicroUsd: '1000000',
+        monthSpentMicroUsd: '95000',
+        mode: 'economy'
+      })
+      expect(
+        (await save(123456, { aiMainModel: 'gpt-6.2-sol', aiMonthlyLimitUsd: '3.00' })).status
+      ).toBe(200)
+      expect(await shown()).toMatchObject({
+        mainModel: 'gpt-6.2-sol',
+        monthlyLimitMicroUsd: '3000000',
+        mode: 'main'
+      })
+      expect((await save(123456, { aiMonthlyLimitUsd: '0.50' })).status).toBe(200)
+      expect(await shown()).toMatchObject({ mode: 'paused_day' })
+    })
+
+    test('the server refuses other members and bad values', async () => {
+      const { read, save } = setup()
+      expect((await read(555777)).status).toBe(403)
+      expect((await save(555777, { aiMonthlyLimitUsd: '5' })).status).toBe(403)
+      expect((await save(123456, { aiMonthlyLimitUsd: '100' })).status).toBe(400)
+      expect((await save(123456, { aiMainModel: 'gpt-6.3-astra' })).status).toBe(400)
+      expect(await (await read(123456)).json()).toMatchObject({
+        aiBudget: { mainModel: 'gpt-6.1-terra', monthlyLimitMicroUsd: '1000000' }
+      })
     })
   })
 

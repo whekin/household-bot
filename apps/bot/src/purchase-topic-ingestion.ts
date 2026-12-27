@@ -1,7 +1,7 @@
 import { instantFromEpochSeconds, Money, type ChipInAsk, type Instant } from '@household/domain'
 import type { Bot, Context } from 'grammy'
 import type { Message } from 'grammy/types'
-import type { Logger } from '@household/observability'
+import { getLogger, type Logger } from '@household/observability'
 import { DEFAULT_CHIP_IN_ASK, type HouseholdAuditNotificationService } from '@household/application'
 import type {
   HouseholdConfigurationRepository,
@@ -103,6 +103,8 @@ export interface PurchaseTopicCandidate {
   updateId: number
   chatId: string
   messageId: string
+  /** Position in a message that names several purchases; 0 when absent. */
+  messageItem?: number
   threadId: string
   senderTelegramUserId: string
   senderDisplayName?: string
@@ -640,6 +642,7 @@ async function replyToPurchaseMessage(
       : {})
   })
 
+  // The card is out. Failing now would ask the member to send the same purchase again.
   await persistTopicHistoryMessage({
     repository: history?.repository,
     householdId: history?.record.householdId ?? '',
@@ -652,7 +655,12 @@ async function replyToPurchaseMessage(
     isBot: true,
     rawText: text,
     messageSentAt: telegramMessageSentAtFromMessage(reply)
-  })
+  }).catch((error) =>
+    getLogger('purchase-ingestion').warn(
+      { event: 'purchase.history_not_saved', error },
+      'A posted purchase message was not saved to the chat history'
+    )
+  )
 
   return reply
 }

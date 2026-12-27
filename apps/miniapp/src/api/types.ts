@@ -1,3 +1,5 @@
+import type { AiBudgetMode, AiModel } from '@household/domain'
+
 export interface MiniAppSession {
   authorized: boolean
   member?: {
@@ -81,6 +83,13 @@ export interface MiniAppAssistantConfig {
   householdId: string
   assistantContext: string | null
   assistantTone: string | null
+}
+
+export interface MiniAppAiBudget {
+  mainModel: AiModel
+  monthlyLimitMicroUsd: string
+  monthSpentMicroUsd: string
+  mode: AiBudgetMode
 }
 
 export interface MiniAppNotificationSettings {
@@ -495,6 +504,8 @@ export interface MiniAppAdminSettingsPayload {
   categories: readonly MiniAppUtilityCategory[]
   facts: readonly MiniAppHouseholdFact[]
   members: readonly MiniAppMember[]
+  /** Null when the bot runs without AI. */
+  aiBudget: MiniAppAiBudget | null
 }
 
 export interface MiniAppAdminCycleState {

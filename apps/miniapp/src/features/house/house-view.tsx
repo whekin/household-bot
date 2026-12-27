@@ -1,4 +1,5 @@
 import {
+  Bot,
   CalendarRange,
   ChevronRight,
   LayoutList,
@@ -8,8 +9,8 @@ import {
   Receipt,
   Sun,
   SunMoon,
-  UserPlus,
-  type LucideIcon
+  type LucideIcon,
+  UserPlus
 } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 
@@ -27,6 +28,7 @@ import { Field } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
 import { LocaleToggle, Segmented } from '@/components/ui/segmented'
 import { Skeleton } from '@/components/ui/skeleton'
+import { AssistantSettingsSheet } from '@/features/settings/assistant-settings-sheet'
 import { BillingSettingsSheet } from '@/features/settings/billing-settings-sheet'
 import { CategoriesSheet } from '@/features/settings/categories-sheet'
 import { CycleSheet } from '@/features/settings/cycle-sheet'
@@ -37,7 +39,7 @@ import { useI18n } from '@/i18n/context'
 import { formatCyclePeriod } from '@/lib/dates'
 import { minorToMajorString } from '@/lib/money'
 
-type AdminSheet = 'billing' | 'categories' | 'cycle' | 'topics' | 'pending'
+type AdminSheet = 'billing' | 'assistant' | 'categories' | 'cycle' | 'topics' | 'pending'
 
 function Group({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
   return (
@@ -225,6 +227,12 @@ export function HouseView() {
             onClick={() => setAdminSheet('billing')}
           />
           <LinkRow
+            icon={Bot}
+            title={copy.houseAssistant}
+            hint={copy.houseAssistantHint}
+            onClick={() => setAdminSheet('assistant')}
+          />
+          <LinkRow
             icon={LayoutList}
             title={copy.houseCategories}
             hint={copy.houseCategoriesHint.replace(
@@ -283,6 +291,7 @@ export function HouseView() {
             }
           />
           <BillingSettingsSheet {...sheetProps('billing')} />
+          <AssistantSettingsSheet {...sheetProps('assistant')} />
           <CategoriesSheet {...sheetProps('categories')} />
           <CycleSheet {...sheetProps('cycle')} />
           <TopicsSheet {...sheetProps('topics')} />

@@ -1,5 +1,7 @@
 import type { UtilityImageRecognition, UtilityImageRecognizer } from '@household/ports'
 
+import type { OpenAiClient } from './openai-client'
+import { maxTokensInOwnText, REQUEST_OVERHEAD_TOKENS } from './openai-token-bounds'
 import { extractOpenAiResponseText, parseJsonFromResponseText } from './openai-responses'
 
 const instructions = `Extract visible utility balances from a Georgian banking screenshot (Credo or TBC).
@@ -54,29 +56,82 @@ export function validateUtilityImageRecognition(value: unknown): UtilityImageRec
   return { kind, bills }
 }
 
+const imagePrompt = 'Read the utility supplier balances in this screenshot.'
+
+const utilityBalancesFormat = {
+  type: 'json_schema',
+  name: 'utility_balances',
+  strict: true,
+  schema: {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      kind: {
+        type: 'string',
+        enum: ['utility_balances', 'payment_receipt', 'unrelated', 'unreadable']
+      },
+      bills: {
+        type: 'array',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            provider: { type: 'string' },
+            customerNumber: { type: ['string', 'null'] },
+            category: { type: ['string', 'null'] },
+            amountMajor: { type: ['string', 'null'] },
+            currency: { type: ['string', 'null'] },
+            confidence: { type: 'number' }
+          },
+          required: [
+            'provider',
+            'customerNumber',
+            'category',
+            'amountMajor',
+            'currency',
+            'confidence'
+          ]
+        }
+      }
+    },
+    required: ['kind', 'bills']
+  }
+}
+
+/**
+ * `detail: high` is resized to 2,500 patches at most. Models bill 1.2–2.46 tokens per
+ * patch; the rate for these models is not published, so this takes the highest.
+ */
+const MAX_IMAGE_INPUT_TOKENS = 6_200
+
+const MAX_INPUT_TOKENS =
+  maxTokensInOwnText(instructions) +
+  maxTokensInOwnText(imagePrompt) +
+  maxTokensInOwnText(JSON.stringify(utilityBalancesFormat)) +
+  MAX_IMAGE_INPUT_TOKENS +
+  REQUEST_OVERHEAD_TOKENS
+
+// Twenty bills take about 1,600 tokens; the rest is room for reasoning, which counts too.
+const MAX_OUTPUT_TOKENS = 4_000
+
 export function createOpenAiUtilityImageRecognizer(options: {
-  apiKey: string
-  model: string
+  client: OpenAiClient
   timeoutMs: number
-  fetch?: (url: string, init: RequestInit) => Promise<Response>
 }): UtilityImageRecognizer {
   return async (image) => {
-    const response = await (options.fetch ?? fetch)('https://api.openai.com/v1/responses', {
-      method: 'POST',
-      signal: AbortSignal.timeout(options.timeoutMs),
-      headers: { authorization: `Bearer ${options.apiKey}`, 'content-type': 'application/json' },
-      body: JSON.stringify({
-        model: options.model,
+    const response = await options.client.respond({
+      purpose: 'utility_image',
+      maxInputTokens: () => MAX_INPUT_TOKENS,
+      maxOutputTokens: MAX_OUTPUT_TOKENS,
+      timeoutMs: options.timeoutMs,
+      body: {
         store: false,
         input: [
           { role: 'system', content: instructions },
           {
             role: 'user',
             content: [
-              {
-                type: 'input_text',
-                text: 'Read the utility supplier balances in this screenshot.'
-              },
+              { type: 'input_text', text: imagePrompt },
               {
                 type: 'input_image',
                 image_url: `data:${image.mimeType};base64,${Buffer.from(image.data).toString('base64')}`,
@@ -85,58 +140,12 @@ export function createOpenAiUtilityImageRecognizer(options: {
             ]
           }
         ],
-        text: {
-          format: {
-            type: 'json_schema',
-            name: 'utility_balances',
-            strict: true,
-            schema: {
-              type: 'object',
-              additionalProperties: false,
-              properties: {
-                kind: {
-                  type: 'string',
-                  enum: ['utility_balances', 'payment_receipt', 'unrelated', 'unreadable']
-                },
-                bills: {
-                  type: 'array',
-                  items: {
-                    type: 'object',
-                    additionalProperties: false,
-                    properties: {
-                      provider: { type: 'string' },
-                      customerNumber: { type: ['string', 'null'] },
-                      category: { type: ['string', 'null'] },
-                      amountMajor: { type: ['string', 'null'] },
-                      currency: { type: ['string', 'null'] },
-                      confidence: { type: 'number' }
-                    },
-                    required: [
-                      'provider',
-                      'customerNumber',
-                      'category',
-                      'amountMajor',
-                      'currency',
-                      'confidence'
-                    ]
-                  }
-                }
-              },
-              required: ['kind', 'bills']
-            }
-          }
-        }
-      })
+        text: { format: utilityBalancesFormat }
+      }
     })
-    if (!response.ok) throw new Error(`Utility recognition unavailable (${response.status})`)
-    const payload = (await response.json()) as {
-      status?: string
-      output?: never
-      output_text?: string
-    }
-    if (payload.status && payload.status !== 'completed')
+    if (response.status && response.status !== 'completed')
       throw new Error('Utility recognition incomplete')
-    const text = extractOpenAiResponseText(payload)
+    const text = extractOpenAiResponseText(response)
     const result = validateUtilityImageRecognition(
       text ? parseJsonFromResponseText<unknown>(text) : null
     )

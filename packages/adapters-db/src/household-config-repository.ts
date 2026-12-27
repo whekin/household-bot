@@ -410,6 +410,9 @@ export function bindHouseholdConfiguration(
   const repository: HouseholdConfigurationRepository = {
     async registerTelegramHouseholdChat(input) {
       return await db.transaction(async (tx): Promise<RegisterTelegramHouseholdChatResult> => {
+        // One registration at a time, so two first-time /setup calls cannot both succeed.
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtext('register_household'))`)
+
         const existingRows = await tx
           .select({
             householdId: schema.householdTelegramChats.householdId,
@@ -448,6 +451,14 @@ export function bindHouseholdConfiguration(
               title: nextTitle
             })
           }
+        }
+
+        const [otherChat] = await tx
+          .select({ id: schema.householdTelegramChats.id })
+          .from(schema.householdTelegramChats)
+          .limit(1)
+        if (otherChat) {
+          return { status: 'other_household_registered' }
         }
 
         const insertedHouseholds = await tx

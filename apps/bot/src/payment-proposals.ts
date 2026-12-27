@@ -115,7 +115,7 @@ function shortProposalId(): string {
   return crypto.randomUUID().replaceAll('-', '').slice(0, 16)
 }
 
-function inferActivePaymentKind(input: {
+export function inferActivePaymentKind(input: {
   dashboard: Awaited<ReturnType<FinanceCommandService['generateDashboard']>>
   memberIds: readonly string[]
   settings: Parameters<typeof buildMemberPaymentGuidance>[0]['settings']
@@ -381,7 +381,7 @@ export type AgentPaymentProposalResult =
       breakdown: PaymentProposalBreakdown
     }
 
-function utilityBillKinds(text: string): string[] {
+export function utilityBillKinds(text: string): string[] {
   return [
     ['electricity', /electricity|электр|эл[\s-]*во|свет/iu],
     ['internet', /internet|интернет/iu],

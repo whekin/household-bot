@@ -1,4 +1,5 @@
 import {
+  createDbAiBudgetRepository,
   createDbChoreRepository,
   createDbAdHocNotificationRepository,
   createDbAuditNotificationRepository,
@@ -68,7 +69,12 @@ export function createBotRepositoryClients(
     ? instrumented('chores', createDbChoreRepository(runtime.databaseUrl))
     : null
 
+  const aiBudget = runtime.databaseUrl
+    ? instrumented('aiBudget', createDbAiBudgetRepository(runtime.databaseUrl))
+    : null
+
   const closeableClients = [
+    aiBudget,
     chores,
     householdConfiguration,
     scheduledDispatch,
@@ -83,6 +89,7 @@ export function createBotRepositoryClients(
   ]
 
   return {
+    aiBudget,
     chores,
     householdConfiguration,
     scheduledDispatch,

@@ -1,51 +1,68 @@
-import { expect, test } from 'bun:test'
+import { afterEach, expect, test } from 'bun:test'
+
+import {
+  createInMemoryAiBudget,
+  createTestOpenAiClient,
+  spendToday
+} from './ai-budget.test-fixture'
+import { OpenAiBudgetExhaustedError } from './openai-client'
 import {
   createOpenAiUtilityImageRecognizer,
   validateUtilityImageRecognition
 } from './openai-utility-image-recognizer'
 import { downloadTelegramUtilityImage } from './telegram-utility-image'
 
+const originalFetch = globalThis.fetch
+
+afterEach(() => {
+  globalThis.fetch = originalFetch
+})
+
+function mockFetch(handler: (url: string, init?: RequestInit) => Promise<Response>) {
+  globalThis.fetch = handler as unknown as typeof fetch
+}
+
 test('vision uses bounded structured base64 input without exposing Telegram credentials', async () => {
   let request: Record<string, unknown> = {}
+  mockFetch(async (url, init) => {
+    expect(url).toBe('https://api.openai.com/v1/responses')
+    request = JSON.parse(String(init!.body))
+    return Response.json({
+      status: 'completed',
+      output: [
+        {
+          content: [
+            {
+              type: 'output_text',
+              text: JSON.stringify({
+                kind: 'utility_balances',
+                bills: [
+                  {
+                    provider: 'SOCAR',
+                    customerNumber: '123',
+                    category: 'gas',
+                    amountMajor: '-20.30',
+                    currency: 'GEL',
+                    confidence: 0.99
+                  }
+                ]
+              })
+            }
+          ]
+        }
+      ]
+    })
+  })
   const recognize = createOpenAiUtilityImageRecognizer({
-    apiKey: 'test-key',
-    model: 'configured-model',
-    timeoutMs: 1000,
-    fetch: async (url, init) => {
-      expect(url).toBe('https://api.openai.com/v1/responses')
-      request = JSON.parse(String(init!.body))
-      return Response.json({
-        status: 'completed',
-        output: [
-          {
-            content: [
-              {
-                type: 'output_text',
-                text: JSON.stringify({
-                  kind: 'utility_balances',
-                  bills: [
-                    {
-                      provider: 'SOCAR',
-                      customerNumber: '123',
-                      category: 'gas',
-                      amountMajor: '-20.30',
-                      currency: 'GEL',
-                      confidence: 0.99
-                    }
-                  ]
-                })
-              }
-            ]
-          }
-        ]
-      })
-    }
+    client: createTestOpenAiClient(),
+    timeoutMs: 1000
   })
   expect(
     (await recognize({ data: new Uint8Array([137, 80]), mimeType: 'image/png' })).bills[0]
       ?.amountMajor
   ).toBe('-20.30')
-  expect(request.model).toBe('configured-model')
+  expect(request.model).toBe('gpt-6.1-terra')
+  expect(request.max_output_tokens).toBe(4000)
   expect(request.store).toBe(false)
   expect(JSON.stringify(request)).toContain('data:image/png;base64,')
   expect(JSON.stringify(request)).toContain('"strict":true')
@@ -64,13 +81,38 @@ test('invalid recognition and incomplete responses fail without a draft', async 
     { output_text: '{"kind":"utility_balances","bills":[{}]}' }
   ]) {
     const recognize = createOpenAiUtilityImageRecognizer({
-      apiKey: 'test',
-      model: 'test',
-      timeoutMs: 1000,
-      fetch: async () => Response.json(payload)
+      client: createTestOpenAiClient(),
+      timeoutMs: 1000
     })
+    mockFetch(async () => Response.json(payload))
     await expect(recognize({ data: new Uint8Array(), mimeType: 'image/png' })).rejects.toThrow()
   }
+})
+
+test('a refused screenshot never reaches OpenAI, and an image reserves its worst case', async () => {
+  let requests = 0
+  mockFetch(async () => {
+    requests++
+    throw new Error('timed out')
+  })
+  const budget = createInMemoryAiBudget()
+  const recognize = createOpenAiUtilityImageRecognizer({
+    client: createTestOpenAiClient({ budget: budget.repository }),
+    timeoutMs: 1000
+  })
+  const image = { data: new Uint8Array(1_000_000), mimeType: 'image/png' as const }
+
+  spendToday(budget, 149_000n)
+  await expect(recognize(image)).rejects.toBeInstanceOf(OpenAiBudgetExhaustedError)
+  expect(requests).toBe(0)
+
+  spendToday(budget, 0n)
+  await expect(recognize(image)).rejects.toThrow('timed out')
+  expect(requests).toBe(1)
+  // Bounded by the image rules, not by the size of the file.
+  const [reserved] = budget.reservations
+  expect(reserved?.amountMicroUsd).toBeGreaterThan(27_000n)
+  expect(reserved?.amountMicroUsd).toBeLessThan(31_000n)
 })
 
 test('Telegram image download enforces actual PNG/JPEG bytes and size limits', async () => {

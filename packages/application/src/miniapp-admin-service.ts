@@ -1,4 +1,5 @@
 import type {
+  AiBudgetRepository,
   HouseholdAssistantConfigRecord,
   HouseholdBillingSettingsRecord,
   HouseholdConfigurationRepository,
@@ -16,9 +17,12 @@ import {
   BillingPeriod,
   HOUSEHOLD_FACT_LIMIT,
   Money,
+  isAiModel,
   householdFactKey,
   normalizeHouseholdFact,
   nowInstant,
+  parseAiMonthlyLimit,
+  type AiBudgetState,
   type CurrencyCode
 } from '@household/domain'
 import type { ScheduledDispatchService } from './scheduled-dispatch-service'
@@ -82,6 +86,8 @@ export interface MiniAppAdminService {
         members: readonly HouseholdMemberRecord[]
         topics: readonly HouseholdTopicBindingRecord[]
         notificationSettings: HouseholdNotificationSettingsRecord
+        /** Null when the bot runs without AI. */
+        aiBudget: AiBudgetState | null
       }
     | {
         status: 'rejected'
@@ -97,15 +103,18 @@ export interface MiniAppAdminService {
     purchaseReviewEnabled?: boolean
     rentAmountMajor?: string
     rentCurrency?: string
-    rentDueDay: number
-    rentWarningDay: number
-    utilitiesDueDay: number
-    utilitiesReminderDay: number
+    rentDueDay?: number
+    rentWarningDay?: number
+    utilitiesDueDay?: number
+    utilitiesReminderDay?: number
     preferredUtilityPayerMemberId?: string | null
-    timezone: string
+    timezone?: string
     rentPaymentDestinations?: unknown
     assistantContext?: string
     assistantTone?: string
+    aiMainModel?: string
+    /** Decimal dollars, such as "1.50". */
+    aiMonthlyLimitUsd?: string
     notificationSettings?: {
       periodEvents?: boolean
       planEvents?: boolean
@@ -405,7 +414,8 @@ export function createMiniAppAdminService(
   _options?: {
     resolveEffectiveFromPeriod?: (householdId: string) => Promise<string | null>
   },
-  auditNotificationRepository?: HouseholdAuditNotificationRepository
+  auditNotificationRepository?: HouseholdAuditNotificationRepository,
+  aiBudgetRepository?: AiBudgetRepository
 ): MiniAppAdminService {
   return {
     async getSettings(input) {
@@ -421,22 +431,31 @@ export function createMiniAppAdminService(
         throw new Error('Failed to resolve household chat for mini app settings')
       }
 
-      const [settings, assistantConfig, categories, facts, members, topics, notificationSettings] =
-        await Promise.all([
-          repository.getHouseholdBillingSettings(input.householdId),
-          repository.getHouseholdAssistantConfig
-            ? repository.getHouseholdAssistantConfig(input.householdId)
-            : Promise.resolve(defaultAssistantConfig(input.householdId)),
-          repository.listHouseholdUtilityCategories(input.householdId),
-          repository.listHouseholdFacts
-            ? repository.listHouseholdFacts(input.householdId)
-            : Promise.resolve([]),
-          repository.listHouseholdMembers(input.householdId),
-          repository.listHouseholdTopicBindings(input.householdId),
-          auditNotificationRepository
-            ? auditNotificationRepository.getNotificationSettings(input.householdId)
-            : Promise.resolve(defaultNotificationSettings(input.householdId))
-        ])
+      const [
+        settings,
+        assistantConfig,
+        categories,
+        facts,
+        members,
+        topics,
+        notificationSettings,
+        aiBudget
+      ] = await Promise.all([
+        repository.getHouseholdBillingSettings(input.householdId),
+        repository.getHouseholdAssistantConfig
+          ? repository.getHouseholdAssistantConfig(input.householdId)
+          : Promise.resolve(defaultAssistantConfig(input.householdId)),
+        repository.listHouseholdUtilityCategories(input.householdId),
+        repository.listHouseholdFacts
+          ? repository.listHouseholdFacts(input.householdId)
+          : Promise.resolve([]),
+        repository.listHouseholdMembers(input.householdId),
+        repository.listHouseholdTopicBindings(input.householdId),
+        auditNotificationRepository
+          ? auditNotificationRepository.getNotificationSettings(input.householdId)
+          : Promise.resolve(defaultNotificationSettings(input.householdId)),
+        aiBudgetRepository?.getState(nowInstant().toString().slice(0, 10)) ?? null
+      ])
 
       return {
         status: 'ok',
@@ -447,7 +466,8 @@ export function createMiniAppAdminService(
         facts,
         members,
         topics,
-        notificationSettings
+        notificationSettings,
+        aiBudget
       }
     },
 
@@ -459,16 +479,27 @@ export function createMiniAppAdminService(
         }
       }
 
-      const timezone = normalizeTimezone(input.timezone)
+      const timezone = input.timezone === undefined ? undefined : normalizeTimezone(input.timezone)
+      const days = {
+        ...(input.rentDueDay !== undefined ? { rentDueDay: input.rentDueDay } : {}),
+        ...(input.rentWarningDay !== undefined ? { rentWarningDay: input.rentWarningDay } : {}),
+        ...(input.utilitiesDueDay !== undefined ? { utilitiesDueDay: input.utilitiesDueDay } : {}),
+        ...(input.utilitiesReminderDay !== undefined
+          ? { utilitiesReminderDay: input.utilitiesReminderDay }
+          : {})
+      }
+      const changesDays = Object.keys(days).length > 0
+      // A day sent alone still has to fit the stored ones.
+      const nextDays = changesDays
+        ? { ...(await repository.getHouseholdBillingSettings(input.householdId)), ...days }
+        : null
 
       if (
-        !isValidDay(input.rentDueDay) ||
-        !isValidDay(input.rentWarningDay) ||
-        !isValidDay(input.utilitiesDueDay) ||
-        !isValidDay(input.utilitiesReminderDay) ||
+        Object.values(days).some((day) => !isValidDay(day)) ||
         timezone === null ||
-        input.rentWarningDay > input.rentDueDay ||
-        input.utilitiesReminderDay > input.utilitiesDueDay
+        (nextDays !== null &&
+          (nextDays.rentWarningDay > nextDays.rentDueDay ||
+            nextDays.utilitiesReminderDay > nextDays.utilitiesDueDay))
       ) {
         return {
           status: 'rejected',
@@ -489,6 +520,22 @@ export function createMiniAppAdminService(
         (input.assistantTone !== undefined &&
           assistantTone === null &&
           input.assistantTone.trim().length > 0)
+      ) {
+        return {
+          status: 'rejected',
+          reason: 'invalid_settings'
+        }
+      }
+
+      const changesAi = input.aiMainModel !== undefined || input.aiMonthlyLimitUsd !== undefined
+      const aiMonthlyLimitMicroUsd =
+        input.aiMonthlyLimitUsd === undefined
+          ? undefined
+          : parseAiMonthlyLimit(input.aiMonthlyLimitUsd)
+      if (
+        (changesAi && !aiBudgetRepository) ||
+        (input.aiMainModel !== undefined && !isAiModel(input.aiMainModel)) ||
+        aiMonthlyLimitMicroUsd === null
       ) {
         return {
           status: 'rejected',
@@ -590,16 +637,13 @@ export function createMiniAppAdminService(
                 rentCurrency
               }
             : {}),
-          rentDueDay: input.rentDueDay,
-          rentWarningDay: input.rentWarningDay,
-          utilitiesDueDay: input.utilitiesDueDay,
-          utilitiesReminderDay: input.utilitiesReminderDay,
+          ...days,
           ...(preferredUtilityPayerMemberId !== undefined
             ? {
                 preferredUtilityPayerMemberId
               }
             : {}),
-          timezone,
+          ...(timezone !== undefined ? { timezone } : {}),
           ...(rentPaymentDestinations !== undefined
             ? {
                 rentPaymentDestinations
@@ -638,7 +682,15 @@ export function createMiniAppAdminService(
             })
           : auditNotificationRepository
             ? auditNotificationRepository.getNotificationSettings(input.householdId)
-            : Promise.resolve(defaultNotificationSettings(input.householdId))
+            : Promise.resolve(defaultNotificationSettings(input.householdId)),
+        changesAi
+          ? aiBudgetRepository?.updateSettings({
+              ...(isAiModel(input.aiMainModel) ? { mainModel: input.aiMainModel } : {}),
+              ...(aiMonthlyLimitMicroUsd !== undefined
+                ? { monthlyLimitMicroUsd: aiMonthlyLimitMicroUsd }
+                : {})
+            })
+          : undefined
       ])
 
       if (!household) {

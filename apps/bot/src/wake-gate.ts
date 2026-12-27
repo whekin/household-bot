@@ -1,3 +1,5 @@
+import { OpenAiBudgetExhaustedError, OpenAiRequestError, type OpenAiClient } from './openai-client'
+import { maxTokensInOwnText, maxTokensInText, REQUEST_OVERHEAD_TOKENS } from './openai-token-bounds'
 import { extractOpenAiResponseText, parseJsonFromResponseText } from './openai-responses'
 
 export type WakeGateTopicRole = 'payments' | 'purchase' | 'feedback' | 'chores' | 'generic'
@@ -136,96 +138,78 @@ const WAKE_CLASSIFIER_SYSTEM_PROMPT = `You watch one message in a shared househo
 
 Answer strictly from the message and short context. Return JSON only.`
 
+// Four booleans take about 30 tokens.
+const WAKE_CLASSIFIER_MAX_OUTPUT_TOKENS = 200
+
+const WAKE_VERDICT_FORMAT = {
+  type: 'json_schema',
+  name: 'wake_verdict',
+  schema: {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      addressedToBot: { type: 'boolean' },
+      completedPaymentFact: { type: 'boolean' },
+      completedPurchaseFact: { type: 'boolean' },
+      notificationRequest: { type: 'boolean' }
+    },
+    required: [
+      'addressedToBot',
+      'completedPaymentFact',
+      'completedPurchaseFact',
+      'notificationRequest'
+    ]
+  }
+}
+
 export function createOpenAiWakeClassifier(
-  apiKey: string | undefined,
-  model: string,
+  client: OpenAiClient,
   timeoutMs: number,
   logger?: {
     error: (obj: unknown, msg?: string) => void
   }
-): WakeClassifier | undefined {
-  if (!apiKey) {
-    return undefined
-  }
-
+): WakeClassifier {
   return async (input) => {
-    const abortController = new AbortController()
-    const timeout = setTimeout(() => abortController.abort(), timeoutMs)
+    const contextLines = input.recentMessages
+      .slice(-6)
+      .map((message) => `${message.isBot ? 'BOT' : message.speaker}: ${message.text}`)
+    const prompt = [
+      `Topic role: ${input.topicRole}`,
+      input.hasAttachment ? 'The new message carries a photo or document.' : null,
+      contextLines.length > 0 ? `Recent messages:\n${contextLines.join('\n')}` : null,
+      input.replyToText ? `The new message replies to: ${input.replyToText}` : null,
+      `New message:\n${input.messageText}`
+    ]
+      .filter(Boolean)
+      .join('\n\n')
+    const maxInputTokens =
+      maxTokensInOwnText(WAKE_CLASSIFIER_SYSTEM_PROMPT) +
+      maxTokensInOwnText(JSON.stringify(WAKE_VERDICT_FORMAT)) +
+      maxTokensInText(prompt) +
+      REQUEST_OVERHEAD_TOKENS
 
     try {
-      const contextLines = input.recentMessages
-        .slice(-6)
-        .map((message) => `${message.isBot ? 'BOT' : message.speaker}: ${message.text}`)
-
-      const response = await fetch('https://api.openai.com/v1/responses', {
-        method: 'POST',
-        signal: abortController.signal,
-        headers: {
-          authorization: `Bearer ${apiKey}`,
-          'content-type': 'application/json'
-        },
-        body: JSON.stringify({
-          model,
+      const response = await client.respond({
+        purpose: 'wake_classifier',
+        maxInputTokens: () => maxInputTokens,
+        maxOutputTokens: WAKE_CLASSIFIER_MAX_OUTPUT_TOKENS,
+        timeoutMs,
+        body: {
+          // Sol rejects `none`; the budget policy never gives this request to it.
           reasoning: { effort: 'none' },
           input: [
-            {
-              type: 'message',
-              role: 'system',
-              content: WAKE_CLASSIFIER_SYSTEM_PROMPT
-            },
-            {
-              type: 'message',
-              role: 'user',
-              content: [
-                `Topic role: ${input.topicRole}`,
-                input.hasAttachment ? 'The new message carries a photo or document.' : null,
-                contextLines.length > 0 ? `Recent messages:\n${contextLines.join('\n')}` : null,
-                input.replyToText ? `The new message replies to: ${input.replyToText}` : null,
-                `New message:\n${input.messageText}`
-              ]
-                .filter(Boolean)
-                .join('\n\n')
-            }
+            { type: 'message', role: 'system', content: WAKE_CLASSIFIER_SYSTEM_PROMPT },
+            { type: 'message', role: 'user', content: prompt }
           ],
-          text: {
-            format: {
-              type: 'json_schema',
-              name: 'wake_verdict',
-              schema: {
-                type: 'object',
-                additionalProperties: false,
-                properties: {
-                  addressedToBot: { type: 'boolean' },
-                  completedPaymentFact: { type: 'boolean' },
-                  completedPurchaseFact: { type: 'boolean' },
-                  notificationRequest: { type: 'boolean' }
-                },
-                required: [
-                  'addressedToBot',
-                  'completedPaymentFact',
-                  'completedPurchaseFact',
-                  'notificationRequest'
-                ]
-              }
-            }
-          }
-        })
+          text: { format: WAKE_VERDICT_FORMAT }
+        }
       })
 
-      if (!response.ok) {
-        logger?.error(
-          { event: 'wake_classifier.api_error', status: response.status },
-          'Wake classifier API error'
-        )
-        return null
-      }
-
-      const payload = (await response.json()) as Record<string, unknown>
-      const text = extractOpenAiResponseText(payload)
+      const text = extractOpenAiResponseText(response)
       const parsed = parseJsonFromResponseText<WakeClassifierVerdict>(text ?? '')
       if (!parsed || typeof parsed !== 'object') {
         logger?.error(
-          { event: 'wake_classifier.unparseable', model },
+          { event: 'wake_classifier.unparseable', status: response.status },
           'Wake classifier returned no verdict'
         )
         return null
@@ -238,10 +222,19 @@ export function createOpenAiWakeClassifier(
         notificationRequest: parsed.notificationRequest === true
       }
     } catch (error) {
+      if (error instanceof OpenAiBudgetExhaustedError) {
+        return null
+      }
+      if (error instanceof OpenAiRequestError) {
+        if (error.accountEvent) return null
+        logger?.error(
+          { event: 'wake_classifier.api_error', status: error.status },
+          'Wake classifier API error'
+        )
+        return null
+      }
       logger?.error({ event: 'wake_classifier.failed', err: error }, 'Wake classifier failed')
       return null
-    } finally {
-      clearTimeout(timeout)
     }
   }
 }

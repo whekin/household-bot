@@ -1,6 +1,9 @@
+import type { AiModel } from '@household/domain'
+
 import { miniAppApiError, postMiniApp, readMiniApp } from './client'
 import type {
   MiniAppAdminSettingsPayload,
+  MiniAppAiBudget,
   MiniAppAssistantConfig,
   MiniAppBillingSettings,
   MiniAppHouseholdFact,
@@ -82,6 +85,7 @@ export async function fetchMiniAppAdminSettings(
     categories?: MiniAppUtilityCategory[]
     facts?: MiniAppHouseholdFact[]
     members?: MiniAppMember[]
+    aiBudget?: MiniAppAiBudget | null
     error?: string
   }>('/api/miniapp/admin/settings', {
     initData
@@ -110,7 +114,8 @@ export async function fetchMiniAppAdminSettings(
     topics: payload.topics,
     categories: payload.categories,
     facts: payload.facts,
-    members: payload.members
+    members: payload.members,
+    aiBudget: payload.aiBudget ?? null
   }
 }
 
@@ -155,22 +160,25 @@ export async function deleteMiniAppHouseholdFact(initData: string, key: string):
 
 export async function updateMiniAppBillingSettings(
   initData: string,
+  /** Only what the caller edits: absent fields stay as they are. */
   input: {
     settlementCurrency?: 'USD' | 'GEL'
     paymentBalanceAdjustmentPolicy?: 'utilities' | 'rent' | 'separate'
     purchaseReviewEnabled?: boolean
     householdName?: string
     rentAmountMajor?: string
-    rentCurrency: 'USD' | 'GEL'
-    rentDueDay: number
-    rentWarningDay: number
-    utilitiesDueDay: number
-    utilitiesReminderDay: number
+    rentCurrency?: 'USD' | 'GEL'
+    rentDueDay?: number
+    rentWarningDay?: number
+    utilitiesDueDay?: number
+    utilitiesReminderDay?: number
     preferredUtilityPayerMemberId?: string | null
-    timezone: string
+    timezone?: string
     rentPaymentDestinations?: readonly MiniAppRentPaymentDestination[] | null
     assistantContext?: string
     assistantTone?: string
+    aiMainModel?: AiModel
+    aiMonthlyLimitUsd?: string
     notificationSettings?: {
       periodEvents?: boolean
       planEvents?: boolean

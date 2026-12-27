@@ -2228,6 +2228,46 @@ describe('createFinanceCommandService', () => {
     expect(repository.replaceSnapshotCalls).toBe(replaceCallsAfterClose)
   })
 
+  test('listLedgerHistory reads closed months and puts purchases into their bill', async () => {
+    const repository = new FinanceRepositoryStub()
+    repository.cycles = [
+      { id: 'closed', period: '2026-02', currency: 'GEL', closedAt: '2026-03-01T00:00:00Z' },
+      { id: 'open', period: '2026-03', currency: 'GEL' }
+    ] as never
+    repository.paymentRecords = [
+      {
+        id: 'payment',
+        cycleId: 'closed',
+        memberId: 'nina',
+        kind: 'rent',
+        amountMinor: 45500n,
+        currency: 'GEL',
+        recordedAt: instantFromIso('2026-02-18T10:00:00Z')
+      }
+    ]
+    repository.purchases = [
+      {
+        id: 'moved',
+        payerMemberId: 'nina',
+        amountMinor: 1200n,
+        currency: 'GEL',
+        description: 'Лампочки',
+        occurredAt: instantFromIso('2026-02-20T10:00:00Z'),
+        billingPeriodOverride: '2026-04'
+      }
+    ] as never
+
+    const history = await createService(repository).listLedgerHistory({
+      fromPeriod: '2026-01',
+      toPeriod: '2026-02'
+    })
+    expect(history.periodsWithoutBilling).toEqual(['2026-01'])
+    expect(history.entries.map((entry) => [entry.id, entry.billingPeriod])).toEqual([
+      ['moved', '2026-04'],
+      ['payment', '2026-02']
+    ])
+  })
+
   test('listCycleHistory exposes legacy snapshots and excludes the open cycle', async () => {
     const repository = new FinanceRepositoryStub()
     const closedCycle = {

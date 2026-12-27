@@ -1,7 +1,15 @@
-import { describe, expect, test } from 'bun:test'
+import { afterEach, describe, expect, test } from 'bun:test'
+
+import { AI_MODELS } from '@household/domain'
 
 import {
+  createInMemoryAiBudget,
+  createTestOpenAiClient,
+  spendToday
+} from './ai-budget.test-fixture'
+import {
   assessWake,
+  createOpenAiWakeClassifier,
   isRecentBotConversationFollowUp,
   looksLikeCapturedReceipt,
   looksLikeCompletedPurchaseFact,
@@ -387,5 +395,91 @@ describe('isRecentBotConversationFollowUp', () => {
         recentMessages: recentAgentExchange
       })
     ).toBe(false)
+  })
+})
+
+describe('createOpenAiWakeClassifier', () => {
+  const originalFetch = globalThis.fetch
+  afterEach(() => {
+    globalThis.fetch = originalFetch
+  })
+  const verdict = {
+    addressedToBot: true,
+    completedPaymentFact: false,
+    completedPurchaseFact: false,
+    notificationRequest: false
+  }
+  const message = {
+    messageText: 'бот, привет',
+    topicRole: 'payments' as const,
+    recentMessages: [],
+    replyToText: null
+  }
+
+  test('caps its output and settles to the real cost', async () => {
+    const requests: Array<Record<string, unknown>> = []
+    globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+      requests.push(JSON.parse(String(init?.body)))
+      return Response.json({
+        output_text: JSON.stringify(verdict),
+        usage: {
+          input_tokens: 700,
+          output_tokens: 30,
+          input_tokens_details: { cached_tokens: 0, cache_write_tokens: 0 }
+        }
+      })
+    }) as unknown as typeof fetch
+    const budget = createInMemoryAiBudget()
+    const classify = createOpenAiWakeClassifier(
+      createTestOpenAiClient({ budget: budget.repository }),
+      1000
+    )
+
+    expect(await classify(message)).toEqual(verdict)
+    expect(requests[0]?.max_output_tokens).toBe(200)
+    expect([...budget.days.values()]).toEqual([850n])
+  })
+
+  for (const mainModel of AI_MODELS) {
+    test(`never asks Sol, with ${mainModel} as the main model`, async () => {
+      const requests: Array<Record<string, unknown>> = []
+      globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+        requests.push(JSON.parse(String(init?.body)))
+        return Response.json({ output_text: JSON.stringify(verdict) })
+      }) as unknown as typeof fetch
+      const budget = createInMemoryAiBudget({ mainModel })
+      const classify = createOpenAiWakeClassifier(
+        createTestOpenAiClient({ budget: budget.repository }),
+        1000
+      )
+
+      await classify(message)
+      spendToday(budget, 100_000n)
+      await classify(message)
+      expect(requests.map((request) => [request.model, request.reasoning])).toEqual([
+        ['gpt-6.1-terra', { effort: 'none' }],
+        ['gpt-6-luna', { effort: 'none' }]
+      ])
+    })
+  }
+
+  test('an exhausted budget means no verdict, no request and no error', async () => {
+    let requests = 0
+    globalThis.fetch = (async () => {
+      requests++
+      return Response.json({})
+    }) as unknown as typeof fetch
+    const errors: unknown[] = []
+    const budget = createInMemoryAiBudget()
+    spendToday(budget, 150_000n)
+    const classify = createOpenAiWakeClassifier(
+      createTestOpenAiClient({ budget: budget.repository }),
+      1000,
+      { error: (event) => errors.push(event) }
+    )
+
+    expect(await classify(message)).toBeNull()
+    expect(requests).toBe(0)
+    expect(errors).toEqual([])
   })
 })

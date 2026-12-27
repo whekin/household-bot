@@ -1,4 +1,5 @@
 import type { HouseholdOnboardingService, MiniAppAdminService } from '@household/application'
+import { aiBudgetMode, type AiBudgetState } from '@household/domain'
 import type { Logger } from '@household/observability'
 import {
   HOUSEHOLD_MEMBER_LIFECYCLE_STATUSES,
@@ -8,7 +9,6 @@ import {
   type HouseholdNotificationSettingsRecord
 } from '@household/ports'
 import type { MiniAppSessionResult } from './miniapp-auth'
-import type { AssistantUsageTracker } from './assistant-state'
 
 import type { MembershipNotices } from './membership-notices'
 import {
@@ -56,15 +56,17 @@ async function readSettingsUpdatePayload(request: Request): Promise<{
   purchaseReviewEnabled?: boolean
   rentAmountMajor?: string
   rentCurrency?: string
-  rentDueDay: number
-  rentWarningDay: number
-  utilitiesDueDay: number
-  utilitiesReminderDay: number
+  rentDueDay?: number
+  rentWarningDay?: number
+  utilitiesDueDay?: number
+  utilitiesReminderDay?: number
   preferredUtilityPayerMemberId?: string | null
-  timezone: string
+  timezone?: string
   rentPaymentDestinations?: unknown
   assistantContext?: string
   assistantTone?: string
+  aiMainModel?: string
+  aiMonthlyLimitUsd?: string
   notificationSettings?: {
     periodEvents?: boolean
     planEvents?: boolean
@@ -95,6 +97,8 @@ async function readSettingsUpdatePayload(request: Request): Promise<{
     rentPaymentDestinations?: unknown
     assistantContext?: string
     assistantTone?: string
+    aiMainModel?: string
+    aiMonthlyLimitUsd?: string
     notificationSettings?: {
       periodEvents?: boolean
       planEvents?: boolean
@@ -108,14 +112,17 @@ async function readSettingsUpdatePayload(request: Request): Promise<{
     throw new Error('Invalid JSON body')
   }
 
+  const days = [
+    parsed.rentDueDay,
+    parsed.rentWarningDay,
+    parsed.utilitiesDueDay,
+    parsed.utilitiesReminderDay
+  ]
   if (
-    typeof parsed.rentDueDay !== 'number' ||
-    typeof parsed.rentWarningDay !== 'number' ||
-    typeof parsed.utilitiesDueDay !== 'number' ||
-    typeof parsed.utilitiesReminderDay !== 'number' ||
-    typeof parsed.timezone !== 'string'
+    days.some((day) => day !== undefined && typeof day !== 'number') ||
+    (parsed.timezone !== undefined && typeof parsed.timezone !== 'string')
   ) {
-    throw new Error('Missing billing settings fields')
+    throw new Error('Invalid billing settings fields')
   }
 
   return {
@@ -158,6 +165,10 @@ async function readSettingsUpdatePayload(request: Request): Promise<{
           assistantTone: parsed.assistantTone
         }
       : {}),
+    ...(typeof parsed.aiMainModel === 'string' ? { aiMainModel: parsed.aiMainModel } : {}),
+    ...(typeof parsed.aiMonthlyLimitUsd === 'string'
+      ? { aiMonthlyLimitUsd: parsed.aiMonthlyLimitUsd }
+      : {}),
     ...(parsed.rentPaymentDestinations !== undefined
       ? {
           rentPaymentDestinations: parsed.rentPaymentDestinations
@@ -191,17 +202,19 @@ async function readSettingsUpdatePayload(request: Request): Promise<{
           }
         }
       : {}),
-    rentDueDay: parsed.rentDueDay,
-    rentWarningDay: parsed.rentWarningDay,
-    utilitiesDueDay: parsed.utilitiesDueDay,
-    utilitiesReminderDay: parsed.utilitiesReminderDay,
+    ...(parsed.rentDueDay !== undefined ? { rentDueDay: parsed.rentDueDay } : {}),
+    ...(parsed.rentWarningDay !== undefined ? { rentWarningDay: parsed.rentWarningDay } : {}),
+    ...(parsed.utilitiesDueDay !== undefined ? { utilitiesDueDay: parsed.utilitiesDueDay } : {}),
+    ...(parsed.utilitiesReminderDay !== undefined
+      ? { utilitiesReminderDay: parsed.utilitiesReminderDay }
+      : {}),
     ...(parsed.preferredUtilityPayerMemberId === null ||
     typeof parsed.preferredUtilityPayerMemberId === 'string'
       ? {
           preferredUtilityPayerMemberId: parsed.preferredUtilityPayerMemberId
         }
       : {}),
-    timezone: parsed.timezone
+    ...(parsed.timezone !== undefined ? { timezone: parsed.timezone } : {})
   }
 }
 
@@ -484,6 +497,15 @@ function serializeBillingSettings(settings: HouseholdBillingSettingsRecord) {
   }
 }
 
+function serializeAiBudget(state: AiBudgetState) {
+  return {
+    mainModel: state.mainModel,
+    monthlyLimitMicroUsd: state.monthlyLimitMicroUsd.toString(),
+    monthSpentMicroUsd: state.monthSpentMicroUsd.toString(),
+    mode: aiBudgetMode(state)
+  }
+}
+
 function serializeAssistantConfig(config: {
   householdId: string
   assistantContext: string | null
@@ -690,7 +712,6 @@ export function createMiniAppSettingsHandler(options: {
   botToken: string
   onboardingService: HouseholdOnboardingService
   miniAppAdminService: MiniAppAdminService
-  assistantUsageTracker?: AssistantUsageTracker
   logger?: Logger
 }): {
   handler: (request: Request) => Promise<Response>
@@ -740,8 +761,7 @@ export function createMiniAppSettingsHandler(options: {
             categories: result.categories,
             facts: result.facts.map(serializeFact),
             members: result.members,
-            assistantUsage:
-              options.assistantUsageTracker?.listHouseholdUsage(member.householdId) ?? []
+            aiBudget: result.aiBudget && serializeAiBudget(result.aiBudget)
           },
           200,
           origin
@@ -838,16 +858,22 @@ export function createMiniAppUpdateSettingsHandler(options: {
                 rentCurrency: payload.rentCurrency
               }
             : {}),
-          rentDueDay: payload.rentDueDay,
-          rentWarningDay: payload.rentWarningDay,
-          utilitiesDueDay: payload.utilitiesDueDay,
-          utilitiesReminderDay: payload.utilitiesReminderDay,
+          ...(payload.rentDueDay !== undefined ? { rentDueDay: payload.rentDueDay } : {}),
+          ...(payload.rentWarningDay !== undefined
+            ? { rentWarningDay: payload.rentWarningDay }
+            : {}),
+          ...(payload.utilitiesDueDay !== undefined
+            ? { utilitiesDueDay: payload.utilitiesDueDay }
+            : {}),
+          ...(payload.utilitiesReminderDay !== undefined
+            ? { utilitiesReminderDay: payload.utilitiesReminderDay }
+            : {}),
           ...(payload.preferredUtilityPayerMemberId !== undefined
             ? {
                 preferredUtilityPayerMemberId: payload.preferredUtilityPayerMemberId
               }
             : {}),
-          timezone: payload.timezone,
+          ...(payload.timezone !== undefined ? { timezone: payload.timezone } : {}),
           ...(payload.rentPaymentDestinations !== undefined
             ? {
                 rentPaymentDestinations: payload.rentPaymentDestinations
@@ -862,6 +888,10 @@ export function createMiniAppUpdateSettingsHandler(options: {
             ? {
                 assistantTone: payload.assistantTone
               }
+            : {}),
+          ...(payload.aiMainModel !== undefined ? { aiMainModel: payload.aiMainModel } : {}),
+          ...(payload.aiMonthlyLimitUsd !== undefined
+            ? { aiMonthlyLimitUsd: payload.aiMonthlyLimitUsd }
             : {}),
           ...(payload.notificationSettings !== undefined
             ? {

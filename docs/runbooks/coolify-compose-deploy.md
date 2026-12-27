@@ -100,8 +100,9 @@ Core bot/runtime:
 Optional AI/runtime:
 
 - `OPENAI_API_KEY`
-- `ASSISTANT_MODEL`
-- assistant timeout/rate-limit variables
+- assistant timeout/burst-limit variables
+
+The AI model and its monthly spending limit are not variables: an admin sets them in the mini app (House settings → Bot and AI). `ASSISTANT_MODEL` is no longer read.
 
 Operator alerts:
 

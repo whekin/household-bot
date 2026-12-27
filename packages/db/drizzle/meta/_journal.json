@@ -463,6 +463,20 @@
       "when": 1797189603079,
       "tag": "0065_purchase_review_rate",
       "breakpoints": true
+    },
+    {
+      "idx": 66,
+      "version": "7",
+      "when": 1798366011922,
+      "tag": "0066_ai_budget",
+      "breakpoints": true
+    },
+    {
+      "idx": 67,
+      "version": "7",
+      "when": 1798367011857,
+      "tag": "0067_purchase_message_items",
+      "breakpoints": true
     }
   ]
 }

@@ -249,6 +249,10 @@ function createHouseholdConfigurationRepository(): HouseholdConfigurationReposit
         }
       }
 
+      if (households.size > 0) {
+        return { status: 'other_household_registered' }
+      }
+
       const created: HouseholdTelegramChatRecord = {
         householdId: 'household-1',
         householdName: input.householdName,
@@ -1158,6 +1162,14 @@ describe('registerHouseholdSetupCommands', () => {
     await bot.handleUpdate(groupCommandUpdate('/setup Kojori House') as never)
 
     expect(calls).toHaveLength(2)
+
+    const elsewhere = groupCommandUpdate('/setup Strangers')
+    elsewhere.message.chat.id = -100999
+    await bot.handleUpdate(elsewhere as never)
+    expect(calls.at(-1)?.payload).toMatchObject({
+      chat_id: -100999,
+      text: '🔒 This bot already serves another household and cannot be connected to a second one.'
+    })
     const sendPayload = calls[1]?.payload as {
       chat_id?: number
       text?: string

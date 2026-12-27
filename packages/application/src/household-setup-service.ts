@@ -22,7 +22,7 @@ export interface HouseholdSetupService {
       }
     | {
         status: 'rejected'
-        reason: 'not_admin' | 'invalid_chat_type'
+        reason: 'not_admin' | 'invalid_chat_type' | 'other_household_registered'
       }
   >
   bindTopic(input: {
@@ -103,6 +103,13 @@ export function createHouseholdSetupService(
             }
           : {})
       })
+
+      if (registered.status === 'other_household_registered') {
+        return {
+          status: 'rejected',
+          reason: registered.status
+        }
+      }
 
       if (input.actorTelegramUserId && input.actorDisplayName) {
         const existingMembers = await repository.listHouseholdMembers(

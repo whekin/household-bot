@@ -68,6 +68,7 @@ export const ruBotTranslations: BotTranslationCatalog = {
   setup: {
     onlyTelegramAdmins: '🔒 /setup доступен только админам группы.',
     useSetupInGroup: 'Эта команда работает в группе дома.',
+    otherHouseholdRegistered: '🔒 Этот бот уже помогает другому дому, второй подключить нельзя.',
     onlyTelegramAdminsBindTopics: '🔒 Привязывать топики могут только админы группы.',
     householdNotConfigured: '⚠️ Эта группа ещё не подключена. Начните с /setup.',
     useCommandInTopic: 'Запустите команду внутри нужного топика.',
@@ -178,12 +179,18 @@ export const ruBotTranslations: BotTranslationCatalog = {
   assistant: {
     noHousehold: 'Помогу, как только вы вступите в дом — начните из группы дома.',
     multipleHouseholds: 'Вы состоите в нескольких домах. Начните из группы нужного дома.',
+    aiUnavailable: '⚠️ ИИ сейчас недоступен. Покупки и оплаты можно внести в приложении.',
     temporarilyUnavailable: '⚠️ Не могу ответить прямо сейчас. Попробуйте через минуту.',
     rateLimited: (retryDelay) => `⏳ Слишком много вопросов подряд. Продолжим ${retryDelay}.`,
     retryInLessThanMinute: 'меньше чем через минуту',
     retryIn: (parts) => `через ${parts}`,
     hour: (count) => `${count} ${pluralRu(count, ['час', 'часа', 'часов'])}`,
-    minute: (count) => `${count} ${pluralRu(count, ['минуту', 'минуты', 'минут'])}`
+    minute: (count) => `${count} ${pluralRu(count, ['минуту', 'минуты', 'минут'])}`,
+    pausedUntilTomorrow:
+      '🤖 Ответы ИИ на паузе до завтра. Покупки и оплаты можно внести в приложении.',
+    pausedUntilNextMonth:
+      '🤖 Ответы ИИ на паузе до следующего месяца. Покупки и оплаты можно внести в приложении.',
+    answerCutOff: 'Ответ вышел слишком длинным. Попробуйте спросить короче или по частям.'
   },
   finance: {
     useInGroup: 'ℹ️ Используйте эту команду внутри группы дома.',
@@ -305,6 +312,10 @@ export const ruBotTranslations: BotTranslationCatalog = {
     parseFailed: 'Не получилось понять покупку. Напишите, что купили, сумму и валюту.'
   },
   agent: {
+    purchasesNotPosted: (items) =>
+      `⚠️ Не получилось показать карточку: ${items}. Пришлите это ещё раз новым сообщением.`,
+    restNotRecorded:
+      '⏳ Остальное из этого сообщения пока не учтено. Пришлите его отдельным сообщением.',
     confirmButton: '✅ Подтвердить',
     cancelButton: 'Отмена',
     actionPrompt: (summary) => `🤖 ${capitalize(summary)}?`,
