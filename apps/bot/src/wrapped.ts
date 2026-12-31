@@ -88,7 +88,8 @@ export function createWrappedService(options: {
 
   function duePart(): Part | undefined {
     const at = now().epochMilliseconds
-    if (at >= greetingAt) return at < greetingAt + windowMs ? 'greeting' : undefined
+    // The config keeps the two windows apart, whichever comes first.
+    if (at >= greetingAt && at < greetingAt + windowMs) return 'greeting'
     return at >= albumAt && at < albumAt + windowMs ? 'album' : undefined
   }
 
@@ -185,8 +186,8 @@ export function createWrappedService(options: {
     let timer: ReturnType<typeof setTimeout>
     function arm() {
       const at = now().epochMilliseconds
-      const next = at < albumAt ? albumAt : greetingAt
-      if (at < next) {
+      const next = [albumAt, greetingAt].filter((start) => start > at).sort((a, b) => a - b)[0]
+      if (next !== undefined) {
         // Long delays overflow the runtime's signed 32-bit timeout.
         timer = setTimeout(arm, Math.min(next - at, 2_147_483_647))
       }

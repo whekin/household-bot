@@ -113,7 +113,7 @@ New Year post ([HOUSEBOT-093](../specs/HOUSEBOT-093-house-wrapped.md)):
 Leave both times blank to disable posting. Set both together and redeploy. A partial schedule
 or a different instant fails startup. Use these values for the 2026 report in Tbilisi.
 
-- `NEW_YEAR_WRAPPED_AT=2026-12-31T18:00:00+04:00` sends the album from 18:00 until midnight.
+- `NEW_YEAR_WRAPPED_AT=2026-12-31T18:00:00+04:00` sends the album from 18:00 until midnight. If that was missed, a time from 06:00 to 18:00 on January 1 sends it late, for six hours.
 - `NEW_YEAR_GREETING_AT=2027-01-01T00:00:00+04:00` sends the greeting and prediction button from midnight until 06:00, even if the album failed. Both claims and predictions use 2026.
 
 The bot checks immediately on startup and wakes at each boundary. Allow for event loop,

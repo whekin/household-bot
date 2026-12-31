@@ -37,7 +37,7 @@ export function createDbYearWrappedRepository(databaseUrl: string): {
   const repository: YearWrappedRepository = {
     async claimDelivery(key) {
       return db.transaction(async (tx) => {
-        // Serialize both parts before checking for a greeting, even when neither row exists.
+        // Serialize claims, even when no row exists yet.
         await tx
           .select({ id: schema.households.id })
           .from(schema.households)
@@ -48,7 +48,6 @@ export function createDbYearWrappedRepository(databaseUrl: string): {
           .from(deliveries)
           .where(and(eq(deliveries.householdId, key.householdId), eq(deliveries.year, key.year)))
         if (parts.some((row) => row.part === key.part && row.confirmed)) return 'confirmed'
-        if (key.part === 'album' && parts.some((row) => row.part === 'greeting')) return 'blocked'
         // A null retry time seals the claim, including after a crash or ambiguous send.
         const [claimed] = await tx
           .insert(deliveries)

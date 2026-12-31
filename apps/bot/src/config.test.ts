@@ -44,6 +44,17 @@ describe('New Year post settings', () => {
     const greeting = { NEW_YEAR_GREETING_AT: '2026-12-31T20:00:00Z' }
     expect(() => read({ ...album, ...greeting })).not.toThrow()
     expect(() => read(album)).toThrow('NEW_YEAR_GREETING_AT')
+    for (const [value, valid] of [
+      ['2027-01-01T05:59:59+04:00', false],
+      ['2027-01-01T06:00:00+04:00', true],
+      ['2027-01-01T13:00:00+04:00', true],
+      ['2027-01-01T18:00:00+04:00', true],
+      ['2027-01-01T18:00:01+04:00', false]
+    ] as const) {
+      const late = expect(() => read({ ...greeting, NEW_YEAR_WRAPPED_AT: value }))
+      if (valid) late.not.toThrow()
+      else late.toThrow('NEW_YEAR_WRAPPED_AT')
+    }
     expect(() => read(greeting)).toThrow('NEW_YEAR_WRAPPED_AT')
     for (const value of ['2027-01-01T00:00:00', '2026-12-31T19:59:59Z', '2027-01-01T00:00:00Z']) {
       expect(() => read({ ...album, NEW_YEAR_GREETING_AT: value })).toThrow('NEW_YEAR_GREETING_AT')

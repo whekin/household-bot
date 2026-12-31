@@ -20,6 +20,8 @@ At midnight on January 1, 2027 it posts a greeting with a personal prediction bu
 - Set both ISO instants with explicit offsets or leave both blank to disable delivery.
   The bot validates the exact instants against the reporting year. Equivalent UTC values are accepted.
   - `NEW_YEAR_WRAPPED_AT=2026-12-31T18:00:00+04:00` opens the album window.
+    If that evening was missed, any time from 06:00 to 18:00 on January 1 sends the cards late,
+    after the greeting's window.
   - `NEW_YEAR_GREETING_AT=2027-01-01T00:00:00+04:00` opens the greeting window.
 - `NEW_YEAR_WRAPPED_QUOTE_APPROVALS`: optional private list of up to three comma-separated `UUID:SHA256` pairs. Manually vet each reply before approving its message ID and exact UTF-8 raw_text digest. Omit changed text and obvious debt or overdue reminders. Only the
   bot's replies in the household's linked group or supergroup are quoted. Private replies are excluded.
@@ -67,14 +69,15 @@ and `wrapped_predictions` (one slot per household, year and member). No cards or
 ## Edge Cases and Failure Modes
 
 - Each window lasts six hours, inclusive at the start and exclusive at the end. The album
-  closes by midnight and the greeting closes at 06:00. Check after loading facts, drawing
+  closes by midnight (late cards: six hours after their start) and the greeting closes at 06:00. Check after loading facts, drawing
   cards and claiming delivery. A send already in flight may finish later.
 - Each part is claimed before it is sent. A Telegram refusal (4xx, including 429) releases the
   claim for retry five minutes after refusal, timed by the database across restarts. A timeout,
   a dropped connection or a 5xx keeps the claim sealed.
 - A crash between the claim and the send loses that part for good, by design.
 - The greeting runs independently, including on restart, without reading facts or drawing cards.
-  A pending or failed album cannot delay it. A greeting claim still blocks new album claims.
+  A pending or failed album cannot delay it. The windows never overlap, so an
+  album refused before midnight is not retried after it.
 - The bot arms a timer for each start and checks immediately on startup. Both scheduler paths
   also check on their ordinary ticks (60 seconds by default plus processing). Neither awaits uploads.
 - A card, tile or row with no data is left out. Pictographs are dropped from people's text: the

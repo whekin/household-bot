@@ -50,9 +50,9 @@ function world() {
     const error = state.fail[part]?.()
     if (error) throw error
   }
-  const start = () =>
+  const start = (albumAt = START) =>
     createWrappedService({
-      albumAt: START,
+      albumAt,
       greetingAt: MIDNIGHT,
       quoteApprovals: [],
       householdConfigurationRepository: { listHouseholdTargets: async () => [target] },
@@ -61,7 +61,6 @@ function world() {
           state.years.push(year)
           const value = claims.get(part)
           if (value === 'confirmed') return 'confirmed'
-          if (part === 'album' && claims.has('greeting')) return 'blocked'
           if (value === 'blocked' || (value && value > state.at.epochMilliseconds)) return 'blocked'
           claims.set(part, 'blocked')
           state.onClaim(part)
@@ -148,6 +147,39 @@ describe('sending', () => {
       expect(state.reads).toBe(0)
       expect(state.sent).toEqual(minutes < 720 ? ['greeting'] : [])
     }
+  })
+
+  test('late cards follow the greeting once, waking on their own and closing on time', async () => {
+    const lateAlbum = Temporal.Instant.from('2027-01-01T13:00:00+04:00')
+    const { state, start } = world()
+    state.at = MIDNIGHT
+    await start(lateAlbum).tick()
+    for (const at of [MIDNIGHT.add({ hours: 6 }), lateAlbum.subtract({ milliseconds: 1 })]) {
+      state.at = at
+      await start(lateAlbum).tick()
+    }
+    expect(state.sent).toEqual(['greeting'])
+
+    const service = start(lateAlbum)
+    const posted = Promise.withResolvers<void>()
+    const stop = service.scheduleStarts(async () => {
+      await service.tick()
+      if (state.sent.includes('album')) posted.resolve()
+    })
+    try {
+      state.at = lateAlbum
+      await posted.promise
+    } finally {
+      stop()
+    }
+    await Promise.all([start(lateAlbum).tick(), start(lateAlbum).tick()])
+    expect(state.sent).toEqual(['greeting', 'album'])
+    expect(new Set(state.years)).toEqual(new Set([2026]))
+
+    const missed = world()
+    missed.state.at = lateAlbum.add({ hours: 6 })
+    await missed.start(lateAlbum).tick()
+    expect(missed.state.sent).toEqual([])
   })
 
   test('a pending album blocks neither reminders nor the midnight greeting', async () => {

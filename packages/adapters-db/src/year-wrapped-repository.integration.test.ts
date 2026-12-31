@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { and, eq, inArray } from 'drizzle-orm'
+import { eq, inArray } from 'drizzle-orm'
 
 import { createDbClient, schema } from '@household/db'
 
@@ -355,29 +355,14 @@ integration(
       await repository.finishDelivery(greeting, 'refused')
       expect(await repository.claimDelivery(key)).toBe('confirmed')
 
-      const fallback = { ...key, year: 2027, part: 'greeting' as const }
-      const lateAlbum = { ...key, year: fallback.year }
-      expect(await repository.claimDelivery(fallback)).toBe('claimed')
-      expect(await repository.claimDelivery(lateAlbum)).toBe('blocked')
-      await repository.finishDelivery(fallback, 'confirmed')
-      expect(await repository.claimDelivery(lateAlbum)).toBe('blocked')
-
-      // A refusal from an already in-flight upload cannot reopen albums after fallback.
-      const upload = { ...key, year: 2028 }
-      expect(await repository.claimDelivery(upload)).toBe('claimed')
-      expect(await repository.claimDelivery({ ...fallback, year: upload.year })).toBe('claimed')
-      await repository.finishDelivery(upload, 'refused')
-      await db
-        .update(table)
-        .set({ retryAt: new Date(0) })
-        .where(
-          and(
-            eq(table.householdId, householdId),
-            eq(table.year, upload.year),
-            eq(table.part, 'album')
-          )
-        )
-      expect(await repository.claimDelivery(upload)).toBe('blocked')
+      // Late cards may follow a greeting; the posting windows decide when.
+      const lateAlbum = { ...key, year: 2027 }
+      const earlier = { ...greeting, year: lateAlbum.year }
+      expect(await repository.claimDelivery(earlier)).toBe('claimed')
+      await repository.finishDelivery(earlier, 'confirmed')
+      expect(await repository.claimDelivery(lateAlbum)).toBe('claimed')
+      await repository.finishDelivery(lateAlbum, 'confirmed')
+      expect(await repository.claimDelivery(lateAlbum)).toBe('confirmed')
     } finally {
       await db.delete(schema.households).where(eq(schema.households.id, householdId))
       await close()

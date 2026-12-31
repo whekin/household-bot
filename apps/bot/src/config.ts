@@ -202,9 +202,20 @@ export function getBotRuntimeConfig(env: NodeJS.ProcessEnv = process.env): BotRu
   const newYearGreetingAt = parseOptionalInstant(env.NEW_YEAR_GREETING_AT, 'NEW_YEAR_GREETING_AT')
   if (newYearWrappedAt || newYearGreetingAt) {
     const { year } = WRAPPED_GIT_STATS
-    if (!newYearWrappedAt?.equals(Temporal.Instant.from(`${year}-12-31T18:00:00+04:00`))) {
+    const eve = Temporal.Instant.from(`${year}-12-31T18:00:00+04:00`)
+    // Late cards wait for the greeting's window to close, so the two never overlap.
+    const lateFrom = eve.add({ hours: 12 }).epochMilliseconds
+    const lateUntil = eve.add({ hours: 24 }).epochMilliseconds
+    if (
+      !newYearWrappedAt ||
+      !(
+        newYearWrappedAt.equals(eve) ||
+        (newYearWrappedAt.epochMilliseconds >= lateFrom &&
+          newYearWrappedAt.epochMilliseconds <= lateUntil)
+      )
+    ) {
       throw new Error(
-        'Invalid NEW_YEAR_WRAPPED_AT: expected 18:00 Tbilisi on December 31 of the reporting year'
+        'Invalid NEW_YEAR_WRAPPED_AT: expected 18:00 Tbilisi on December 31 of the reporting year, or 06:00-18:00 the next day'
       )
     }
     if (!newYearGreetingAt?.equals(Temporal.Instant.from(`${year + 1}-01-01T00:00:00+04:00`))) {
