@@ -68,6 +68,7 @@
     "0064_purchase_review.sql": "bf0b6cc16392d21c239f3867335f4bf21b1d3fbede5399f24af8743b2ed19efb",
     "0065_purchase_review_rate.sql": "a895b0c6a3e1e1a2a0b0285673c162627eb6dd791d5921d3757dbe803a0d390a",
     "0066_ai_budget.sql": "9683c5fc463c5f667d13270114184763e6c0e00aeac561b739e9befb6b0c232f",
-    "0067_purchase_message_items.sql": "4f73e77d0219f6148a4abb97363ea8dacad0bd0312b2f20b54d15609962d0ae5"
+    "0067_purchase_message_items.sql": "4f73e77d0219f6148a4abb97363ea8dacad0bd0312b2f20b54d15609962d0ae5",
+    "0068_wrapped.sql": "fd162b4a4cdd808561ccf71807f58f3ef904404ffe249999c1790fb5d955792d"
   }
 }

@@ -3,6 +3,8 @@ import { deliverReviewedBills } from './purchase-review-delivery'
 import { createMiniAppPurchaseReviewHandler } from './miniapp-purchase-review'
 import { createPurchaseReviewNotifier } from './purchase-review-notifier'
 import { createChoreRuntime } from './chores'
+import { createWrappedService, registerWrappedPredictions, withWrapped } from './wrapped'
+import { renderWrappedCards } from './wrapped-image'
 import { InputFile, webhookCallback } from 'grammy'
 
 import {
@@ -149,7 +151,8 @@ export async function createBotRuntimeApp(): Promise<BotRuntimeApp> {
     adHocNotification: adHocNotificationRepositoryClient,
     auditNotification: auditNotificationRepositoryClient,
     paymentCards: paymentCardRepositoryClient,
-    overduePaymentDigests: overduePaymentDigestRepositoryClient
+    overduePaymentDigests: overduePaymentDigestRepositoryClient,
+    yearWrapped: yearWrappedRepositoryClient
   } = repositoryClients
   const commandOptions = {
     reminderCommandsAvailable: Boolean(
@@ -624,6 +627,40 @@ export async function createBotRuntimeApp(): Promise<BotRuntimeApp> {
           logger: getLogger('purchase-review')
         })
       : null
+  const wrappedService =
+    runtime.newYearWrappedAt &&
+    runtime.newYearGreetingAt &&
+    householdConfigurationRepositoryClient &&
+    yearWrappedRepositoryClient
+      ? createWrappedService({
+          albumAt: runtime.newYearWrappedAt,
+          greetingAt: runtime.newYearGreetingAt,
+          quoteApprovals: runtime.newYearWrappedQuoteApprovals,
+          householdConfigurationRepository: householdConfigurationRepositoryClient.repository,
+          repository: yearWrappedRepositoryClient.repository,
+          renderCards: (summary, locale) => renderWrappedCards(summary, locale),
+          transport: {
+            async sendAlbum({ chatId, cards }) {
+              const photos = cards.map(({ name, png }) => new InputFile(png, `${name}.png`))
+              // An album takes two pictures or more.
+              if (photos.length === 1) await bot.api.sendPhoto(chatId, photos[0]!)
+              else
+                await bot.api.sendMediaGroup(
+                  chatId,
+                  photos.map((media) => ({ type: 'photo' as const, media }))
+                )
+            },
+            async sendGreeting({ chatId, text, replyMarkup }) {
+              await bot.api.sendMessage(chatId, text, {
+                parse_mode: 'HTML',
+                reply_markup: replyMarkup
+              })
+            }
+          },
+          ...(bot.botInfo?.username ? { botUsername: bot.botInfo.username } : {}),
+          logger: getLogger('wrapped')
+        })
+      : null
   /** Posts the bills a household's review has let go. */
   const deliverReviewed = async (householdId: string) => {
     const reviews = financeRepositoryForHousehold(householdId).purchaseReviews
@@ -644,7 +681,7 @@ export async function createBotRuntimeApp(): Promise<BotRuntimeApp> {
     })
   )
   let builtInRemindersReconciled = false
-  const runBackgroundTick = async () => {
+  const runJobs = async () => {
     if (!builtInRemindersReconciled && scheduledDispatchService) {
       await runIsolatedJob('reconcile_reminders', async () => {
         await scheduledDispatchService.reconcileAllBuiltInDispatches()
@@ -684,6 +721,17 @@ export async function createBotRuntimeApp(): Promise<BotRuntimeApp> {
       'balance_check',
       balanceCheckService ? () => balanceCheckService.tick() : undefined
     )
+  }
+  const runWrapped = () => runIsolatedJob('new_year_wrapped', wrappedService?.tick)
+  const runBackgroundTick = wrappedService ? withWrapped(runJobs, runWrapped) : runJobs
+
+  if (householdConfigurationRepositoryClient && yearWrappedRepositoryClient) {
+    registerWrappedPredictions({
+      repository: yearWrappedRepositoryClient.repository,
+      bot,
+      householdConfigurationRepository: householdConfigurationRepositoryClient.repository,
+      logger: getLogger('wrapped')
+    })
   }
 
   if (purchaseRepositoryClient && householdConfigurationRepositoryClient) {
@@ -1562,6 +1610,10 @@ export async function createBotRuntimeApp(): Promise<BotRuntimeApp> {
   // Poll for due dispatches in-process too: delivery is claimed per dispatch, so this
   // and the scheduler service calling /jobs/dispatch-due never send one twice.
   if (scheduledDispatchHandler) {
+    if (wrappedService) {
+      const cancel = wrappedService.scheduleStarts(runWrapped)
+      shutdownTasks.push(async () => cancel())
+    }
     const schedulerLogger = getLogger('scheduler')
     const intervalMs = runtime.schedulerPollIntervalMs
     let pollTimer: ReturnType<typeof setTimeout> | undefined

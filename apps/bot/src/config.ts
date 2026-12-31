@@ -1,3 +1,8 @@
+import { Temporal } from '@household/domain'
+import type { WrappedQuoteApproval } from '@household/ports'
+
+import { WRAPPED_GIT_STATS } from './wrapped-git-stats'
+
 export interface BotRuntimeConfig {
   port: number
   logLevel: 'debug' | 'info' | 'warn' | 'error'
@@ -23,6 +28,10 @@ export interface BotRuntimeConfig {
   assistantRateLimitBurst: number
   assistantRateLimitBurstWindowMs: number
   miniAppUrl?: string
+  // When the New Year post goes out (HOUSEBOT-093); without it, it does not.
+  newYearWrappedAt?: Temporal.Instant
+  newYearGreetingAt?: Temporal.Instant
+  newYearWrappedQuoteApprovals: readonly WrappedQuoteApproval[]
 }
 
 function parsePort(raw: string | undefined): number {
@@ -96,6 +105,35 @@ function parsePositiveInteger(raw: string | undefined, fallback: number, key: st
   return parsed
 }
 
+function parseOptionalInstant(raw: string | undefined, key: string): Temporal.Instant | undefined {
+  const value = parseOptionalValue(raw)
+  if (value === undefined) {
+    return undefined
+  }
+
+  try {
+    return Temporal.Instant.from(value)
+  } catch {
+    throw new Error(
+      `Invalid ${key} value: ${value}. Use a date and time with an offset, such as 2026-12-31T18:00:00+04:00`
+    )
+  }
+}
+
+function parseQuoteApprovals(raw: string | undefined): WrappedQuoteApproval[] {
+  const entries = parseOptionalCsv(raw)
+  if (entries.length > 3) {
+    throw new Error('Invalid NEW_YEAR_WRAPPED_QUOTE_APPROVALS: at most 3 approvals')
+  }
+  return entries.map((entry) => {
+    const match = /^([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}):([0-9a-f]{64})$/i.exec(entry)
+    if (!match?.[1] || !match[2]) {
+      throw new Error('Invalid NEW_YEAR_WRAPPED_QUOTE_APPROVALS: expected UUID:SHA256')
+    }
+    return { id: match[1].toLowerCase(), sha256: match[2].toLowerCase() }
+  })
+}
+
 export function getBotRuntimeConfig(env: NodeJS.ProcessEnv = process.env): BotRuntimeConfig {
   const databaseUrl = parseOptionalValue(env.DATABASE_URL)
   const schedulerSharedSecret = parseOptionalValue(env.SCHEDULER_SHARED_SECRET)
@@ -144,7 +182,8 @@ export function getBotRuntimeConfig(env: NodeJS.ProcessEnv = process.env): BotRu
       env.ASSISTANT_RATE_LIMIT_BURST_WINDOW_MS,
       60_000,
       'ASSISTANT_RATE_LIMIT_BURST_WINDOW_MS'
-    )
+    ),
+    newYearWrappedQuoteApprovals: parseQuoteApprovals(env.NEW_YEAR_WRAPPED_QUOTE_APPROVALS)
   }
 
   if (databaseUrl !== undefined) {
@@ -158,6 +197,23 @@ export function getBotRuntimeConfig(env: NodeJS.ProcessEnv = process.env): BotRu
   }
   if (miniAppUrl !== undefined) {
     runtime.miniAppUrl = miniAppUrl
+  }
+  const newYearWrappedAt = parseOptionalInstant(env.NEW_YEAR_WRAPPED_AT, 'NEW_YEAR_WRAPPED_AT')
+  const newYearGreetingAt = parseOptionalInstant(env.NEW_YEAR_GREETING_AT, 'NEW_YEAR_GREETING_AT')
+  if (newYearWrappedAt || newYearGreetingAt) {
+    const { year } = WRAPPED_GIT_STATS
+    if (!newYearWrappedAt?.equals(Temporal.Instant.from(`${year}-12-31T18:00:00+04:00`))) {
+      throw new Error(
+        'Invalid NEW_YEAR_WRAPPED_AT: expected 18:00 Tbilisi on December 31 of the reporting year'
+      )
+    }
+    if (!newYearGreetingAt?.equals(Temporal.Instant.from(`${year + 1}-01-01T00:00:00+04:00`))) {
+      throw new Error(
+        'Invalid NEW_YEAR_GREETING_AT: expected midnight Tbilisi on January 1 after the reporting year'
+      )
+    }
+    runtime.newYearWrappedAt = newYearWrappedAt
+    runtime.newYearGreetingAt = newYearGreetingAt
   }
   const openaiApiKey = parseOptionalValue(env.OPENAI_API_KEY)
   if (openaiApiKey !== undefined) {

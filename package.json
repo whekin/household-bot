@@ -34,7 +34,8 @@
     "ops:deploy:smoke": "bun run scripts/ops/deploy-smoke.ts",
     "ops:db:compare": "bun run scripts/ops/compare-database-contents.ts",
     "ops:telegram:webhook": "bun run scripts/ops/telegram-webhook.ts",
-    "ops:telegram:commands": "bun run scripts/ops/telegram-commands.ts"
+    "ops:telegram:commands": "bun run scripts/ops/telegram-commands.ts",
+    "ops:wrapped:git-stats": "bun run scripts/ops/wrapped-git-stats.ts"
   },
   "devDependencies": {
     "@types/bun": "1.3.11",

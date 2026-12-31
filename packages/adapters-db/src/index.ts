@@ -10,6 +10,7 @@ export { createDbProcessedBotMessageRepository } from './processed-bot-message-r
 export { createDbScheduledDispatchRepository } from './scheduled-dispatch-repository'
 export { createDbTelegramPendingActionRepository } from './telegram-pending-action-repository'
 export { createDbTopicMessageHistoryRepository } from './topic-message-history-repository'
+export { createDbYearWrappedRepository } from './year-wrapped-repository'
 export { createDbChoreRepository } from './chore-repository'
 export {
   billingPeriodForPurchaseConfirmedAt,

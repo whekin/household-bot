@@ -9,7 +9,8 @@ import {
   createDbTelegramPendingActionRepository,
   createDbTelegramPaymentCardRepository,
   createDbOverduePaymentDigestRepository,
-  createDbTopicMessageHistoryRepository
+  createDbTopicMessageHistoryRepository,
+  createDbYearWrappedRepository
 } from '@household/adapters-db'
 import { instrumentRepository } from '@household/observability'
 
@@ -73,6 +74,10 @@ export function createBotRepositoryClients(
     ? instrumented('aiBudget', createDbAiBudgetRepository(runtime.databaseUrl))
     : null
 
+  const yearWrapped = runtime.databaseUrl
+    ? instrumented('yearWrapped', createDbYearWrappedRepository(runtime.databaseUrl))
+    : null
+
   const closeableClients = [
     aiBudget,
     chores,
@@ -85,7 +90,8 @@ export function createBotRepositoryClients(
     adHocNotification,
     auditNotification,
     paymentCards,
-    overduePaymentDigests
+    overduePaymentDigests,
+    yearWrapped
   ]
 
   return {
@@ -101,6 +107,7 @@ export function createBotRepositoryClients(
     auditNotification,
     paymentCards,
     overduePaymentDigests,
+    yearWrapped,
     close: async () => {
       await Promise.allSettled(closeableClients.map((client) => client?.close()))
     }

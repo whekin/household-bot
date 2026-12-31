@@ -108,6 +108,21 @@ Operator alerts:
 
 - `OPS_ALERT_TELEGRAM_USER_ID` — Telegram user id that gets a direct message for every error the bot logs (one per error kind per hour). That user must have started a chat with the bot. Unset means no alerts.
 
+New Year post ([HOUSEBOT-093](../specs/HOUSEBOT-093-house-wrapped.md)):
+
+Leave both times blank to disable posting. Set both together and redeploy. A partial schedule
+or a different instant fails startup. Use these values for the 2026 report in Tbilisi.
+
+- `NEW_YEAR_WRAPPED_AT=2026-12-31T18:00:00+04:00` sends the album from 18:00 until midnight.
+- `NEW_YEAR_GREETING_AT=2027-01-01T00:00:00+04:00` sends the greeting and prediction button from midnight until 06:00, even if the album failed. Both claims and predictions use 2026.
+
+The bot checks immediately on startup and wakes at each boundary. Allow for event loop,
+database, rendering (album only) and Telegram latency. Fallback polls run every 60 seconds
+by default plus processing time. A Telegram 4xx permits retry after five minutes. An uncertain
+send stays claimed. To disable future attempts, clear both times and redeploy.
+
+- `NEW_YEAR_WRAPPED_QUOTE_APPROVALS` — optional private setting. Leave blank to omit quotes. Manually review each linked-group bot reply in full for debts, late payments, personal information and other sensitive content. Only after review, pair its topic_messages.id with the SHA-256 hex digest of the exact UTF-8 raw_text (no trimming or added newline). PostgreSQL can compute this locally with `encode(sha256(convert_to(raw_text, 'UTF8')), 'hex')`. Enter up to three comma-separated `UUID:SHA256` pairs in display order. Keep text, IDs and digests out of Git and logs. Any edit requires fresh review.
+
 Miniapp:
 
 - `BOT_API_URL`

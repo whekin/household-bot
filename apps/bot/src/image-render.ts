@@ -152,7 +152,11 @@ function load() {
  */
 export async function renderPng(
   tree: SatoriNode,
-  options: { width: number; onMissingGlyphs?: ((segments: string[]) => void) | undefined }
+  options: {
+    width: number
+    background?: string
+    onMissingGlyphs?: ((segments: string[]) => void) | undefined
+  }
 ): Promise<Uint8Array> {
   const { satori, Resvg, fonts } = await load()
   const missing: string[] = []
@@ -165,5 +169,13 @@ export async function renderPng(
     }
   })
   if (missing.length > 0) options.onMissingGlyphs?.(missing)
-  return new Resvg(svg, { fitTo: { mode: 'width', value: OUTPUT_WIDTH } }).render().asPng()
+  return (
+    // A fractional height leaves the last pixel row see-through, a pale line in the chat.
+    new Resvg(svg, {
+      fitTo: { mode: 'width', value: OUTPUT_WIDTH },
+      ...(options.background ? { background: options.background } : {})
+    })
+      .render()
+      .asPng()
+  )
 }

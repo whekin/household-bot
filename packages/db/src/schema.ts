@@ -524,6 +524,47 @@ export const purchaseTopicMessages = pgTable(
   })
 )
 
+export const wrappedDeliveries = pgTable(
+  'wrapped_deliveries',
+  {
+    householdId: uuid('household_id')
+      .notNull()
+      .references(() => households.id, { onDelete: 'cascade' }),
+    year: integer('year').notNull(),
+    part: text('part').notNull(),
+    confirmed: integer('confirmed').default(0).notNull(),
+    retryAt: timestamp('retry_at', { withTimezone: true })
+  },
+  (table) => ({
+    partUnique: uniqueIndex('wrapped_delivery_part_unique').on(
+      table.householdId,
+      table.year,
+      table.part
+    )
+  })
+)
+
+export const wrappedPredictions = pgTable(
+  'wrapped_predictions',
+  {
+    householdId: uuid('household_id')
+      .notNull()
+      .references(() => households.id, { onDelete: 'cascade' }),
+    year: integer('year').notNull(),
+    memberId: uuid('member_id')
+      .notNull()
+      .references(() => members.id, { onDelete: 'cascade' }),
+    slot: integer('slot').notNull()
+  },
+  (table) => ({
+    memberUnique: uniqueIndex('wrapped_prediction_member_unique').on(
+      table.householdId,
+      table.year,
+      table.memberId
+    )
+  })
+)
+
 export const processedBotMessages = pgTable(
   'processed_bot_messages',
   {

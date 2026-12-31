@@ -145,3 +145,10 @@ export type {
   OverduePaymentDigestRecord,
   OverduePaymentDigestRepository
 } from './overdue-payment-digests'
+export type {
+  WrappedQuoteApproval,
+  YearWrappedCharge,
+  YearWrappedFacts,
+  YearWrappedMoney,
+  YearWrappedRepository
+} from './year-wrapped'
